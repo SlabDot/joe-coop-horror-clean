@@ -1,0 +1,7 @@
+{
+  "className": "ScreenGui",
+  "properties": {
+    "DisplayOrder": 5,
+    "ResetOnSpawn": false
+  }
+}

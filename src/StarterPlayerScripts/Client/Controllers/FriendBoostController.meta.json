@@ -1,0 +1,9 @@
+{
+  "properties": {
+    "Attributes": {
+      "noload": {
+        "Bool": true
+      }
+    }
+  }
+}
