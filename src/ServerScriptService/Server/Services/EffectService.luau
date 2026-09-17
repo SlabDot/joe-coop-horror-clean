@@ -7,7 +7,7 @@
 	trigger: it fires the "PlayEffect" packet with an effect id + world
 	position so the client(s) render it.
 
-	This mirrors how PlotUnlockEffectController is driven (server fires a
+	This mirrors how a one-shot client effect is driven (server fires a
 	packet, the client controller renders) — just generalised over the whole
 	EffectRegistry instead of one bespoke packet per effect.
 

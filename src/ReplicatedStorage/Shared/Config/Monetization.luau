@@ -1,6 +1,6 @@
 --!strict
 -- Gamepasses and cash packs live in PremiumShopConfig. These tables stay, empty, because
--- MonetizationService, PlotService and TipJarService still read them.
+-- MonetizationService still reads them.
 
 local Monetization = {}
 

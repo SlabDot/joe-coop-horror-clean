@@ -41,7 +41,7 @@ function ModuleLoader.Ignite(foldersToScan: {Folder})
 
 	-- Deterministic Init/Start order. Iterating the hash map directly made phase
 	-- order a per-boot coin flip, which is why CharacterAutoLoads=false had to be
-	-- hoisted to module-require scope in PlotService and why controllers carry
+	-- hoisted to module-require scope in a service and why controllers carry
 	-- `X = X or Loader.X` re-fetch shims. Modules that genuinely need to go first
 	-- declare `LoadPriority = <number>` (higher = earlier, default 0); ties break
 	-- alphabetically so the order is stable run-to-run either way.

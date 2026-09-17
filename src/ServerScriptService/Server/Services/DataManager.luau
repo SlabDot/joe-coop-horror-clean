@@ -72,15 +72,11 @@ DataManager.Changed = createSignal()
 -- Packet (see PacketSync) or stays server-side in the profile.
 --
 -- Current readers (keep this list in sync if you add one):
---   Cash                 -> CashController
+--   Currency             -> CashController (lobby currency counter)
 --   Settings.Music/.SFX  -> BGMusicController, SFXController, SettingsController
---   TutorialStep/-Completed -> AnalyticsService, TutorialService (read the mirror
---     during PlayerRemoving because the profile is already released by then)
 local MIRROR_KEYS: { [string]: boolean } = {
-	Cash = true,
+	Currency = true,
 	Settings = true,
-	TutorialStep = true,
-	TutorialCompleted = true,
 }
 
 local function classForValue(value: any): string?
@@ -293,7 +289,7 @@ local function onPlayerAdded(player: Player)
 	loadingPlayers[player] = nil
 	if not profile then
 		-- Resolve the attribute even on failure: half the codebase parks a thread on
-		-- GetAttributeChangedSignal("DataLoaded"):Wait() (PlotService/AnalyticsService
+		-- GetAttributeChangedSignal("DataLoaded"):Wait() (AnalyticsService and others
 		-- join paths), and never setting it left those threads hung and
 		-- the post-wait `player.Parent` guards as the only cleanup. false ~= true, so
 		-- every `== true` / truthiness gate still treats them as not loaded.

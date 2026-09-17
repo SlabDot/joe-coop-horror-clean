@@ -158,10 +158,6 @@ function MonetizationService:_grantTipJar(player: Player, tier: number): boolean
 	if tier > current then
 		DataManager:SetValue(player, "TipJarTier", tier)
 	end
-	local TipJarService = Loader.TipJarService
-	if TipJarService and typeof(TipJarService.Refresh) == "function" then
-		pcall(function() TipJarService:Refresh(player) end)
-	end
 	local info = Monetization.TipJars and Monetization.TipJars[tier]
 	notify(player, "Unlocked " .. ((info and info.displayName) or "Tip Jar") .. "!", "success")
 	return true
@@ -184,10 +180,6 @@ function MonetizationService:PromptTipJar(player: Player, tier: number)
 end
 
 function MonetizationService:_grantItem(player: Player, itemId: string): boolean
-	local ItemService = self.ItemService or Loader.ItemService
-	if ItemService and ItemService.GrantBoost then
-		return ItemService:GrantBoost(player, itemId) ~= false
-	end
 	return false
 end
 
@@ -322,7 +314,6 @@ end
 function MonetizationService:Init()
 	self.DataManager = Loader.DataManager
 	self.CashService = Loader.CashService
-	self.ItemService = Loader.ItemService
 	self.BoostService = Loader.BoostService
 end
 

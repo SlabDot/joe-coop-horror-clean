@@ -3,7 +3,7 @@
 	UIAnim — the one place panel motion, list motion and the modal backdrop live.
 
 	Pure library: no Init/Start, so ModuleLoader requires + caches it but never runs
-	it as a controller (same deal as PlacementGhost). Pulled in directly
+	it as a controller. Pulled in directly
 	with require(script.Parent:WaitForChild("UIAnim")).
 
 	WHY THIS EXISTS

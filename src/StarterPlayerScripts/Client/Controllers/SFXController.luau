@@ -117,7 +117,7 @@ local VARIANTS: { [string]: { string } } = {
 local DEFINED: { [string]: string } = {
 	Chaching = "129022784031041", -- money collected
 	MoneyLand = "74054153559436", -- a coin landing (EffectRegistry CashPickup)
-	Impact = "124623492043035", -- a placed item hitting the ground (BuildFXController)
+	Impact = "124623492043035", -- a dropped object hitting the ground
 }
 
 -- ── Helpers ──────────────────────────────────────────────────────────────────

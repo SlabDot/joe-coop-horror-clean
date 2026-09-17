@@ -1,5 +1,5 @@
 {
-  "name": "FoodTruck",
+  "name": "JoeGame",
   "tree": {
     "$className": "DataModel",
     "ReplicatedFirst": {
@@ -28,9 +28,9 @@
       "$className": "StarterPlayer",
       "$properties": {
         "CameraMaxZoomDistance": 128,
-        "CharacterJumpHeight": 7.2,
+        "CharacterJumpHeight": 6.2,
         "CharacterUseJumpPower": false,
-        "CharacterWalkSpeed": 48
+        "CharacterWalkSpeed": 16
       },
       "StarterPlayerScripts": {
         "$path": "src/StarterPlayerScripts"

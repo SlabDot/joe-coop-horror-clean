@@ -1,65 +1,64 @@
 --!strict
--- Saved player schema. Frozen per docs/ROADMAP.md "Save schema": add keys only through the schema owner.
+-- Saved player schema. Nothing about a house or an in-progress match is saved: matches are
+-- round-based and their state dies with the round. Add keys only through the schema owner.
 
 return {
-	Cash = 500,
-	-- AdjustValue auto-tracks Total<Key> for top-level keys, so these must exist as numbers.
-	TotalCash = 0,
-	Diamonds = 0,
-	TotalDiamonds = 0,
+	SchemaVersion = 1,
 
-	-- { [itemId] = count } bought but not placed.
-	Inventory = { Items = {} },
-	-- Array of { id, cf = {12 numbers}, uid }, relative to the lot pivot.
-	Placed = {},
-	-- { [ingredientId] = count }
-	Fridge = {},
+	Currency = 250,
+	-- AdjustValue auto-tracks Total<Key> for top-level keys, so this must exist as a number.
+	TotalCurrency = 0,
 
-	Skills = { Cooking = 0, Service = 0, Cleaning = 0, Farming = 0, Ranching = 0 },
-	-- Cached only; RankService recomputes it from Placed on load.
-	RankPoints = 0,
-	-- { [role] = { count, level } }
-	Staff = {},
-	-- { [uid] = { cropId, plantedAt, stage } }
-	Crops = {},
-	-- { [uid] = { animalId, lastProducedAt, fed } }
-	Animals = {},
-	-- { [uid] = { buildingId, queue } }
-	Buildings = {},
-	-- { [1..5] = true }
-	LandPlots = {},
-	Unlocks = { Farm = false, Animals = false },
-	-- QuestKit chain: Index is the active quest; Progress and Claimed are keyed by tostring(questId).
-	-- Pending holds quest rewards whose system couldn't grant them yet; QuestService retries them.
-	Quests = { Index = 1, Progress = {}, Claimed = {}, Pending = {} },
+	-- { [classId] = true }. Scavenger is the free starting class; ClassService equips it on a fresh profile.
+	OwnedClasses = { Scavenger = true },
+	EquippedClass = "Scavenger",
+	-- Total XP per class; ProgressionKit.Tracks derives the level from the curve, so a curve
+	-- change re-levels everyone without a migration.
+	ClassXp = {},
+
+	-- { [cosmeticId] = true }
+	OwnedCosmetics = {},
+	-- { [slot] = cosmeticId }, slots are "Skin", "Hat", "Trail", "DeathEffect".
+	EquippedCosmetics = {},
+
+	-- { [recipeId] = true }. Recipes persist so a returning player keeps what they learned.
+	DiscoveredRecipes = {},
+
 	Stats = {
-		Served = 0,
-		Cooked = 0,
-		CookedByTier = {},
-		CookedById = {},
-		Cleaned = 0,
-		HarvestedById = {},
-		ProducedById = {},
-		Placed = 0,
-		Bought = 0,
-		ServedByCustomerType = {},
+		Wins = 0,
+		Escapes = 0,
+		Caught = 0,
+		ObjectivesCompleted = 0,
+		SecretsFound = 0,
+		MatchesPlayed = 0,
+		CurrencyEarned = 0,
+		TimeSurvived = 0,
+		MaterialsCollected = 0,
+		ItemsCrafted = 0,
+		JoeStuns = 0,
+		Revives = 0,
 	},
-	-- { [recipeId] = true }
-	RecipesDiscovered = {},
-	-- bought = { [itemId] = n } since the last restock.
-	ShopStock = { Seed = 0, RestockAt = 0, Bought = {} },
-	Day = 1,
 
-	-- { [passName] = bool }
+	-- { [secretId] = true }; a secret pays its bonus only the first time it is found.
+	SecretsFound = {},
+
+	-- QuestKit saved shape, one table per board. Index is the active quest in a chain;
+	-- Progress and Claimed are keyed by tostring(questId). Pending holds rewards whose
+	-- system could not grant them yet, retried on join and after each claim.
+	Quests = { Index = 1, Progress = {}, Claimed = {}, Pending = {} },
+	DailyQuests = { Index = 1, Progress = {}, Claimed = {}, Pending = {} },
+
+	-- Cached only; RankService recomputes the points from its sources on load.
+	RankPoints = 0,
+
+	Settings = { Music = true, SFX = true, Screenshake = true, Heartbeat = true },
+	Tutorial = { Step = 0, Completed = false },
+
 	GamePasses = {},
 	RobuxSpent = 0,
-	-- { [boostId] = expiresEpoch }
-	ActiveBoosts = {},
-	CashBoost = 1,
-	PeopleBoost = 1,
-	TipJarTier = 0,
+	-- Permanent purchased tiers; 0 = not owned. Multipliers come from Shared.Config.BoostConfig.
+	Boosts = { CurrencyBoost = 0, XPBoost = 0 },
 
-	PendingCash = 0,
 	LastTimeJoined = 0,
 	LastTimeLeaved = 0,
 	Playtime = 0,
@@ -69,18 +68,6 @@ return {
 	PlaytimeRewards = { CurrentRewardIndex = 1, TimePlayedThisSession = 0 },
 	StarterPack = { Available = true, Started = false, OfferTime = 0, Remaining = 900, Purchased = false },
 	GroupRewardClaimed = false,
-
-	-- Read by the current DecorService/InventoryService until PlacementService replaces them with Placed/Inventory.
-	PlacedDecor = {},
-	DecorCredits = {},
-
-	-- { [tostring(userId)] = true }
-	PlotLikedBy = {},
-
-	Settings = { Music = true, SFX = true },
-	TutorialCompleted = false,
-	TutorialStep = 0,
-	TutorialPlaceRewardGranted = false,
 	-- Highest Shared.Config.OnboardingFunnel step reached; persisted so each step logs once per lifetime.
 	FunnelStep = 0,
 }

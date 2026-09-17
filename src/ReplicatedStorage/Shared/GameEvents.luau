@@ -1,15 +1,16 @@
 --!strict
--- Server-side gameplay signal bus: systems fire, quests/skills/rank/stats/analytics connect.
+-- Server-side gameplay signal bus: systems fire, quests/progression/stats/analytics connect.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Signal = require(ReplicatedStorage.Packages.Signal)
 
-export type Skill = "Cooking" | "Service" | "Cleaning" | "Farming" | "Ranching"
-export type StaffRole = "Cleaner" | "Chef" | "Waiter" | "Farmer" | "Rancher" | "Manager"
-export type CustomerType = "Normal" | "Regular" | "Foodie" | "Critic" | "Royal"
-export type RecipeTier = "Basic" | "Uncommon" | "Rare" | "Premium" | "Gourmet" | "Special"
-export type Currency = "Cash" | "Diamonds"
-export type UnlockId = "Farm" | "Animals" | "LandPlot1" | "LandPlot2" | "LandPlot3" | "LandPlot4" | "LandPlot5"
+export type JoeState = "Idle" | "Routine" | "Suspicious" | "Chase" | "Search" | "Stunned" | "Away"
+export type RoundPhase = "Lobby" | "Countdown" | "Active" | "Ending"
+export type RoundOutcome = "Escaped" | "Caught" | "TimeUp"
+export type NoiseKind = "Footstep" | "Sprint" | "Door" | "Drop" | "Throw" | "Break" | "Craft" | "Scripted"
+export type MaterialRarity = "Common" | "Uncommon" | "Rare" | "Secret"
+export type ClassId = "Scavenger" | "Runner" | "Ghost" | "Tinkerer" | "Medic" | "Scout"
+export type StunCause = "Sabotage" | "Trap" | "Item"
 
 export type Connection = Signal.Connection
 
@@ -20,28 +21,37 @@ export type Event<T...> = {
 }
 
 export type GameEvents = {
-	CustomerArrived: Event<(Player, CustomerType)>,
-	CustomerServed: Event<(Player, CustomerType, string, number)>,
-	CustomerLeftUnhappy: Event<(Player, string)>,
-	MealCooked: Event<(Player, string, RecipeTier, boolean)>,
-	DishCleaned: Event<(Player, number, boolean)>,
-	CashEarned: Event<(Player, number, string)>,
-	DiamondsEarned: Event<(Player, number, string)>,
-	ItemBought: Event<(Player, string, Currency)>,
-	ItemPlaced: Event<(Player, string)>,
-	ItemRemoved: Event<(Player, string)>,
-	CropPlanted: Event<(Player, string, number)>,
-	CropHarvested: Event<(Player, string, number)>,
-	AnimalOwnedChanged: Event<(Player, string, number)>,
-	AnimalProduced: Event<(Player, string, number)>,
-	Processed: Event<(Player, string, string, number)>,
-	StaffHired: Event<(Player, StaffRole)>,
-	SkillXP: Event<(Player, Skill, number)>,
-	SkillLevelUp: Event<(Player, Skill, number)>,
+	RoundStarted: Event<(number, { Player })>,
+	RoundEnded: Event<(number, RoundOutcome, number)>,
+	PlayerJoinedRound: Event<(Player, number)>,
+	PlayerSpotted: Event<(Player, Vector3)>,
+	ChaseStarted: Event<(Player,)>,
+	ChaseEnded: Event<(Player, number)>,
+	NoiseEmitted: Event<(Player?, NoiseKind, Vector3, number)>,
+	DoorOpened: Event<(Player?, string)>,
+	ObjectCrafted: Event<(Player, string)>,
+	ObjectUsed: Event<(Player, string, string?)>,
+	MaterialCollected: Event<(Player, string, MaterialRarity)>,
+	RecipeDiscovered: Event<(Player, string)>,
+	ObjectiveCompleted: Event<(Player, string, number)>,
+	SecretFound: Event<(Player, string)>,
+	PlayerHidden: Event<(Player, string, boolean)>,
+	PlayerDowned: Event<(Player,)>,
+	PlayerRevived: Event<(Player, Player)>,
+	PlayerEscaped: Event<(Player, number)>,
+	PlayerCaught: Event<(Player, number)>,
+	JoeStateChanged: Event<(JoeState, JoeState)>,
+	JoeStunned: Event<(Player?, StunCause, number)>,
+	JoeDeparted: Event<(number,)>,
+	JoeReturned: Event<()>,
+	CurrencyEarned: Event<(Player, number, string)>,
+	ClassEquipped: Event<(Player, ClassId)>,
+	ClassUnlocked: Event<(Player, ClassId)>,
+	ClassXP: Event<(Player, ClassId, number)>,
+	ClassLevelUp: Event<(Player, ClassId, number)>,
 	RankChanged: Event<(Player, number, number)>,
 	QuestCompleted: Event<(Player, number)>,
-	UnlockGranted: Event<(Player, UnlockId)>,
-	DayAdvanced: Event<(Player, number)>,
+	ShopPurchase: Event<(Player, string, number)>,
 }
 
 local function event(): any
@@ -49,28 +59,37 @@ local function event(): any
 end
 
 local GameEvents: GameEvents = {
-	CustomerArrived = event(),
-	CustomerServed = event(),
-	CustomerLeftUnhappy = event(),
-	MealCooked = event(),
-	DishCleaned = event(),
-	CashEarned = event(),
-	DiamondsEarned = event(),
-	ItemBought = event(),
-	ItemPlaced = event(),
-	ItemRemoved = event(),
-	CropPlanted = event(),
-	CropHarvested = event(),
-	AnimalOwnedChanged = event(),
-	AnimalProduced = event(),
-	Processed = event(),
-	StaffHired = event(),
-	SkillXP = event(),
-	SkillLevelUp = event(),
+	RoundStarted = event(),
+	RoundEnded = event(),
+	PlayerJoinedRound = event(),
+	PlayerSpotted = event(),
+	ChaseStarted = event(),
+	ChaseEnded = event(),
+	NoiseEmitted = event(),
+	DoorOpened = event(),
+	ObjectCrafted = event(),
+	ObjectUsed = event(),
+	MaterialCollected = event(),
+	RecipeDiscovered = event(),
+	ObjectiveCompleted = event(),
+	SecretFound = event(),
+	PlayerHidden = event(),
+	PlayerDowned = event(),
+	PlayerRevived = event(),
+	PlayerEscaped = event(),
+	PlayerCaught = event(),
+	JoeStateChanged = event(),
+	JoeStunned = event(),
+	JoeDeparted = event(),
+	JoeReturned = event(),
+	CurrencyEarned = event(),
+	ClassEquipped = event(),
+	ClassUnlocked = event(),
+	ClassXP = event(),
+	ClassLevelUp = event(),
 	RankChanged = event(),
 	QuestCompleted = event(),
-	UnlockGranted = event(),
-	DayAdvanced = event(),
+	ShopPurchase = event(),
 }
 
 return GameEvents

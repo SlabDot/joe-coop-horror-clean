@@ -5,7 +5,7 @@
 	Public API:
 	    GiftController:Open(productId)   -- pick a friend, then gift `productId`
 
-	Other controllers (e.g. ShopController / DecorController) can call
+	Other controllers (e.g. ShopController) can call
 	Loader.GiftController:Open(productId).
 
 	UI NOTE: our UI has NO dedicated Gift picker panel (unlike the reference,

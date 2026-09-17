@@ -2,155 +2,93 @@
 local GameConfig = {}
 
 GameConfig.Currencies = {
-	Cash = { startAmount = 500 },
+	Currency = { startAmount = 250 },
 }
 
-GameConfig.Income = {
-	TickSeconds = 1,
-	-- Scalar on passive per-tick income. 0 disables passive income.
-	IncomePerTick = 0.01,
-	EarnMultiplierPerTier = 1.5,
-	-- false = income accrues to the tip jar and is collected; true = straight to Cash.
-	AutoToCash = false,
+-- Payouts are settled once, at the end of a round, by RewardService. There is no passive income.
+GameConfig.Payouts = {
+	Objective = 40,
+	Escape = 150,
+	Secret = 75,
+	MaterialCollected = 2,
+	ItemCrafted = 8,
+	JoeStunned = 15,
+	Revive = 25,
+	-- Currency per second survived, capped at SurvivalCapSeconds so hiding in a corner for a
+	-- whole round still pays less than one objective.
+	SurvivalPerSecond = 0.05,
+	SurvivalCapSeconds = 240,
+	-- Applied to the whole round payout when every living player escaped.
+	TeamEscapeMultiplier = 1.25,
+	-- Applied when the round ended in Caught or TimeUp; a loss still pays something.
+	LossMultiplier = 0.5,
 }
 
--- Welcome-back cash = automated rate * min(awaySeconds, MaxHours * 3600) * Rate. The automated rate is what hired
--- staff can run with no player, selling only free-ingredient recipes, so logging out never out-earns playing.
-GameConfig.Offline = {
-	Enabled = true,
-	MaxHours = 8,
-	Rate = 0.5,
-	MinSecondsToShow = 60,
+-- Account-level XP, split evenly across the classes a player used during the round.
+GameConfig.Experience = {
+	PerObjective = 60,
+	PerEscape = 200,
+	PerSecret = 100,
+	PerMinuteSurvived = 20,
 }
 
--- One in-game day per LengthSeconds of lifetime playtime; DayService checks every TickSeconds.
-GameConfig.Day = {
-	LengthSeconds = 1200,
-	TickSeconds = 5,
-}
-
--- Roblox badge ids for this universe; id 0 skips the award. stat is a Stats counter, "RecipesDiscovered" or "Day".
+-- Roblox badge ids for this universe; id 0 skips the award. `stat` is a ProfileTemplate.Stats counter.
 GameConfig.Badges = {
-	Served100 = { id = 0, stat = "Served", atLeast = 100 },
-	UniqueRecipes10 = { id = 0, stat = "RecipesDiscovered", atLeast = 10 },
-	Day7 = { id = 0, stat = "Day", atLeast = 7 },
+	FirstEscape = { id = 0, stat = "Escapes", atLeast = 1 },
+	Escapes25 = { id = 0, stat = "Escapes", atLeast = 25 },
+	Secrets10 = { id = 0, stat = "SecretsFound", atLeast = 10 },
+	Matches100 = { id = 0, stat = "MatchesPlayed", atLeast = 100 },
 }
 
--- Sim tunables shared by KitchenService, FarmService, DishService and RestaurantService.
-GameConfig.Kitchen = {
-	-- Fridge slots before any fridge is placed; each placed fridge adds its stats.storage.
-	BaseFridgeCapacity = 20,
-	-- Max studs between a player and a station for an intent to count.
-	InteractDistance = 14,
-	TickSeconds = 0.25,
-}
-
--- Restaurant sim (GDD §3). Placeholder numbers until BALANCE.md sets them.
-GameConfig.Restaurant = {
-	TickSeconds = 0.5,
-	-- Seconds a served customer eats before paying.
-	EatSeconds = 8,
-	-- Seconds to wash one dish at washSpeed 1 with no Cleaning bonus.
-	WashSecondsPerDish = 3,
-	-- Dirty dishes a player can carry at once.
-	CarryDishes = 5,
-	-- A seat joins the nearest TableTop within this many studs (needs placed models).
-	SeatGroupRadius = 8,
-	-- Item kinds whose Seat attachments (or stats.seats) become customer seats.
-	SeatKinds = { "Chair", "Stool", "Booth" },
-}
-
--- Ranch and processing (GDD §8). Placeholder numbers until BALANCE.md sets them.
-GameConfig.Ranch = {
-	-- Most jobs one processing building can have queued at once.
-	MaxProcessingQueue = 5,
-}
-
--- Farm (GDD §7). Placeholder numbers until BALANCE.md sets them.
-GameConfig.Farm = {
-	-- A crop planted within this many studs of a Bee Hive grows faster by HiveGrowBoost (added to the Farming speed effect).
-	HiveBoostRadius = 20,
-	HiveGrowBoost = 0.25,
-}
-
--- While false, TutorialService reports every player as completed and writes nothing to
--- the profile, so flipping it back resumes each player's saved progress.
+-- While false, TutorialService reports every player as completed and writes nothing to the
+-- profile, so flipping it back resumes each player's saved progress.
 GameConfig.TutorialEnabled = true
-
-GameConfig.Plots = {
-	-- Folder of per-player plot anchor Parts. With no anchors, PlotService lays plots out
-	-- on the grid below.
-	ContainerPath = { "Workspace", "Default", "Plots" },
-	-- Both paths must end in the same name: PlotService renames the template to the last
-	-- element of the fallback path when it moves it.
-	PlotTemplatePath = { "ReplicatedStorage", "Assets", "PlotTemplate" },
-	PlotTemplateFallbackPath = { "ServerStorage", "Assets", "PlotTemplate" },
-	-- Part inside the template aligned to each anchor; its rotation sets the plot's facing.
-	PlotOriginName = "PlotOrigin",
-	MaxPlots = 6,
-	GridSpacing = Vector3.new(-560, 0, 515),
-	GridColumns = 2,
-	GridOrigin = Vector3.new(0, 0, 0),
-
-	CoveredClearance = 16,
-	ZoneYBand = 8,
-	ZoneEdgeSlack = 0.5,
-	AttractionCell = 38,
-	AttractionMargin = 8,
-}
 
 -- PlayerWalkSpeed and PlayerJumpHeight are duplicated in default.project.json
 -- (StarterPlayer.CharacterWalkSpeed / CharacterJumpHeight). Change both together.
 GameConfig.Movement = {
-	GuestWalkSpeed = 18,
-	PlayerWalkSpeed = 48,
-	PlayerJumpHeight = 7.2,
-	-- The stock Animate script scales locomotion playback by WalkSpeed / 16, which looks
-	-- fast-forwarded at 48. CharacterAnimsController clamps it to this.
+	LobbyWalkSpeed = 20,
+	PlayerWalkSpeed = 16,
+	PlayerSprintSpeed = 24,
+	PlayerCrouchSpeed = 7,
+	PlayerJumpHeight = 6.2,
+	-- The stock Animate script scales locomotion playback by WalkSpeed / 16.
 	PlayerAnimMaxSpeed = 1.4,
-	GuestJumpHeight = 10,
-	GuestHopChance = 0.04,
-	GuestHopCooldown = 8.0,
-	GuestStepHeight = 4,
-	-- Tallest ledge StepAssistController lifts the player onto.
-	PlayerStepHeight = 4,
-	GuestClimbSpeed = 20,
-	GuestClimbMinRise = 6,
-	GuestClimbMaxRise = 140,
-	GuestElevatedPoint = 6,
-	KinematicGuests = "auto",
+	-- Tallest ledge StepAssistController lifts the player onto; stairs and low furniture
+	-- must never trap a player who is being chased.
+	PlayerStepHeight = 3,
+	DownedCrawlSpeed = 4,
+}
+
+GameConfig.Stamina = {
+	Max = 100,
+	-- Sprinting for 8.3s from full drains the bar; regen is slower than spend on purpose.
+	DrainPerSecond = 12,
+	RegenPerSecond = 9,
+	-- Seconds of not sprinting before regen begins.
+	RegenDelay = 1.5,
+	-- Stamina needed to start sprinting again after hitting zero.
+	SprintUnlockAt = 15,
+	-- One vault or window climb.
+	VaultCost = 15,
+}
+
+GameConfig.Interaction = {
+	-- Max studs between a player and a prop for any interact/sabotage/pickup intent to count.
+	Reach = 12,
+	-- Seconds a player must hold to take a material or open a container.
+	PickupHoldSeconds = 0.4,
+	-- Seconds to revive a downed teammate; two revivers do not stack.
+	ReviveSeconds = 6,
+	-- Seconds a downed player has before they count as caught.
+	BleedOutSeconds = 45,
+	-- Downs a player can take in one round before the next down is an instant catch.
+	DownsBeforeCaught = 2,
 }
 
 GameConfig.Mobile = {
-	-- Fraction of the normal NPC cap on touch-only devices.
-	GuestDensityScale = 0.5,
-}
-
-GameConfig.Placement = {
-	GridSize = 4,
-	GridEnabledByDefault = true,
-	ToggleKey = Enum.KeyCode.G,
-	RotateStepDegrees = 45,
-	MaxPlacedItems = 300,
-	-- Vertical and edge slack (studs) when matching a footprint sample to a BuildZone part.
-	ZoneYBand = 8,
-	ZoneEdgeSlack = 0.5,
-	-- Studio only: a plot with no BuildZone parts accepts items anywhere inside its bounds, until the map is tagged.
-	AllowZonelessPlotsInStudio = true,
-}
-
-GameConfig.Social = {
-	-- 0 disables the group reward: Player:IsInGroup(0) is always false.
-	GroupId = 0,
-	GroupReward = {
-		ProfileKey = "GroupRewardClaimed",
-		Rewards = {
-			{ kind = "cash", amount = 25000 },
-		},
-	},
-	Likes = {
-		Enabled = true,
-	},
+	-- Touch devices lose the keyboard sprint modifier, so sprint is a toggle there.
+	SprintIsToggle = true,
 }
 
 -- Who can run chat commands (CommandService) and open the admin panel. AllowInStudio lets
@@ -166,32 +104,31 @@ GameConfig.Admins = {
 GameConfig.HighlightedUserIds = {} :: { number }
 
 GameConfig.Debug = {
-	-- Keep off for players: true shows the zone overlays during placement.
-	Placement = false,
-	-- Players get effectively unlimited Cash and spends are free. Keep off for live.
+	-- Draws Joe's vision cone, path waypoints and current state above his head. Never for live.
+	JoeAI = false,
+	-- Draws noise events as expanding spheres with their loudness.
+	Stimulus = false,
+	-- Players get effectively unlimited Currency and spends are free. Keep off for live.
 	UnlimitedMoney = false,
 	Sound = false,
 }
 
-GameConfig.Shops = {
-	-- Stalls are named by awning colour, so this maps role key -> model name. The HUD,
-	-- QuestTracker and TutorialController address shops by role key.
-	Models = {
-		RideShop = "RedShop",
-		DecorShop = "PinkShop",
-		SellShop = "GreenShop",
-		PremiumShop = "BlueShop",
+GameConfig.Social = {
+	-- 0 disables the group reward: Player:IsInGroup(0) is always false.
+	GroupId = 0,
+	GroupReward = {
+		ProfileKey = "GroupRewardClaimed",
+		Rewards = {
+			{ kind = "currency", amount = 1000 },
+		},
 	},
-	Panels = {
-		RideShop = "ItemShop",
-		DecorShop = "Decorations",
-		SellShop = "Sell",
-		PremiumShop = "Store",
-	},
-	RestockSeconds = 300,
-	-- The cheapest item is always stocked; the appear chance scales down to this for the
-	-- most expensive one.
-	StockAppearFloor = 0.25,
+}
+
+GameConfig.Leaderboards = {
+	-- OrderedDataStore categories; the key is also the ProfileTemplate.Stats counter.
+	Categories = { "Wins", "Escapes", "ObjectivesCompleted", "CurrencyEarned", "SecretsFound", "MatchesPlayed" },
+	TopCount = 50,
+	RefreshSeconds = 120,
 }
 
 GameConfig.Monetization = {
@@ -200,16 +137,8 @@ GameConfig.Monetization = {
 	FakePurchases = false,
 }
 
-GameConfig.Templates = {
-	FolderName = "Templates",
-	AttractionsRoot = "ServerStorage",
-	AttractionsFolder = "Attractions",
-	DecorRoot = "ReplicatedStorage",
-	DecorFolder = "Decor",
-}
-
 GameConfig.Data = {
-	StoreName = "FoodTruck_v1",
+	StoreName = "JoeGame_v1",
 	AutosaveSeconds = 120,
 	StudioSaveDisabled = false, -- set true to skip DataStore writes while testing in Studio
 }
