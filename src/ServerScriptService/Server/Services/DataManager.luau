@@ -72,11 +72,13 @@ DataManager.Changed = createSignal()
 -- Packet (see PacketSync) or stays server-side in the profile.
 --
 -- Current readers (keep this list in sync if you add one):
---   Currency             -> CashController (lobby currency counter)
---   Settings.Music/.SFX  -> BGMusicController, SFXController, SettingsController
+--   Currency   -> CashController's currency counter, Shared.Util.Wallet
+--   Settings   -> BGMusicController (.Music), SFXController (.SFX), SettingsController (all four)
+--   GamePasses -> StoreController, to show OWNED instead of prompting a second purchase
 local MIRROR_KEYS: { [string]: boolean } = {
 	Currency = true,
 	Settings = true,
+	GamePasses = true,
 }
 
 local function classForValue(value: any): string?
@@ -104,10 +106,10 @@ local function ensureChild(parent: Instance, name: string, className: string): I
 end
 
 -- Diff `tbl` into `folder`: add what's new, update what changed, remove what's
--- gone. The old code did ClearAllChildren + rebuild, which destroyed and
--- recreated the entire subtree on every write — so placing one decor re-sent
--- every placement to every client. Setting a property to its current value is a
--- no-op in Roblox, so an unchanged key costs nothing on the wire.
+-- gone. ClearAllChildren + rebuild would destroy and recreate the entire subtree on
+-- every write, re-replicating every key to every client for a one-key change. Setting a
+-- property to its current value is a no-op in Roblox, so an unchanged key costs nothing
+-- on the wire.
 local function syncFolder(folder: Instance, tbl: { [any]: any })
 	local keep: { [string]: boolean } = {}
 
@@ -198,7 +200,7 @@ function DataManager:SetValue(player: Player, path: string, value: any)
 	node[key] = value
 
 	-- Re-sync the whole top-level subtree from the profile. Non-whitelisted roots
-	-- (PlacedDecor, Quests, GamePasses, ...) touch no instances at all.
+	-- (Quests, GamePasses, Stats, ...) touch no instances at all.
 	syncRoot(playerData, parts[1], profile.Data[parts[1]])
 
 	DataManager.Changed:Fire(player, path, value)
@@ -229,11 +231,11 @@ function DataManager:AdjustValue(player: Player, path: string, amount: number)
 	local rounded = math.round(amount)
 	node[key] += rounded
 
-	-- No-op for non-whitelisted roots — notably TipJar, which used to push a
-	-- NumberValue to every client in the server once per income tick.
+	-- No-op for non-whitelisted roots, so a high-frequency counter never pushes a
+	-- NumberValue to every client in the server.
 	syncRoot(playerData, parts[1], profile.Data[parts[1]])
 
-	-- Auto-track Total<Path> on positive gains (e.g. Cash -> TotalCash).
+	-- Auto-track Total<Path> on positive gains (e.g. Currency -> TotalCurrency).
 	if rounded > 0 then
 		local totalKey = "Total" .. key
 		if profile.Data[totalKey] ~= nil and typeof(profile.Data[totalKey]) == "number" then

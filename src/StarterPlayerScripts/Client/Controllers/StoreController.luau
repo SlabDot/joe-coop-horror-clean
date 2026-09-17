@@ -1,15 +1,13 @@
 --!strict
 --[[
-	StoreController (client) — the Robux store, ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
-	Wires PlayerGui.Store. It does NOT toggle the panel (HUDController owns panel
+	The Robux store. Wires PlayerGui.Store. It does NOT toggle the panel (HUDController owns panel
 	visibility and Header.ButtonExit).
 
 	The place authors the storefront (Store.Frame.Content.Store, a ScrollingFrame of
 	sections); this module only decides WHAT each card sells and keeps its face honest.
 	GroupRewards is wired by GroupRewardController.
 
-	⚠️ CARD NAME ≠ PRODUCT KEY. CARD_SPECS is the ONLY place a card's instance path is
+	CARD NAME is not the PRODUCT KEY. CARD_SPECS is the ONLY place a card's instance path is
 	connected to the PremiumShopConfig key it sells. Copy on every card is rewritten
 	from config, so a card can never advertise something the config doesn't sell.
 
@@ -48,19 +46,14 @@ type Spec = {
 
 -- Paths are instance names authored in the place's Store kit.
 local CARD_SPECS: { Spec } = {
-	{ path = "Gamepasses1/DoubleBananas", kind = "pass", id = "DoubleBananas" },
 	{ path = "Gamepasses1/VIP", kind = "pass", id = "VIP" },
-	{ path = "Gamepasses1/DoubleLuck", kind = "pass", id = "AutoCollect" },
-	{ path = "Gamepasses2/DoubleSpeed", kind = "pass", id = "DoubleOffline" },
-	{ path = "Gamepasses2/DoubleVisitors", kind = "pass", id = "DoubleMonkey" },
 
-	{ path = "Bananas/GiantPack", kind = "product", id = "Cash_Giant" },
-	{ path = "Bananas/OtherPacks/LargePack", kind = "product", id = "Cash_Large" },
-	{ path = "Bananas/OtherPacks/SmallPack", kind = "product", id = "Cash_Small" },
-	{ path = "Bananas/OtherPacks/TinyPack", kind = "product", id = "Cash_Tiny" },
+	{ path = "Bananas/GiantPack", kind = "product", id = "CurrencyHuge" },
+	{ path = "Bananas/OtherPacks/LargePack", kind = "product", id = "CurrencyLarge" },
+	{ path = "Bananas/OtherPacks/SmallPack", kind = "product", id = "CurrencyMedium" },
+	{ path = "Bananas/OtherPacks/TinyPack", kind = "product", id = "CurrencySmall" },
 }
 
--- ── Motion ───────────────────────────────────────────────────────────────────
 -- The kit ships the sparkle art but nothing that moves it. UITweenController owns
 -- button feel (hover tilt / press pop) and the sunburst spin; the two things it
 -- can't know about are here: the per-star twinkle, and the shelf's entrance when
@@ -121,10 +114,8 @@ local function playEntrance(cards: { GuiObject })
 	end
 end
 
-
 local StoreController = {}
 
--- ── Small helpers ────────────────────────────────────────────────────────────
 
 local function resolve(root: Instance?, path: string): Instance?
 	local node = root
@@ -184,7 +175,6 @@ function StoreController:Start()
 	local PromptProductPacket = Packet("PromptProduct")
 	local PromptGamepassPacket = Packet("PromptGamepass")
 
-	-- ── Pick the real section list ──────────────────────────────────────────
 	local sections, leftovers = UIKit.StoreSections(playerGui, 30)
 	if not sections then
 		warn("[StoreController] no curated Store section list — store not wired")
@@ -208,7 +198,6 @@ function StoreController:Start()
 		end
 	end
 
-	-- ── Price ───────────────────────────────────────────────────────────────
 	-- `id == 0` means NO PRODUCT EXISTS for this card yet. The kit bakes a
 	-- placeholder price into the art, and leaving that up advertises a number the
 	-- player cannot pay for something they cannot buy.
@@ -245,7 +234,6 @@ function StoreController:Start()
 		end)
 	end
 
-	-- ── Card wiring ─────────────────────────────────────────────────────────
 	local entranceCards: { GuiObject } = {}
 
 	for _, spec in ipairs(CARD_SPECS) do
@@ -330,11 +318,11 @@ function StoreController:Start()
 				warn(("[StoreController] card '%s' sells unknown product '%s'"):format(spec.path, spec.id))
 				continue
 			end
-			-- Sync the displayed Value to the granted cash, so a card can never show
+			-- Sync the displayed Value to the granted amount, so a card can never show
 			-- an amount it doesn't give.
-			local grantCash = product.Grant and product.Grant.Cash
-			if grantCash then
-				UIKit.SetText(content:FindFirstChild("Value"), "$" .. Format.Comma(grantCash))
+			local grantCurrency = product.Grant and product.Grant.Currency
+			if grantCurrency then
+				UIKit.SetText(content:FindFirstChild("Value"), Format.Comma(grantCurrency))
 			end
 			onClick(buyButton, function()
 				PromptProductPacket:Fire({ key = spec.id })
@@ -343,7 +331,6 @@ function StoreController:Start()
 		end
 	end
 
-	-- ── Motion ──────────────────────────────────────────────────────────────
 	local twinkles = buildTwinkles(sections)
 	local frame = panel.Frame
 	if frame and frame:IsA("GuiObject") then
@@ -362,7 +349,6 @@ function StoreController:Start()
 		frame:GetPropertyChangedSignal("Visible"):Connect(onVisible)
 	end
 
-	-- ── HUD entry points ────────────────────────────────────────────────────
 	-- The Store header's gift button opens the friend picker with NO product bound
 	-- yet (0) — the player picks who to gift, then picks what from the store.
 	local gift = UIKit.ResolveButton(panel.Header, { "ButtonGift" })

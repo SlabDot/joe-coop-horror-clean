@@ -6,22 +6,9 @@
 	it as a controller. Pulled in directly
 	with require(script.Parent:WaitForChild("UIAnim")).
 
-	WHY THIS EXISTS
-	---------------
-	Panel motion was split across two owners that didn't agree:
-
-	  * HUDController owned visibility and did a bare `popOpen` — UIScale snapped to
-	    0 and sprang back — with NO close animation at all. Closing was a raw
-	    `Visible = false`, so every panel vanished on a single frame.
-	  * UITweenController had a nicer engine (scale + Lighting blur) in
-	    :OpenFrame/:CloseFrame, but nothing has called those since panels stopped
-	    being children of HUD.Center. It was dead code, which is why the blur never
-	    once appeared in game.
-
-	So: one engine here, HUDController drives it, UITweenController delegates to it.
+	One engine: HUDController drives it, UITweenController delegates to it.
 
 	THE MOTION
-	----------
 	Open  — the panel rises from RISE px below its home while scaling up from
 	        START_SCALE. Scale eases Back/Out (a small overshoot = the "pop"),
 	        position eases Quint/Out (decelerates hard, so the rise reads as smooth
@@ -37,7 +24,6 @@
 	        costs one tween per visible card, once, on open.
 
 	THE BACKDROP
-	------------
 	Two layers, tweened together with the panel:
 	  * Lighting blur (the existing BlurCustom) — blurs the 3D world behind the UI.
 	  * A full-screen dim ScreenGui — separates the panel from the HUD behind it.
@@ -53,20 +39,16 @@
 	one of them.
 
 	BASE SCALE
-	----------
 	Every scale animation is RELATIVE to whatever the object was authored at, and the
 	base is published as the `UIAnimBaseScale` attribute.
 
 	Two reasons. (1) A panel or card authored with its own UIScale — a responsive
-	scaler, a card deliberately sized at 0.9 — used to be silently reset to 1.0 the
-	first time it was opened and closed, because the old code adopted the authored
-	UIScale and then hard-set `.Scale = 1` on completion. (2) UITweenController
-	captures a button's resting scale when it hooks it for hover; if it happens to
-	hook a card mid-cascade it would capture 0.86 as "resting" and that button would
-	stay shrunk forever. It reads the attribute instead — see ensureUIScale there.
+	scaler, a card deliberately sized at 0.9 — must come back to THAT scale on close,
+	not to 1.0. (2) UITweenController captures a button's resting scale when it hooks
+	it for hover; hooking a card mid-cascade would capture 0.86 as "resting" and leave
+	that button shrunk forever. It reads the attribute instead — see ensureUIScale.
 
 	RE-ENTRANCY
-	-----------
 	Every frame carries a monotonic token. Starting an open or a close bumps it, and
 	the close completion no-ops unless its token is still current — so opening a
 	panel mid-close can't have the stale close hide it a moment later. While a close
@@ -89,7 +71,6 @@ local UIAnim = {}
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- ── Config ──────────────────────────────────────────────────────────────────
 
 --[[
 	PANEL MOTION — smooth, not punchy.
@@ -150,7 +131,6 @@ local CLOSE_FADE_EASE = TweenInfo.new(CLOSE_TIME, Enum.EasingStyle.Sine, Enum.Ea
 local BACKDROP_IN = TweenInfo.new(0.26, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 local BACKDROP_OUT = TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
 
--- ── Content cascade ─────────────────────────────────────────────────────────
 
 local STAGGER_STEP = 0.035     -- delay added per item
 local STAGGER_TIME = 0.26      -- each item's own tween length
@@ -178,7 +158,6 @@ local function staggerStep(): number
 	return IS_TOUCH and 0.025 or STAGGER_STEP
 end
 
--- ── Reduced motion ──────────────────────────────────────────────────────────
 
 -- Honour the platform's own "reduce motion" switch where the client exposes one,
 -- and let callers force it. Everything still OPENS and CLOSES — only the travel and
@@ -206,7 +185,6 @@ function UIAnim.IsReducedMotion(): boolean
 	return reducedMotion
 end
 
--- ── Blur ────────────────────────────────────────────────────────────────────
 
 -- Never WaitForChild here: this runs at require() time and a miss would hang the
 -- whole ModuleLoader Ignite. Self-create the fallback instead.
@@ -224,7 +202,6 @@ do
 	end
 end
 
--- ── Dim backdrop ────────────────────────────────────────────────────────────
 
 local dimGui: ScreenGui? = nil
 local dimFrame: Frame? = nil
@@ -346,7 +323,6 @@ function UIAnim.SuspendBackdrop(): () -> ()
 	end
 end
 
--- ── Scale plumbing ──────────────────────────────────────────────────────────
 
 --[[
 	The UIScale we drive for `obj`, plus the scale the object was AUTHORED at.
@@ -399,7 +375,6 @@ function UIAnim.BaseScale(obj: GuiObject?): number
 	return scale and scale.Scale or 1
 end
 
--- ── Per-frame state ─────────────────────────────────────────────────────────
 
 type State = {
 	home: UDim2,
@@ -460,7 +435,6 @@ local function stateFor(frame: GuiObject): State
 	return st
 end
 
--- ── "Is anything open?" ─────────────────────────────────────────────────────
 
 --[[
 	One broadcast whenever the game goes from no-panel to some-panel and back.
@@ -509,7 +483,6 @@ local function screenOrder(frame: GuiObject): number?
 	return nil
 end
 
--- ── Content cascade ─────────────────────────────────────────────────────────
 
 local staggerTokens: { [Instance]: number } = {}
 
@@ -642,7 +615,6 @@ local function cascadeTarget(frame: GuiObject): Instance?
 	return content
 end
 
--- ── Public ──────────────────────────────────────────────────────────────────
 
 --[[
 	Capture a panel's resting position before anything has moved it. Optional —
@@ -832,7 +804,6 @@ function UIAnim.Snap(frame: GuiObject?)
 	notifyPanelState()
 end
 
--- ── Tab switching ───────────────────────────────────────────────────────────
 
 --[[
 	Swap one section of a panel for another.
@@ -856,7 +827,6 @@ function UIAnim.SwitchTo(outFrame: GuiObject?, inFrame: GuiObject?)
 	UIAnim.Stagger(inFrame, { delay = 0 })
 end
 
--- ── Fading a subtree ────────────────────────────────────────────────────────
 
 --[[
 	Fading a plain Frame means walking every descendant's own transparency — there is
@@ -943,7 +913,6 @@ function UIAnim.ForgetFade(root: Instance?)
 	if root then fadeCache[root] = nil end
 end
 
--- ── Swapping two things in one slot ─────────────────────────────────────────
 
 local SWAP_OUT_TIME = 0.16
 local SWAP_IN_TIME = 0.30
@@ -1099,7 +1068,6 @@ function UIAnim.Swap(key: Instance, outObj: GuiObject?, inObj: GuiObject?)
 	end)
 end
 
--- ── Attention ───────────────────────────────────────────────────────────────
 
 local pulseTokens: { [GuiObject]: number } = {}
 

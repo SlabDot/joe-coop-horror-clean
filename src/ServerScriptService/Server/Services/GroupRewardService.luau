@@ -1,7 +1,7 @@
 --!strict
 --[[
 	GroupRewardService (server) — ported onto the ModuleLoader framework (NOT Knit).
-	Grants a one-time cash reward to players who are members of the
+	Grants a one-time currency reward to players who are members of the
 	game's Roblox group. On the client's CHECK click it fires GroupRewardCheck;
 	we verify group membership (pcall'd Player:IsInGroup), confirm the profile
 	flag isn't already set, grant the reward, persist GroupRewardClaimed = true,
@@ -40,13 +40,12 @@ local SOCIAL = GameConfig.Social or {}
 local GROUP_REWARD = SOCIAL.GroupReward or {}
 local GROUP_ID = SOCIAL.GroupId or 0
 local PROFILE_KEY = GROUP_REWARD.ProfileKey or "GroupRewardClaimed"
--- Reward rows; single source of truth shared with the client. Only cash rows are granted.
+-- Reward rows; single source of truth shared with the client. Only currency rows are granted.
 local REWARDS = GROUP_REWARD.Rewards or {}
 
 local GroupRewardService = {}
 
 local DataManager: any
-local CashService: any
 
 local function notify(player: Player, text: string, kind: string?)
 	pcall(function()
@@ -83,20 +82,18 @@ function GroupRewardService:HasClaimed(player: Player): boolean
 end
 
 function GroupRewardService:_grant(player: Player)
-	CashService = CashService or Loader.CashService
+	local CurrencyService = Loader.CurrencyService
+	if not CurrencyService then
+		warn("[GroupRewardService] CurrencyService unavailable; reward not granted")
+		return
+	end
 	for _, r in ipairs(REWARDS) do
-		if r.kind == "cash" and (r.amount or 0) > 0 then
-			do
-				-- Economy analytics: group-join reward.
-				local Analytics = Loader.AnalyticsService
-				if Analytics then
-					pcall(function() Analytics:LogCashSource(player, r.amount, "Group") end)
-				end
-			end
-			if CashService and typeof(CashService.AddCash) == "function" then
-				CashService:AddCash(player, r.amount, false) -- no earnings multiplier on rewards
-			elseif DataManager then
-				DataManager:AdjustValue(player, "Cash", r.amount)
+		if r.kind == "currency" and (r.amount or 0) > 0 then
+			CurrencyService:Grant(player, "Currency", r.amount, "Group")
+			-- Economy analytics: group-join reward.
+			local Analytics = Loader.AnalyticsService
+			if Analytics then
+				pcall(function() Analytics:LogCurrencySource(player, r.amount, "Group") end)
 			end
 		end
 	end
@@ -144,7 +141,6 @@ end
 
 function GroupRewardService:Start()
 	DataManager = DataManager or Loader.DataManager
-	CashService = Loader.CashService
 
 	-- ⚠ RATE LIMITED: _onCheck runs `Player:IsInGroup`, a WEB CALL, and spawns a
 	-- thread per packet. A real client checks once (and again when the player presses

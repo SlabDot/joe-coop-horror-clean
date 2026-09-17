@@ -1,6 +1,5 @@
 --!strict
 --[[
-	AnalyticsService (server) — ported onto the ModuleLoader framework (NOT Knit).
 	Thin wrapper over Roblox's AnalyticsService for funnel / custom / economy
 	events. Everything is pcall-guarded and no-ops when the underlying service is
 	unavailable (e.g. unpublished places), so callers never need to guard.
@@ -15,8 +14,8 @@
 
 	Call directly from other services for the rest:
 		:LogCustom(player, eventName, value?, customData?)
-		:LogCashSource(player, amount, sku)   -- cash EARNED  (see SKU_TX for buckets)
-		:LogCashSink(player, amount, sku)     -- cash SPENT
+		:LogCurrencySource(player, amount, sku)   -- currency EARNED (see SKU_TX for buckets)
+		:LogCurrencySink(player, amount, sku)     -- currency SPENT
 		:LogEconomyEvent(...)                 -- raw passthrough; prefer the two above
 
 	PUBLIC API (Loader.AnalyticsService).
@@ -26,7 +25,6 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
-local Steps = require(ReplicatedStorage.Shared.Config.TutorialSteps)
 local Funnel = require(ReplicatedStorage.Shared.Config.OnboardingFunnel)
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
@@ -45,7 +43,7 @@ local ONBOARDING_FUNNEL_NAME = "onboarding funnel"
 
 -- Where inside the JOIN itself do players fall off? Session-scoped, one pass per
 -- join. Steps 1-4 fire server-side along the join path (PlayerAdded → profile →
--- plot → character); step 5 is the client's word that the loading screen actually
+-- lobby → character); step 5 is the client's word that the loading screen actually
 -- handed off — the only step that proves the player SAW the game. A player who
 -- reaches 4 but never 5 is the "stuck on the loading screen" bucket that
 -- [JoinTiming] prints can't see. Names are dashboard-stable — don't rename.
@@ -53,8 +51,8 @@ local JOIN_FUNNEL_NAME = "join funnel"
 local JOIN_STEPS: { string } = {
 	"Joined",       -- 1: PlayerAdded
 	"DataLoaded",   -- 2: profile + mirror live (DataManager)
-	"PlotAssigned", -- 3: plot built + assigned (PlotService.AssignPlot)
-	"Spawned",      -- 4: character loaded onto the lot (PlotService.SpawnPlayer)
+	"LobbyReady",   -- 3: lobby ready for this player
+	"Spawned",      -- 4: character loaded into the lobby
 	"Revealed",     -- 5: client loading screen fully handed off (JoinTelemetry)
 }
 
@@ -226,27 +224,25 @@ end
 --                   transactionType, itemSku, customFields?)
 --
 -- ROBLOX LIMITS (per experience) — every one of these is enforced by the design below:
---   5 currency types    -> we emit exactly ONE, "Cash".
+--   5 currency types    -> we emit exactly ONE, "Currency".
 --   20 transaction types-> we only ever use the built-in enum names.
 --   100 unique SKUs     -> skus are "<Bucket>:<detail>"; every bucket is declared in
 --                          SKU_TX below. Over the cap SKUs are DROPPED SILENTLY, so keep
 --                          detail values bounded (bucket by tier, never by raw id).
-local CURRENCY_CASH = "Cash"
+local CURRENCY_NAME = "Currency"
 
 -- Sku bucket -> Roblox transaction type. The bucket is the part of the sku before ":".
 -- Anything unlisted falls back to Gameplay rather than dropping the event.
 local SKU_TX: { [string]: string } = {
-	Offline    = "TimedReward",        -- offline earnings claim
-	Daily      = "TimedReward",        -- daily reward
-	Playtime   = "TimedReward",        -- playtime reward
+	Daily      = "TimedReward",
+	Playtime   = "TimedReward",
+	Round      = "Gameplay",           -- end-of-round payout
 	Quest      = "Gameplay",
 	Tutorial   = "Onboarding",
 	Group      = "Gameplay",
-	RobuxCash  = "IAP",                -- cash pack bought with Robux
-	Admin      = "Gameplay",           -- /cash — dev only, still worth seeing
-	Decor      = "Shop",               -- SINK: bought decor (bucketed, see limits)
-	Item       = "Shop",               -- SINK: boost/item bought with cash
-	TipJarTier = "Shop",               -- SINK: jar upgrade paid in cash (if ever)
+	RobuxPack  = "IAP",                -- currency pack bought with Robux
+	Admin      = "Gameplay",           -- /currency — dev only, still worth seeing
+	Shop       = "Shop",               -- SINK: anything bought with earned currency
 }
 
 local function txTypeFor(sku: string): string
@@ -254,10 +250,10 @@ local function txTypeFor(sku: string): string
 	return SKU_TX[bucket] or "Gameplay"
 end
 
-local function cashBalance(player: Player): number
+local function currencyBalance(player: Player): number
 	local DataManager = Loader.DataManager
 	if not DataManager then return 0 end
-	return tonumber(DataManager:GetValue(player, "Cash")) or 0
+	return tonumber(DataManager:GetValue(player, "Currency")) or 0
 end
 
 -- Roblox gives exactly three custom fields and caps the experience at 8,000 unique
@@ -285,7 +281,7 @@ local function dimensions(player: Player): { [string]: string }
 	}
 end
 
--- Low-level passthrough, correct signature. Prefer LogCashSource/LogCashSink.
+-- Low-level passthrough, correct signature. Prefer LogCurrencySource/LogCurrencySink.
 function AnalyticsService:LogEconomyEvent(
 	player: Player, flowType: any, currencyType: string, amount: number,
 	endingBalance: number, transactionType: string, itemSku: string, customFields: any?
@@ -324,7 +320,8 @@ end
 ]]
 local COALESCE_WINDOW = 30
 
--- Per-customer income buckets join this set when the M1 serving loop starts paying.
+-- Buckets whose income arrives many times a minute. Joe banks at round end, so nothing
+-- trickles yet; a per-second source would be added here rather than logged event-by-event.
 local TRICKLE_BUCKETS: { [string]: boolean } = {}
 
 local function isTrickle(sku: string): boolean
@@ -360,10 +357,10 @@ local function flushPlayer(player: Player)
 	-- erroring: the API needs a live player, and this is aggregate data.
 	if not (player and player.Parent) then return end
 
-	local balance, dims = cashBalance(player), dimensions(player)
+	local balance, dims = currencyBalance(player), dimensions(player)
 	for _, bucket in pairs(buckets) do
 		if bucket.amount > 0 then
-			AnalyticsService:LogEconomyEvent(player, bucket.flow, CURRENCY_CASH,
+			AnalyticsService:LogEconomyEvent(player, bucket.flow, CURRENCY_NAME,
 				bucket.amount, balance, txTypeFor(bucket.sku), bucket.sku, dims)
 		end
 	end
@@ -375,8 +372,8 @@ local function flushAll()
 	end
 end
 
--- Cash ENTERED the economy. Call at the point money is EARNED.
-function AnalyticsService:LogCashSource(player: Player, amount: number, sku: string)
+-- Currency ENTERED the economy. Call at the point it is EARNED.
+function AnalyticsService:LogCurrencySource(player: Player, amount: number, sku: string)
 	if not player or not player.Parent then return end
 	amount = math.floor(tonumber(amount) or 0)
 	if amount <= 0 then return end
@@ -384,17 +381,17 @@ function AnalyticsService:LogCashSource(player: Player, amount: number, sku: str
 		accumulate(player, Enum.AnalyticsEconomyFlowType.Source, sku, amount)
 		return
 	end
-	self:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Source, CURRENCY_CASH,
-		amount, cashBalance(player), txTypeFor(sku), sku, dimensions(player))
+	self:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Source, CURRENCY_NAME,
+		amount, currencyBalance(player), txTypeFor(sku), sku, dimensions(player))
 end
 
--- Cash LEFT the economy (spent on something).
-function AnalyticsService:LogCashSink(player: Player, amount: number, sku: string)
+-- Currency LEFT the economy (spent on something).
+function AnalyticsService:LogCurrencySink(player: Player, amount: number, sku: string)
 	if not player or not player.Parent then return end
 	amount = math.floor(tonumber(amount) or 0)
 	if amount <= 0 then return end
-	self:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Sink, CURRENCY_CASH,
-		amount, cashBalance(player), txTypeFor(sku), sku, dimensions(player))
+	self:LogEconomyEvent(player, Enum.AnalyticsEconomyFlowType.Sink, CURRENCY_NAME,
+		amount, currencyBalance(player), txTypeFor(sku), sku, dimensions(player))
 end
 
 function AnalyticsService:Init()
@@ -412,18 +409,6 @@ end
 -- name — we want the shape of the drop-off, not who dropped. Every leave is bucketed
 -- into a single `where=` value so the distribution is eyeball-able in the log, and a
 -- running tally per server turns those lines into percentages without any spreadsheet.
---
--- Read through the PlayerData MIRROR, not DataManager. DataManager releases the
--- profile in its own PlayerRemoving handler and ProfileService's ListenToRelease
--- immediately nils profiles[player] — so whichever handler runs second sees a dead
--- profile and every GetValue returns nil, i.e. every field reads as its default.
--- The mirror is a child of the Player instance and survives until the player is
--- destroyed, so it's still truthful here regardless of handler order.
-local function mirrorValue(player: Player, key: string): any
-	local pd = player:FindFirstChild("PlayerData")
-	local v = pd and pd:FindFirstChild(key)
-	return v and (v :: any).Value or nil
-end
 
 -- Running per-server distribution. Reset when the server dies (nothing persists).
 local leaveTally: { [string]: number } = {}
@@ -433,21 +418,18 @@ local TALLY_EVERY = 10 -- dump the distribution every N leaves (plus on shutdown
 -- Ordered most-broken to least, so a player is always attributed to the EARLIEST
 -- thing that went wrong for them:
 --   Join:*      — never got to play at all. Cross-reference [JoinTiming].
---   Tutorial:*  — quit mid-onboarding, at this exact step.
+--   Tutorial:*  — quit mid-onboarding, at this funnel step.
 --   Playing     — finished the tutorial and quit while playing.
+--
+-- Tutorial state comes from the attribute and the cached funnel step, not the PlayerData
+-- mirror: DataManager mirrors only Currency and Settings, and the profile is already
+-- released by the time this runs.
 local function leaveBucket(player: Player): string
 	if player:GetAttribute("DataLoaded") ~= true then
 		return "Join:DuringProfileLoad"
 	end
-	-- WasPlayable, NOT PlotIndex: ReleasePlot nils PlotIndex in its own PlayerRemoving
-	-- handler, and handler order vs this one is nondeterministic per boot — on the
-	-- wrong ordering every ordinary quit read as "Join:NeverPlayable".
-	if player:GetAttribute("WasPlayable") ~= true then
-		return "Join:NeverPlayable"
-	end
-	if mirrorValue(player, "TutorialCompleted") ~= true then
-		local step = tonumber(mirrorValue(player, "TutorialStep")) or 0
-		return "Tutorial:" .. (Steps.Names[step] or ("Step" .. tostring(step)))
+	if player:GetAttribute("TutorialCompleted") ~= true then
+		return "Tutorial:" .. Funnel.NameFor(funnelStep[player.UserId] or 0)
 	end
 	return "Playing"
 end
@@ -516,9 +498,10 @@ function AnalyticsService:Start()
 		-- [Join] line for someone who never actually got in.
 		if not player.Parent or player:GetAttribute("DataLoaded") ~= true then return end
 		AnalyticsService:LogJoinStep(player, 2) -- DataLoaded
-		local step = tonumber(mirrorValue(player, "TutorialStep")) or 0
-		local completed = mirrorValue(player, "TutorialCompleted") == true
-		local tutorial = completed and "done" or (Steps.Names[step] or ("Step" .. tostring(step)))
+		local DataManager = Loader.DataManager
+		local completed = DataManager ~= nil and DataManager:GetValue(player, "Tutorial.Completed") == true
+		local tutorial = completed and "done"
+			or Funnel.NameFor(AnalyticsService:GetOnboardingStep(player))
 
 		-- Back-fill the onboarding funnel for anyone already past the tutorial, silently,
 		-- so no historical step is ever reported as if it just happened.

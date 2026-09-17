@@ -1,8 +1,8 @@
 --!strict
 --[[
 	DailyRewardService.luau — ModuleLoader framework (NOT Knit).
-	7-day daily reward streak. Every day grants Cash that scales by day
-	(DailyRewardsConfig.CashFor).
+	7-day daily reward streak. Every day grants currency that scales by day
+	(DailyRewardsConfig.CurrencyFor).
 
 	* Streak semantics: DataManager field DailyRewards.Streak is the number of
 	  days ALREADY claimed (ProfileTemplate default 0). The next claimable day
@@ -11,7 +11,7 @@
 	  player misses too long (both in DailyRewardsConfig).
 
 	Data: Loader.DataManager — DailyRewards = { Streak, LastClaimed }.
-	Cash: Loader.CashService — :AddCash.
+	Currency: Loader.CurrencyService — :Grant.
 	Packets:
 		DailyRewardUpdate      server -> client
 		ClaimDailyReward       client -> server
@@ -43,7 +43,7 @@ local REWARDS = DailyRewardsConfig.Days
 local DailyRewardService = {}
 
 local DataManager
-local CashService
+local CurrencyService
 
 function DailyRewardService:GetRewardData(player: Player)
 	if not DataManager then return nil end
@@ -123,14 +123,14 @@ function DailyRewardService:ClaimReward(player: Player): boolean
 		return false
 	end
 
-	local cash = DailyRewardsConfig.CashFor(day)
-	if cash > 0 then
-		CashService:AddCash(player, cash, false)
+	local amount = DailyRewardsConfig.CurrencyFor(day)
+	if amount > 0 then
+		CurrencyService:Grant(player, "Currency", amount, "Daily")
 		-- Economy analytics: retention reward, kept out of the gameplay income streams.
 		do
 			local Analytics = Loader.AnalyticsService
 			if Analytics then
-				pcall(function() Analytics:LogCashSource(player, cash, "Daily") end)
+				pcall(function() Analytics:LogCurrencySource(player, amount, "Daily") end)
 			end
 		end
 	end
@@ -139,7 +139,7 @@ function DailyRewardService:ClaimReward(player: Player): boolean
 	DataManager:SetValue(player, "DailyRewards.Streak", day)
 	DataManager:SetValue(player, "DailyRewards.LastClaimed", os.time())
 
-	local rewardName = (cash > 0) and ("$" .. tostring(cash) .. " Cash") or reward.Name
+	local rewardName = (amount > 0) and (tostring(amount) .. " Scrap") or reward.Name
 
 	NotifyPacket:FireClient(player, {
 		text = "Day " .. day .. "! " .. tostring(rewardName),
@@ -157,7 +157,7 @@ end
 
 function DailyRewardService:Init()
 	DataManager = Loader.DataManager
-	CashService = Loader.CashService
+	CurrencyService = Loader.CurrencyService
 end
 
 local function waitForData(player: Player): boolean

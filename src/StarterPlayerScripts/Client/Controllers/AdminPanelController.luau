@@ -1,7 +1,5 @@
 --!strict
 --[[
-	AdminPanelController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	A built-from-code admin/test panel. Each button just fires a command string
 	over the AdminCommand packet — the server CommandService re-validates admin
 	rights (GameConfig.Admins / Studio) and executes, so this UI adds no new
@@ -10,8 +8,8 @@
 
 	Toggle: the on-screen "🛠 ADMIN" button, or the RightShift key.
 
-	Commands used (defined in CommandService): /cash, /unlock, /maxunlock,
-	/offline, /skipdaily, /resetdaily, /resettutorial, /reset.
+	Commands used (defined in CommandService): /currency, /skipdaily, /resetdaily,
+	/resettutorial, /reset.
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -29,8 +27,7 @@ local player = Players.LocalPlayer
 
 local AdminPanelController = {}
 
--- ── Admin gate (mirrors CommandService.isAdmin; server still re-checks) ─────────
--- Decides only whether to SHOW the panel/button. A client can lie about this — it
+-- Admin gate, mirroring CommandService.isAdmin. Decides only whether to SHOW the panel/button. A client can lie about this — it
 -- buys nothing, because CommandService.isAdmin re-checks every command server-side.
 -- Keep the two in sync: Studio while AllowInStudio, otherwise listed UserIds/Names only.
 local function isAdmin(): boolean
@@ -49,27 +46,17 @@ local function run(cmd: string)
 	pcall(function() AdminCommandPacket:Fire({ text = cmd }) end)
 end
 
--- ── Button spec ────────────────────────────────────────────────────────────────
 -- { kind="header", text } OR { kind="cmd", text, cmd, color, confirm? }
 local GREEN = Color3.fromRGB(56, 168, 86)
-local BLUE = Color3.fromRGB(58, 120, 220)
 local PURPLE = Color3.fromRGB(135, 86, 220)
 local ORANGE = Color3.fromRGB(220, 140, 40)
 local RED = Color3.fromRGB(200, 60, 60)
 
 local ITEMS = {
-	{ kind = "header", text = "CASH" },
-	{ kind = "cmd", text = "💰  +$10K",  cmd = "/cash 10000",       color = GREEN },
-	{ kind = "cmd", text = "💰  +$1M",   cmd = "/cash 1000000",     color = GREEN },
-	{ kind = "cmd", text = "💰  +$1B",   cmd = "/cash 1000000000",  color = GREEN },
-
-	{ kind = "header", text = "LAND" },
-	{ kind = "cmd", text = "🔓  Unlock Next Section", cmd = "/unlock",    color = BLUE },
-	{ kind = "cmd", text = "🔓  Unlock ALL Sections", cmd = "/maxunlock", color = BLUE },
-
-	{ kind = "header", text = "OFFLINE" },
-	{ kind = "cmd", text = "🌙  Test Offline (+1h)",  cmd = "/offline 1", color = BLUE },
-	{ kind = "cmd", text = "🌙  Test Offline (+8h)",  cmd = "/offline 8", color = BLUE },
+	{ kind = "header", text = "CURRENCY" },
+	{ kind = "cmd", text = "💰  +1K",   cmd = "/currency 1000",   color = GREEN },
+	{ kind = "cmd", text = "💰  +10K",  cmd = "/currency 10000",  color = GREEN },
+	{ kind = "cmd", text = "💰  +100K", cmd = "/currency 100000", color = GREEN },
 
 	{ kind = "header", text = "DAILY REWARDS" },
 	{ kind = "cmd", text = "⏩  Skip Daily Cooldown", cmd = "/skipdaily",  color = ORANGE },
@@ -82,7 +69,6 @@ local ITEMS = {
 	{ kind = "cmd", text = "♻  RESET DATA (kick)", cmd = "/reset", color = RED, confirm = true },
 }
 
--- ── UI build ────────────────────────────────────────────────────────────────────
 local function corner(parent: Instance, r: number)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, r)
@@ -215,7 +201,6 @@ local function build(playerGui: Instance)
 	end)
 end
 
--- ── Lifecycle ────────────────────────────────────────────────────────────────
 function AdminPanelController:Init() end
 
 function AdminPanelController:Start()

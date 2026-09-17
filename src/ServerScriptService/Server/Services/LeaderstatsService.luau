@@ -1,28 +1,22 @@
 --!strict
 --[[
-	LeaderstatsService (server) — the Roblox player-list leaderboard, on the
-	ModuleLoader framework (NOT Knit).
-	Builds player.leaderstats with three stats, sourced from the profile:
+	The Roblox player-list leaderboard (Tab / the top-right roster), built from the profile:
 
-		Time        -> StringValue lifetime playtime, "3h 12m" / "12m"
-		Money       -> IntValue    profile.Cash
-		Served      -> IntValue    profile.Stats.Served
+		Time      -> StringValue lifetime playtime, "3h 12m" / "12m"
+		Currency  -> IntValue    profile.Currency
+		Escapes   -> IntValue    profile.Stats.Escapes
 
-	Not to be confused with LeaderboardService, which is the physical global
-	OrderedDataStore boards in the world. This one is only the Roblox-native
-	player list (Tab / the top-right roster).
+	Not to be confused with LeaderboardService, which drives the physical global
+	OrderedDataStore boards in the world.
 
-	Update model — POLLED once per TICK_INTERVAL, not written per change.
-	leaderstats lives under the Player, so like the DataManager mirror every
-	write replicates to EVERY client in the server (see the MIRROR_KEYS note in
-	DataManager). Cash can move many times a second, so a per-change hook would be
-	one broadcast per payout; the tick coalesces those into at most one. Writing a
-	Value that didn't change is a no-op in Roblox, so an idle player costs nothing
-	on the wire.
+	Update model — POLLED once per TICK_INTERVAL, not written per change. leaderstats lives
+	under the Player, so every write replicates to EVERY client in the server (see the
+	MIRROR_KEYS note in DataManager). The tick coalesces bursts into at most one broadcast,
+	and writing a Value that did not change is a no-op in Roblox.
 
 	Playtime is LIFETIME: profile.Playtime is only committed on release
-	(DataManager.onPlayerRemoving), so the live value is that plus the current
-	session, measured from LastTimeJoined. No double counting.
+	(DataManager.onPlayerRemoving), so the live value is that plus the current session,
+	measured from LastTimeJoined. No double counting.
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -35,15 +29,14 @@ local TICK_INTERVAL = 1
 
 local LeaderstatsService = {}
 
--- player -> { folder, time, money }
-local stats: { [Player]: { folder: Folder, time: StringValue, money: IntValue, served: IntValue } } = {}
+local stats: { [Player]: { folder: Folder, time: StringValue, currency: IntValue, escapes: IntValue } } = {}
 
 local function dataReady(player: Player): boolean
 	return player ~= nil and player.Parent ~= nil and player:GetAttribute("DataLoaded") == true
 end
 
--- "3h 12m" / "12m". Matches LeaderboardService's "time" format so the player
--- list and the physical Playtime board read the same way.
+-- Matches LeaderboardService's "time" format so the player list and the physical Playtime
+-- board read the same way.
 local function formatTime(seconds: number): string
 	seconds = math.max(0, math.floor(seconds))
 	local h = math.floor(seconds / 3600)
@@ -64,9 +57,9 @@ function LeaderstatsService:_push(player: Player)
 	if not profile or not profile.Data then return end
 	local data = profile.Data
 
-	entry.money.Value = math.max(0, math.floor(tonumber(data.Cash) or 0))
-	local served = if type(data.Stats) == "table" then tonumber(data.Stats.Served) else nil
-	entry.served.Value = math.max(0, math.floor(served or 0))
+	entry.currency.Value = math.max(0, math.floor(tonumber(data.Currency) or 0))
+	local escapes = if type(data.Stats) == "table" then tonumber(data.Stats.Escapes) else nil
+	entry.escapes.Value = math.max(0, math.floor(escapes or 0))
 
 	-- Lifetime = banked playtime + this session (LastTimeJoined is stamped on load).
 	local lifetime = math.max(0, tonumber(data.Playtime) or 0)
@@ -99,14 +92,14 @@ function LeaderstatsService:_build(player: Player)
 
 	-- Order of creation = left-to-right column order in the player list.
 	local time = ensureChild(folder, "Time", "StringValue") :: StringValue
-	local money = ensureChild(folder, "Money", "IntValue") :: IntValue
-	local served = ensureChild(folder, "Served", "IntValue") :: IntValue
+	local currency = ensureChild(folder, "Currency", "IntValue") :: IntValue
+	local escapes = ensureChild(folder, "Escapes", "IntValue") :: IntValue
 
 	stats[player] = {
 		folder = folder,
 		time = time,
-		money = money,
-		served = served,
+		currency = currency,
+		escapes = escapes,
 	}
 	self:_push(player)
 end

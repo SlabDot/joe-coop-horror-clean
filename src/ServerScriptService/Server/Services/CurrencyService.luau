@@ -1,5 +1,17 @@
 --!strict
--- Cash and Diamonds through one WalletKit wallet: Cash delegates to CashService, Diamonds live in the profile.
+--[[
+	The single soft currency ("Scrap"), over one WalletKit wallet backed by
+	ProfileTemplate.Currency. DataManager:AdjustValue auto-tracks TotalCurrency, so the
+	lifetime total and the leaderboard board follow every grant for free.
+
+	PUBLIC API (Loader.CurrencyService):
+		:Get(player, "Currency")                    -> number
+		:CanAfford(player, "Currency", amount)      -> boolean
+		:Grant(player, "Currency", amount, source)  -> boolean
+		:Spend(player, "Currency", amount, reason)  -> boolean
+		:SpendCost(player, cost, reason)            -> (boolean, string?)
+--]]
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -13,18 +25,19 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 
 local CurrencyUpdate = Packet("CurrencyUpdate", Packet.Any)
 
+local PROFILE_KEY = "Currency"
 local PUSH_DELAY = 0.1
 
-export type Currency = GameEvents.Currency
+export type Currency = "Currency"
 
 local CurrencyService = {}
 
 local wallet: WalletKit.Wallet
 local pushScheduled: { [Player]: boolean } = {}
 
-local function diamondBalance(player: Player): number?
+local function balance(player: Player): number?
 	local data = PlayerProfile.Get(player)
-	return if data then tonumber(data.Diamonds) or 0 else nil
+	return if data then tonumber(data[PROFILE_KEY]) or 0 else nil
 end
 
 function CurrencyService:GetWallet(): WalletKit.Wallet
@@ -51,18 +64,6 @@ function CurrencyService:SpendCost(player: Player, cost: WalletKit.Cost, reason:
 	return wallet:Spend(player, cost, reason)
 end
 
-function CurrencyService:GetDiamonds(player: Player): number
-	return self:Get(player, "Diamonds")
-end
-
-function CurrencyService:AddDiamonds(player: Player, amount: number, source: string): boolean
-	return self:Grant(player, "Diamonds", amount, source)
-end
-
-function CurrencyService:SpendDiamonds(player: Player, amount: number, reason: string): boolean
-	return self:Spend(player, "Diamonds", amount, reason)
-end
-
 function CurrencyService:PushUpdate(player: Player)
 	if pushScheduled[player] then
 		return
@@ -71,7 +72,7 @@ function CurrencyService:PushUpdate(player: Player)
 	task.delay(PUSH_DELAY, function()
 		pushScheduled[player] = nil
 		if PlayerProfile.IsLoaded(player) then
-			CurrencyUpdate:FireClient(player, { cash = self:Get(player, "Cash"), diamonds = self:Get(player, "Diamonds") })
+			CurrencyUpdate:FireClient(player, { currency = self:Get(player, PROFILE_KEY) })
 		end
 	end)
 end
@@ -80,33 +81,22 @@ function CurrencyService:Init()
 	wallet = WalletKit.new({
 		name = "Currency",
 		currencies = {
-			Cash = {
-				get = function(player)
-					return if PlayerProfile.IsLoaded(player) then Loader.CashService:GetCash(player) else nil
-				end,
+			Currency = {
+				get = balance,
 				add = function(player, amount, source)
-					return Loader.CashService:AddCash(player, amount, false, false, source) == true
-				end,
-				remove = function(player, amount)
-					return Loader.CashService:DeductCash(player, amount) == true
-				end,
-			},
-			Diamonds = {
-				get = diamondBalance,
-				add = function(player, amount, source)
-					if diamondBalance(player) == nil then
+					if balance(player) == nil then
 						return false
 					end
-					Loader.DataManager:AdjustValue(player, "Diamonds", amount)
-					GameEvents.DiamondsEarned:Fire(player, amount, source)
+					Loader.DataManager:AdjustValue(player, PROFILE_KEY, amount)
+					GameEvents.CurrencyEarned:Fire(player, amount, source)
 					return true
 				end,
 				remove = function(player, amount)
-					local balance = diamondBalance(player)
-					if balance == nil or balance < amount then
+					local current = balance(player)
+					if current == nil or current < amount then
 						return false
 					end
-					Loader.DataManager:AdjustValue(player, "Diamonds", -amount)
+					Loader.DataManager:AdjustValue(player, PROFILE_KEY, -amount)
 					return true
 				end,
 			},
@@ -116,7 +106,7 @@ end
 
 function CurrencyService:Start()
 	Loader.DataManager.Changed:Connect(function(player: Player, path: string)
-		if path == "Cash" or path == "Diamonds" then
+		if path == PROFILE_KEY then
 			self:PushUpdate(player)
 		end
 	end)

@@ -3,10 +3,9 @@
 	StepAssist — "walk over the kerb instead of standing against it".
 
 	Roblox humanoids only clear a step that fits under their root part, and everything in
-	the world is low: the plot sections have lipped edges, items
-	sit on plinths and the paths have kerbs. Both the crowd (whose only collider is the
-	HumanoidRootPart) and the player walk into those and stop dead against something they
-	could obviously step over.
+	the world is low: floors are lipped, props sit on plinths and stairs have kerbs. Both
+	NPCs (whose only collider is the HumanoidRootPart) and the player walk into those and
+	stop dead against something they could obviously step over.
 
 	This is the geometry half of the fix, shared so NPCs and the player behave the same
 	way: given a root part, its hip height and the direction it is TRYING to go, work out

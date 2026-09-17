@@ -1,4 +1,3 @@
--- ClientBootstrapper.client.lua
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local ModuleLoader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))

@@ -1,12 +1,18 @@
 --!strict
 --[[
-	BoostService (server) — permanent boost tiers (CashBoost / PeopleBoost),
-	ported onto the ModuleLoader framework. Tiers come from
-	ReplicatedStorage.Shared.Config.BoostConfig (dev-product id -> {Multiplier, Price}).
-	CashService:GetMultiplier folds in :GetCashMultiplier.
+	Permanent purchased boost tiers. profile.Boosts.CurrencyBoost / .XPBoost hold a TIER
+	INDEX (0 = not owned); the multiplier for that index comes from
+	Shared.Config.BoostConfig. Storing the index means a balance change to a tier's
+	multiplier applies to everyone who owns it without a data migration.
 
-	profile.Data.CashBoost / .PeopleBoost are the current permanent multipliers
-	(default 1). MonetizationService can call :GrantByProductId on a receipt.
+	MonetizationService calls :GrantByProductId on a receipt.
+
+	PUBLIC API (Loader.BoostService):
+		:GetTier(player, boostName)        -> number
+		:GetMultiplier(player, boostName)  -> number
+		:GetNextTier(player, boostName)    -> (index?, tier?)
+		:ApplyTier(player, boostName, index) -> boolean
+		:GrantByProductId(player, productId) -> boolean
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15,6 +21,8 @@ local Players = game:GetService("Players")
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 local BoostConfig = require(ReplicatedStorage.Shared.Config.BoostConfig)
 
+local BOOST_NAMES = { "CurrencyBoost", "XPBoost" }
+
 local BoostService = {}
 
 function BoostService:_dm()
@@ -22,65 +30,51 @@ function BoostService:_dm()
 	return self.DataManager
 end
 
--- Mirror the current boost multipliers onto player attributes so the client
--- (Doubles buttons) can show the next purchasable tier without a round-trip.
+function BoostService:GetTier(player: Player, boostName: string): number
+	local dm = self:_dm()
+	local v = dm and dm:GetValue(player, "Boosts." .. boostName)
+	if typeof(v) ~= "number" or v < 0 then return 0 end
+	return math.floor(v)
+end
+
+function BoostService:GetMultiplier(player: Player, boostName: string): number
+	return BoostConfig.MultiplierFor(boostName, self:GetTier(player, boostName))
+end
+
+-- Mirrored onto attributes so the client can show the active boost without a round-trip.
 function BoostService:_syncAttributes(player: Player)
-	player:SetAttribute("CashBoost", self:GetCashMultiplier(player))
-	player:SetAttribute("PeopleBoost", self:GetPeopleMultiplier(player))
-end
-
-function BoostService:GetCashMultiplier(player: Player): number
-	local dm = self:_dm()
-	local v = dm and dm:GetValue(player, "CashBoost")
-	return (typeof(v) == "number" and v > 0) and v or 1
-end
-
-function BoostService:GetPeopleMultiplier(player: Player): number
-	local dm = self:_dm()
-	local v = dm and dm:GetValue(player, "PeopleBoost")
-	return (typeof(v) == "number" and v > 0) and v or 1
-end
-
--- The next purchasable tier for a boost ("CashBoost"/"PeopleBoost").
-function BoostService:GetNextTier(player: Player, boostName: string)
-	local dm = self:_dm()
-	local current = (dm and dm:GetValue(player, boostName)) or 1
-	if BoostConfig.GetNextTier then
-		return BoostConfig.GetNextTier(boostName, current)
+	for _, boostName in BOOST_NAMES do
+		player:SetAttribute(boostName, self:GetMultiplier(player, boostName))
 	end
-	return nil
 end
 
--- Apply a tier multiplier (only ever raises it). Returns true if changed.
-function BoostService:ApplyTier(player: Player, boostName: string, multiplier: number): boolean
-	if boostName ~= "CashBoost" and boostName ~= "PeopleBoost" then return false end
-	if typeof(multiplier) ~= "number" then return false end
+function BoostService:GetNextTier(player: Player, boostName: string): (number?, BoostConfig.Tier?)
+	return BoostConfig.GetNextTier(boostName, self:GetTier(player, boostName))
+end
+
+-- Raise the owned tier. Never lowers it, so a re-delivered receipt is harmless.
+function BoostService:ApplyTier(player: Player, boostName: string, tierIndex: number): boolean
+	if typeof(tierIndex) ~= "number" then return false end
+	if not BoostConfig.Tiers(boostName)[tierIndex] then return false end
 	local dm = self:_dm()
 	if not dm then return false end
-	local current = dm:GetValue(player, boostName) or 1
-	if multiplier > current then
-		dm:SetValue(player, boostName, multiplier)
-		self:_syncAttributes(player)
-		return true
-	end
-	return false
+	if tierIndex <= self:GetTier(player, boostName) then return false end
+	dm:SetValue(player, "Boosts." .. boostName, tierIndex)
+	self:_syncAttributes(player)
+	return true
 end
 
--- Grant from a developer-product receipt (MonetizationService can route here).
 function BoostService:GrantByProductId(player: Player, productId: number): boolean
-	if not BoostConfig.FindByProductId then return false end
-	local boostName, tier = BoostConfig.FindByProductId(productId)
-	if boostName and tier then
-		return self:ApplyTier(player, boostName, tier.Multiplier)
-	end
-	return false
+	if typeof(productId) ~= "number" then return false end
+	local boostName, tierIndex = BoostConfig.FindByProductId(productId)
+	if not boostName or not tierIndex then return false end
+	return self:ApplyTier(player, boostName, tierIndex)
 end
 
 function BoostService:Init()
 	self.DataManager = Loader.DataManager
 end
 
--- Push the saved multipliers onto attributes once a player's data is ready.
 local function syncSoon(self, player: Player)
 	task.spawn(function()
 		for _ = 1, 100 do

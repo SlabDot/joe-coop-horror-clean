@@ -1,21 +1,14 @@
 -- LoadingHandler (ReplicatedFirst)
--- Clone the "Loading" template into PlayerGui immediately, then hold the screen
--- until the game is ACTUALLY ready and reveal the moment it is.
+-- Holds the loading screen until the join is genuinely usable, then reveals.
 --
--- "Ready" is a composite of real milestones, each awaited event-driven (parked
--- threads, no polling):
---   1. game.Loaded            — instances replicated (fires EARLY under streaming)
---   2. Player "DataLoaded"    — profile + PlayerData mirror live (DataManager)
---   3. Player "PlotIndex"     — plot built + assigned (PlotService)
---   4. Character + HRP        — server spawns only after 2-3, so this lands last
---   5. own plot model streamed in on this client (best-effort, bounded)
--- The progress bar is driven by those milestones — not a timer — so "Loading 92%"
--- means something. Failure paths fail CLOSED: a slow save shows "still loading"
--- instead of revealing a dataless game (the old 15s deadline revealed a broken
--- session; the only fail-open left is a 90s absolute failsafe so nobody can be
--- trapped on the screen forever).
---
--- No backdrop — the blurred world IS the background the whole time.
+-- Milestones, each awaited event-driven (parked threads, no polling):
+--   1. game.Loaded                          — instances replicated
+--   2. ReplicatedStorage "ServerFrameworkReady" — services ignited (ServerLoader)
+--   3. Player "DataLoaded"                  — profile + PlayerData mirror (DataManager)
+--   4. Character + HumanoidRootPart
+-- A slow save fails CLOSED: it shows a status line rather than revealing a
+-- dataless session. The only fail-open is the 90s failsafe, so a silently
+-- unresolved milestone can never trap a player on the screen.
 
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
@@ -40,10 +33,8 @@ if not template then
 	return
 end
 
--- Keep the screen up at least this long even when readiness beats it — a
--- sub-second flash reads as a glitch, and the player should get to see the
--- ship shot / a tip. Only the HAPPY path waits this out; failure paths and the
--- failsafe ignore it.
+-- A sub-second flash reads as a glitch, so the happy path always waits this out.
+-- Failure paths and the failsafe ignore it.
 local MIN_SHOW_SECONDS = 3.0
 
 local loadingGui = template:Clone()
@@ -54,24 +45,17 @@ loadingGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 loadingGui.Parent = playerGui
 local shownAt = os.clock()
 
--- No backdrop at all — the blurred world is the background. Kill any
--- Backdrop the template might already have.
+-- The blurred world is the background, so drop any Backdrop the template carries.
 do
 	local existingBackdrop = loadingGui:FindFirstChild("Backdrop")
 	if existingBackdrop then existingBackdrop:Destroy() end
 end
 
--- Warm the loading screen's OWN images (docs-sanctioned narrow preload: instances,
--- not content-id strings; never gates anything — pure best-effort).
+-- Preload instances, not content-id strings, and never gate on it.
 task.spawn(function()
 	pcall(function() ContentProvider:PreloadAsync({ loadingGui }) end)
 end)
 
-------------------------------------------------------------------------
--- Blur — builds up immediately over whatever the camera's looking at (the
--- dock/world behind the tint), cleared in the same tween as the final
--- fade-out below.
-------------------------------------------------------------------------
 local blur = Instance.new("BlurEffect")
 blur.Name = "LoadingBlur"
 blur.Size = 0
@@ -80,11 +64,8 @@ pcall(function()
 	TweenService:Create(blur, TweenInfo.new(1), { Size = 18 }):Play()
 end)
 
-------------------------------------------------------------------------
--- Establishing shot: a high, angled-down view over the dock/plot in front of
--- the player so the ship/plot reads in frame while it's blurred. Falls back to
--- a plain sky-aim until the character exists. Restored to Custom at hand-off.
-------------------------------------------------------------------------
+-- Establishing shot over the spawn, falling back to a sky-aim until the
+-- character exists. The camera is handed back to Custom at reveal.
 local loadingDone = false
 task.spawn(function()
 	local cam = Workspace.CurrentCamera
@@ -147,27 +128,10 @@ if barFill and barFill:IsA("GuiObject") then
 	barFill.Size = UDim2.new(0, 0, y.Scale, y.Offset)
 end
 
-------------------------------------------------------------------------
--- The logo sways while we wait, so the screen never looks frozen.
---
--- This is the tell that a loading screen is ALIVE. The bar only moves on real
--- milestones (see the header) and those land in clumps, so it can sit still for
--- seconds at a time on a slow join — with a dead-still logo above it the whole
--- screen reads as hung. A slow rock costs nothing and fixes that read. It's also
--- the house look for the genre ("My ... Park" games all do it).
---
--- Rotation, NOT a UIScale pulse: GFX is under a UIAspectRatioConstraint
--- (FitWithinMaxSize), so anything touching Size fights the constraint every
--- frame. Rotation is orthogonal to layout and pivots on the AnchorPoint, which
--- is already the image's centre.
---
--- Seeded at -SWAY and reversing to +SWAY so the sway is symmetrical about
--- upright; tweening 0 -> +SWAY would rock to one side only.
---
--- The fade-out below tweens ImageTransparency on this same label. Different
--- property, so the two tweens coexist and the logo keeps rocking as it fades —
--- no need to cancel this one, and the GUI is destroyed straight after.
-------------------------------------------------------------------------
+-- The logo sways so the screen never reads as hung while the bar sits between
+-- milestones. Rotation rather than a UIScale pulse: GFX is under a
+-- UIAspectRatioConstraint, so anything touching Size fights the constraint every
+-- frame. Seeded at -SWAY so the rock is symmetrical about upright.
 do
 	local gfx = loadingGui:FindFirstChild("GFX")
 	if gfx and gfx:IsA("GuiObject") then
@@ -185,19 +149,21 @@ do
 	end
 end
 
-------------------------------------------------------------------------
--- Rotating tips. When a stage is genuinely stuck (slow save, join-route),
--- `stuckMessage` overrides the rotation so the player is told what's
--- happening instead of reading trivia over a frozen bar.
-------------------------------------------------------------------------
+-- `stuckMessage` overrides the tip rotation so a stalled stage explains itself
+-- instead of showing trivia over a frozen bar.
 local stuckMessage: string? = nil
 
 local TIPS = {
-	"Cook fast and keep your customers happy!",
-	"Happy customers leave bigger tips.",
-	"Place tables and chairs to seat more customers.",
-	"Decorate your lot to make your truck stand out.",
-	"Don't forget to collect from your Tip Jar.",
+	"Noise draws Joe. Sprinting, slamming doors and dropped crates all carry.",
+	"Crouch to move quietly. Slower, but he won't hear you coming.",
+	"A door left open is a tell. Close what you open.",
+	"Sprinting burns stamina. Save it for the chase you can't talk your way out of.",
+	"Listen for his footsteps. They tell you which floor he's on.",
+	"When Joe drives off, that's your window. Move.",
+	"Split up to search faster, but never be the last one alone.",
+	"Get the power back on first. Nothing downstairs opens in the dark.",
+	"Hiding works right up until he saw where you went.",
+	"Go back for a downed teammate. Four hands beat two.",
 }
 do
 	local i = 0
@@ -217,12 +183,9 @@ do
 	end)
 end
 
-------------------------------------------------------------------------
--- Progress bar — MILESTONE-driven. Each stage owns a [base, cap] band of the
--- bar; while a stage is in flight the fill creeps asymptotically toward its
--- cap (so the bar always moves, honestly), and completing the stage jumps the
--- base. Monotonic — the bar never goes backwards.
-------------------------------------------------------------------------
+-- Each stage owns a [base, cap] band. While a stage is in flight the fill creeps
+-- asymptotically toward its cap, so the bar always moves without ever lying or
+-- going backwards.
 local stageBase = 0
 local stageCap = 0.25
 local stageAt = os.clock()
@@ -267,13 +230,8 @@ local function finishProgressBar()
 	end
 end
 
-------------------------------------------------------------------------
--- Event-driven waits. Each helper parks the thread on the attribute's changed
--- signal — zero CPU while waiting, resumes the instant the server sets it.
--- (Attribute and instance replication have NO cross-channel ordering guarantee,
--- so every milestone is checked independently — nothing assumes "attribute
--- arrived ⇒ instances arrived".)
-------------------------------------------------------------------------
+-- Attribute and instance replication have no cross-channel ordering guarantee,
+-- so every milestone is checked independently.
 local function waitAttr(attr: string, pred: (any) -> boolean)
 	while true do
 		local v = player:GetAttribute(attr)
@@ -287,9 +245,7 @@ local function sideThread(fn: () -> ())
 	table.insert(sideThreads, task.spawn(fn))
 end
 
-------------------------------------------------------------------------
--- Hand-off (idempotent — reached by the normal path or the 90s failsafe).
-------------------------------------------------------------------------
+-- Idempotent: reached by the normal path or by the failsafe.
 local revealed = false
 local function reveal()
 	if revealed then return end
@@ -343,29 +299,40 @@ local function reveal()
 end
 
 -- Absolute failsafe: if some milestone silently never resolves, don't trap the
--- player on the screen forever. 90s is far beyond any legitimate join (the
--- server's own join-route watchdog rescues at 30s).
-task.delay(90, function()
+-- player on the screen forever.
+local FAILSAFE_SECONDS = 45
+task.delay(FAILSAFE_SECONDS, function()
 	if not revealed then
-		warn("[LoadingHandler] 90s failsafe hit — revealing without full readiness. See [JoinTiming] on the server.")
+		warn(("[LoadingHandler] %ds failsafe hit — revealing without full readiness.")
+			:format(FAILSAFE_SECONDS))
 		reveal()
 	end
 end)
 
-------------------------------------------------------------------------
--- The readiness chain.
-------------------------------------------------------------------------
 task.spawn(function()
-	-- 1 ── instances replicated. Fires early under streaming; cheap baseline.
-	setStage(0, 0.25)
+	setStage(0, 0.2)
 	if not game:IsLoaded() then
 		game.Loaded:Wait()
 	end
 
-	-- 2 ── profile + mirror. DataManager ALWAYS resolves the attribute (true, or
-	-- false right before kicking), so this wait is unbounded but safe. Fail
-	-- CLOSED: a slow save gets a status line, not a dataless reveal.
-	setStage(0.25, 0.5)
+	-- ServerLoader sets this once every service has Init'd, so controllers and
+	-- their packets are live from here on.
+	setStage(0.2, 0.45)
+	sideThread(function()
+		task.wait(20)
+		if not ReplicatedStorage:GetAttribute("ServerFrameworkReady") then
+			stuckMessage = "Waking the server up — hang tight..."
+		end
+	end)
+	while not ReplicatedStorage:GetAttribute("ServerFrameworkReady") do
+		ReplicatedStorage:GetAttributeChangedSignal("ServerFrameworkReady"):Wait()
+	end
+	stuckMessage = nil
+
+	-- DataManager always resolves this attribute (true, or false right before it
+	-- kicks), so the wait is unbounded but safe. Fail closed: a slow save gets a
+	-- status line, never a dataless reveal.
+	setStage(0.45, 0.75)
 	sideThread(function()
 		task.wait(20)
 		if player:GetAttribute("DataLoaded") == nil then
@@ -374,64 +341,24 @@ task.spawn(function()
 	end)
 	waitAttr("DataLoaded", function(v) return v ~= nil end)
 	if player:GetAttribute("DataLoaded") ~= true then
-		-- Load failed — DataManager is kicking us. Never reveal; the kick dialog
-		-- takes over from here.
+		-- DataManager is kicking us; the kick dialog takes over from here.
 		stuckMessage = "Couldn't load your save — please rejoin."
 		return
 	end
 	stuckMessage = nil
 
-	-- 3 ── plot assigned + built. If we're being join-routed to another place,
-	-- PlotIndex never arrives HERE — say so and keep holding; either the teleport
-	-- tears this client down or the server's 30s watchdog hosts us locally and
-	-- PlotIndex arrives after all.
-	setStage(0.5, 0.75)
+	setStage(0.75, 1)
 	sideThread(function()
-		waitAttr("JoinRouted", function(v) return v == true end)
-		stuckMessage = "Moving you to your park..."
-	end)
-	-- Every plot on this dock was taken (PlotService exhausted its retries). PlotIndex is
-	-- never coming; the server is teleporting us to a place with room. Say so instead of
-	-- showing "almost there" for a wait that will never end here.
-	sideThread(function()
-		waitAttr("ServerFull", function(v) return v == true end)
-		stuckMessage = "This server is full — finding you another..."
-	end)
-	sideThread(function()
-		task.wait(25)
-		if player:GetAttribute("PlotIndex") == nil
-			and player:GetAttribute("JoinRouted") ~= true
-			and player:GetAttribute("ServerFull") ~= true
-		then
-			stuckMessage = "Preparing your food truck — almost there..."
+		task.wait(20)
+		if not player.Character then
+			stuckMessage = "Almost in — finding you a spot in the lobby..."
 		end
 	end)
-	waitAttr("PlotIndex", function(v) return v ~= nil end)
-	stuckMessage = nil
-
-	-- 4 ── character on deck (server spawns only after 2-3, so this is the last
-	-- server-driven milestone).
-	setStage(0.75, 0.9)
 	local char = player.Character or player.CharacterAdded:Wait()
 	pcall(function() char:WaitForChild("HumanoidRootPart", 10) end)
+	stuckMessage = nil
 
-	-- 5 ── our own plot model actually present on THIS client (PlotIndex only
-	-- says the server built it; streaming replicates it separately, and there is
-	-- no ordering guarantee between the attribute and the model). Best-effort,
-	-- bounded — PersistentPerPlayer pinning makes this fast in practice.
-	setStage(0.9, 1)
-	do
-		local ok, ClientReady = pcall(function()
-			return require(ReplicatedStorage:WaitForChild("Shared", 5)
-				:WaitForChild("Util", 5)
-				:WaitForChild("ClientReady", 5))
-		end)
-		if ok and ClientReady then
-			pcall(function() ClientReady.WaitForPlotModel(8) end)
-		end
-	end
-
-	-- Minimum display time — everything's ready, but don't blink the screen away.
+	-- Everything's ready, but don't blink the screen away.
 	local remaining = MIN_SHOW_SECONDS - (os.clock() - shownAt)
 	if remaining > 0 then
 		task.wait(remaining)

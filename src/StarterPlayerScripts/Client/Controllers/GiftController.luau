@@ -1,12 +1,9 @@
 --!strict
 --[[
-	GiftController (client) — ported onto the ModuleLoader framework (NOT Knit).
-	---------------------------------------------------------------------------
 	Public API:
 	    GiftController:Open(productId)   -- pick a friend, then gift `productId`
 
-	Other controllers (e.g. ShopController) can call
-	Loader.GiftController:Open(productId).
+	Other controllers call Loader.GiftController:Open(productId).
 
 	UI NOTE: our UI has NO dedicated Gift picker panel (unlike the reference,
 	which had HUD.Center.Gift with a Template card). To stay functional without
@@ -18,11 +15,6 @@
 	Graceful fallbacks:
 	  * productId of 0 / nil  -> Notify "Coming soon!" (mock-safe), no panel.
 	  * no other players      -> Notify "No one else is here to gift to!".
-
-	This controller also auto-wires every ButtonGift found under the ItemShop /
-	Decor item frames. Since those frames carry no Robux product id in this UI,
-	the wired buttons resolve to product id 0 and Notify "Coming soon!" — the
-	real ids should be filled into PremiumShopConfig and passed via :Open().
 
 	Packets used (pre-registered in Shared.PacketSync — none added here):
 	  GiftPrepare  client -> server  { productId, targetUserId }
@@ -56,7 +48,6 @@ local function notify(text: string, kind: string?)
 	end
 end
 
--- ===== minimal runtime-built picker =====
 
 local function buildGui(): ScreenGui?
 	if gui and gui.Parent then return gui end
@@ -165,7 +156,6 @@ local function addPlayerRow(other: Player)
 	end)
 end
 
--- ===== public API =====
 
 function GiftController:Open(productId: number?)
 	local pid = tonumber(productId)
@@ -207,14 +197,12 @@ end
 -- Gift buttons are bound by the controller that owns each card (StoreController for
 -- the Store header), because only it knows the product id to gift.
 
--- ===== lifecycle =====
-
 function GiftController:Init()
 end
 
 function GiftController:Start()
-	-- Built lazily on first :Open(); nothing to do up front. Entry points are
-	-- bound by whoever owns the button (ShopController / StoreController).
+	-- Built lazily on first :Open(); nothing to do up front. Entry points are bound by
+	-- whoever owns the button (StoreController).
 end
 
 return GiftController

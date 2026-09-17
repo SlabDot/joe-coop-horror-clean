@@ -1,14 +1,12 @@
 --!strict
 --[[
-	SettingsService (server) — ported onto the ModuleLoader framework (NOT Knit).
-	Handles client setting toggles (Music / SFX). The client fires the
-	"ToggleSetting" packet with { setting = "Music"|"SFX", value = boolean }.
-	We validate the key, then write through Loader.DataManager which mirrors the
-	change into player.PlayerData.Settings.<key> (a BoolValue) for the client.
+	Client setting toggles. The client fires the "ToggleSetting" packet with
+	{ setting = "Music"|"SFX"|"Screenshake"|"Heartbeat", value = boolean }. We validate the
+	key, then write through Loader.DataManager, which mirrors the change into
+	player.PlayerData.Settings.<key> (a BoolValue) for the client to read.
 
-	The client reads PlayerData.Settings.* for live state, so the server is the
-	single source of truth. If the packet omits `value`, we flip the current
-	boolean instead (toggle behavior).
+	The server is the single source of truth. If the packet omits `value`, the current
+	boolean is flipped instead.
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -23,6 +21,8 @@ local ToggleSettingPacket = Packet("ToggleSetting", Packet.Any)
 local VALID_KEYS = {
 	Music = true,
 	SFX = true,
+	Screenshake = true,
+	Heartbeat = true,
 }
 
 local SettingsService = {}

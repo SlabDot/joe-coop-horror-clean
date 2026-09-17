@@ -1,27 +1,18 @@
 --!strict
 --[[
-	StepAssistController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
-	Lets the PLAYER walk over low steps instead of standing against them.
+	Lets the player walk over low steps instead of stopping dead against them.
 
-	A Roblox humanoid only clears what fits under its root part, and this park is built
-	out of exactly the things that don't: lipped plot sections, plinths, path kerbs,
-	the edge of a placed item. Walking into one stops the player dead, holding W
-	against a two-stud ledge with nothing on screen to say why. The step geometry lives
-	in Shared/Util/StepAssist so NPCs can share it.
+	A Roblox humanoid only clears what fits under its root part, so a kerb, a doorway sill
+	or a low ledge holds the player in place with nothing on screen to say why. The step
+	geometry lives in Shared/Util/StepAssist so NPCs can share it.
 
-	How it decides the player is stuck: input is held (MoveDirection is non-zero) but the
-	character is barely moving, on the ground, for two samples in a row. Then it probes
-	along the direction they are PUSHING (not facing — a player sliding along a wall is
-	the common case) and, if that is a low ledge with room to stand on, lifts the root
-	onto it. No jump, no float: a step.
+	Stuck is: input held (MoveDirection non-zero) but barely moving, on the ground, for two
+	samples in a row. It then probes along the direction the player is PUSHING (not facing —
+	sliding along a wall is the common case) and lifts the root onto the ledge if there is
+	room to stand.
 
-	Deliberately not a HipHeight change. Raising HipHeight would clear the same kerbs but
-	floats the character off the floor for the whole session, which on a short rig
-	reads as hovering, and it also changes how every animation sits on the ground.
-
-	Costs a handful of raycasts only while the player is actually wedged; a player walking
-	normally never gets past the speed check.
+	Deliberately not a HipHeight change: raising HipHeight clears the same kerbs but floats
+	the character for the whole session and changes how every animation sits on the ground.
 --]]
 
 local Players = game:GetService("Players")

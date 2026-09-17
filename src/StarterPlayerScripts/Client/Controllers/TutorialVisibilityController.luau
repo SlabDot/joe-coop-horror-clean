@@ -22,20 +22,14 @@ local TutorialVisibilityController = {}
 local Icon: any = nil
 
 -- HUD frames hidden during the tutorial. This is EVERY clickable top-level HUD
--- element — a first-timer poking a random button mid-flow (opening the Store over
--- the spotlight, starting a quest claim, the 2x buttons…) derails the script, so
--- until the reveal the only interactive thing on screen is what the tutorial
--- itself points at. Deliberately NOT hidden:
---   * TopButtons — the tutorial ITSELF points at the Shop button up there, so
---     the top bar has to stay;
---   * Currencys — cash/people readouts are info-only and the collect step is
---     about watching that number go up;
---   * Center — the tutorial's own panels and the mobile placement buttons
---     (BottonButtons) live under it;
---   * OfflineText — its controller owns its visibility (offline payout), so the
---     reveal here can't desync it.
--- ("RightButtons" was the old reference HUD's name — this HUD never had it, so
--- the tutorial was effectively hiding NOTHING.)
+-- element — a first-timer poking a random button mid-flow derails the script, so until
+-- the reveal the only interactive thing on screen is what the tutorial points at.
+-- Deliberately NOT hidden:
+--   * TopButtons — the tutorial itself points at buttons up there;
+--   * Currencys — the currency readout is info-only;
+--   * Center — the tutorial's own panels live under it;
+--   * OfflineText — NotificationController owns its visibility, so the reveal here
+--     can't desync it.
 local HUD_ELEMENT_NAMES = {
 	"LeftButtons",
 	"Boosts",

@@ -1,7 +1,5 @@
 --!strict
 --[[
-	DailyRewardController.luau — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Drives PlayerGui.DailyRewards (authored in the place file).
 
 	Panel tree (Day1..Day6 live under the "Day1-6" grid, Day7 is a direct child
@@ -48,8 +46,6 @@ local TOTAL_DAYS = DailyRewardsConfig.TotalDays or 7
 
 local DailyRewardController = {}
 
--- ── State ─────────────────────────────────────────────────────────────────────
-
 local rewardData: any = nil
 local panel: Instance? = nil      -- DailyRewards frame if present
 local cards: { [number]: any } = {} -- [day] = { card, claimBtn, claimLabel, ... }
@@ -57,14 +53,9 @@ local isClaiming = false
 local autoOpened = false
 local localTimeRemaining = 0      -- live-ticked mirror of rewardData.TimeRemaining
 
--- ── Helpers ───────────────────────────────────────────────────────────────────
-
-
--- ── Card population (static content, once) ─────────────────────────────────────
-
 -- Card anatomy (DailyRewards.Frame.Day1-6.Day<n>, and Day7 as a direct child):
 --     Day          TextLabel   "DAY 3"
---     TextLabel    TextLabel   the reward description ("500K Cash" / item name)
+--     TextLabel    TextLabel   the reward description ("250 Scrap")
 --     PrizeImage   ImageLabel  reward icon
 --     ButtonClaim  ImageButton with its own TextLabel = the claim state readout
 --                  (Day7 authors TWO: "ButtonClaim(Green)" and "ButtonClaim(Grey)")
@@ -97,12 +88,13 @@ local function populateCard(day: number, entry: any)
 
 	UIKit.SetText(pick(card, { "Day", "DAY" }), "DAY " .. day)
 
-	-- Cash days build the label from the resolved value ("500K Cash"); other days keep
-	-- their authored name.
+	-- Currency days build the label from the resolved value ("250 Scrap"); other days
+	-- keep their authored name.
 	local desc = pick(card, { "TextLabel", "ADD DESCRIPTION HERE" })
 	if desc and desc:IsA("TextLabel") then
-		local cash = DailyRewardsConfig.CashFor(day)
-		UIKit.SetText(desc, (cash > 0) and (Abbreviate.Format(cash) .. " Cash") or (d.Name or ""))
+		local amount = DailyRewardsConfig.CurrencyFor(day)
+		local rewardName = d.Name or ""
+		UIKit.SetText(desc, (amount > 0) and (Abbreviate.Format(amount) .. " " .. rewardName) or rewardName)
 		-- Tint by rarity. The label carries a UIGradient that overrides TextColor3
 		-- visually, so set both — on the FRONT layer, which is the one you see.
 		local col = DailyRewardsConfig.RarityColors[d.Rarity or ""]
@@ -122,14 +114,12 @@ local function populateCard(day: number, entry: any)
 	end
 
 	-- The centre kit adds a short AMOUNT line ("+500K" / "x1") next to the icon.
-	local amount = card:FindFirstChild("AMOUNT")
-	if amount and amount:IsA("TextLabel") then
-		local cash = DailyRewardsConfig.CashFor(day)
-		UIKit.SetText(amount, (cash > 0) and ("+" .. Abbreviate.Format(cash)) or "x1")
+	local amountLabel = card:FindFirstChild("AMOUNT")
+	if amountLabel and amountLabel:IsA("TextLabel") then
+		local amount = DailyRewardsConfig.CurrencyFor(day)
+		UIKit.SetText(amountLabel, (amount > 0) and ("+" .. Abbreviate.Format(amount)) or "x1")
 	end
 end
-
--- ── Claim-state refresh (per server update + countdown tick) ────────────────────
 
 local function refreshPanel()
 	if not panel or not rewardData then return end
@@ -197,9 +187,8 @@ local function wirePanel()
 	panel = resolved.Frame
 
 	-- The panel is authored Visible=true in the place file (it's meant to be toggled
-	-- open, not shown by default) — force it hidden on load so it doesn't sit on
-	-- screen the moment PlayerGui loads, on top of whatever else pops up on join
-	-- (e.g. Offline Earnings).
+	-- open, not shown by default) — force it hidden on load so it doesn't sit on screen
+	-- the moment PlayerGui loads, on top of whatever else pops up on join.
 	panel.Visible = false
 
 	-- Days 1-6 live under the "Day1-6" grid; Day7 is a direct child of the Frame.
@@ -247,8 +236,6 @@ local function wirePanel()
 
 	refreshPanel()
 end
-
--- ── Public API ────────────────────────────────────────────────────────────────
 
 function DailyRewardController:GetData()
 	return rewardData
@@ -314,38 +301,18 @@ function DailyRewardController:Claim()
 	end)
 end
 
--- ── Lifecycle ─────────────────────────────────────────────────────────────────
-
 function DailyRewardController:Init() end
 
--- This is now the FIRST-TIMER path too, not just the returning-player one. The
--- tutorial used to end on a daily-rewards step that opened the panel and waited for a
--- real claim; that step was cut on 2026-09-02 (a rewards popup is retention, not a
--- lesson in how the park works — see TutorialController's header), so a first-timer
--- reaches this with CanClaim() still true and gets the panel here instead, one beat
--- after the tutorial lets go. Two things it must never stack on top of:
---   1. the tutorial (until it's finished — covers pre-start AND mid-flow)
---   2. the Offline Earnings popup (shows first; this waits for it to close)
--- Both are fail-open with a timeout so a stuck flag can never trap this panel.
+-- The auto-open must never stack on top of the tutorial, so gate on BOTH flags:
+-- TutorialActive is false BEFORE the tutorial starts, so a DailyRewardUpdate in the
+-- join window would get through on that flag alone; TutorialCompleted flips true the
+-- instant the client reports the final step, still a beat before the tutorial tears
+-- itself down. Fail-open after a timeout so a stuck flag can never trap this panel.
 local function waitUntilClearToAutoOpen()
-	-- Gate on BOTH flags — neither alone is enough:
-	--   * TutorialActive is false BEFORE the tutorial starts, so a DailyRewardUpdate in
-	--     the join window would get through if we only checked TutorialActive.
-	--   * TutorialCompleted flips true the instant the client reports the FINAL step
-	--     (TutorialService auto-completes at step >= TutorialSteps.Final), which lands
-	--     on the daily CLAIM — still a beat before the tutorial tears itself down.
-	--     Checking only TutorialCompleted would auto-open the panel over that last beat.
-	-- So proceed only when the tutorial is DONE (Completed==true) AND no longer running
-	-- (Active~=true). Fail-open after a generous timeout so a stuck flag can't trap this.
 	local started = os.clock()
 	while player:GetAttribute("TutorialActive") == true
 		or player:GetAttribute("TutorialCompleted") ~= true do
 		if os.clock() - started > 180 then break end
-		task.wait(0.25)
-	end
-	started = os.clock()
-	while player:GetAttribute("OfflinePopupOpen") == true do
-		if os.clock() - started > 30 then break end
 		task.wait(0.25)
 	end
 end
@@ -357,9 +324,8 @@ function DailyRewardController:Start()
 		localTimeRemaining = (type(data) == "table" and tonumber(data.TimeRemaining)) or 0
 		refreshPanel()
 
-		-- Show once per session if there's something waiting — after the tutorial
-		-- and after Offline Earnings, never on top of either. Manual taps on the
-		-- Daily icon still open it any time.
+		-- Show once per session if there's something waiting, after the tutorial and
+		-- never on top of it. Manual taps on the Daily icon still open it any time.
 		if not autoOpened and self:CanClaim() then
 			autoOpened = true
 			task.spawn(function()

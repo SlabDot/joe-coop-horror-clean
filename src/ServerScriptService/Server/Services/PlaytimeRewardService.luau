@@ -4,11 +4,11 @@
 	Session-playtime rewards. A reward becomes claimable once enough session time
 	has elapsed; the client requests it with ClaimPlaytimeReward and the server
 	validates eligibility before granting and advancing the index. Every reward is
-	Cash.
+	currency.
 
 	Data: Loader.DataManager — PlaytimeRewards = { CurrentRewardIndex,
 	      TimePlayedThisSession }. (TimePlayedThisSession resets each join.)
-	Cash: Loader.CashService — :AddCash.
+	Currency: Loader.CurrencyService — :Grant.
 	Packets:
 		PlaytimeRewardUpdate server -> client
 		ClaimPlaytimeReward  client -> server
@@ -29,17 +29,17 @@ local ClaimPlaytimeRewardPacket = Packet("ClaimPlaytimeReward", Packet.Any)
 local RequestPlaytimeDataPacket = Packet("RequestPlaytimeData", Packet.Any)
 local NotifyPacket = Packet("Notify", Packet.Any)
 
-local CASH_ICON = "rbxassetid://112267953921011"
+local CURRENCY_ICON = "rbxassetid://112267953921011"
 
 -- Placeholder amounts until the M4 economy pass moves these into Shared/Config.
 local REWARDS = {
-	[1] = { Time = 5 * 60,  Cash = 250,  Icon = CASH_ICON },
-	[2] = { Time = 10 * 60, Cash = 500,  Icon = CASH_ICON },
-	[3] = { Time = 20 * 60, Cash = 1000, Icon = CASH_ICON },
-	[4] = { Time = 30 * 60, Cash = 2000, Icon = CASH_ICON },
+	[1] = { Time = 5 * 60,  Currency = 100, Icon = CURRENCY_ICON },
+	[2] = { Time = 10 * 60, Currency = 200, Icon = CURRENCY_ICON },
+	[3] = { Time = 20 * 60, Currency = 400, Icon = CURRENCY_ICON },
+	[4] = { Time = 30 * 60, Currency = 800, Icon = CURRENCY_ICON },
 }
 
--- Short "+250K" style label for a cash amount.
+-- Short "+250K" style label for a currency amount.
 local function abbrevCash(n: number): string
 	if n >= 1e12 then return string.format("+%.1fT", n / 1e12):gsub("%.0T", "T") end
 	if n >= 1e9 then return (string.format("+%.1fB", n / 1e9):gsub("%.0B", "B")) end
@@ -51,20 +51,20 @@ end
 local PlaytimeRewardService = {}
 
 local DataManager
-local CashService
+local CurrencyService
 
 -- session-elapsed seconds, authoritative on the server: [player] = seconds
 local playerTimers: { [Player]: number } = {}
 
 local function rewardCash(reward: any): number
-	return (reward and tonumber(reward.Cash)) or 0
+	return (reward and tonumber(reward.Currency)) or 0
 end
 
--- "$250,000 Cash" style text for the notification + the reward card.
+-- "1,500 Scrap" style text for the notification + the reward card.
 local function rewardDescription(amount: number): string
 	local s = tostring(math.floor(amount))
 	local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
-	return "$" .. formatted .. " Cash"
+	return formatted .. " Scrap"
 end
 
 local function getIndex(player: Player): number
@@ -113,14 +113,14 @@ function PlaytimeRewardService:ClaimReward(player: Player): boolean
 		return false -- not eligible yet
 	end
 
-	local cash = rewardCash(reward)
-	if cash > 0 then
-		CashService:AddCash(player, cash, false)
+	local amount = rewardCash(reward)
+	if amount > 0 then
+		CurrencyService:Grant(player, "Currency", amount, "Playtime")
 		-- Economy analytics: session-length reward, kept out of the gameplay streams.
 		do
 			local Analytics = Loader.AnalyticsService
 			if Analytics then
-				pcall(function() Analytics:LogCashSource(player, cash, "Playtime") end)
+				pcall(function() Analytics:LogCurrencySource(player, amount, "Playtime") end)
 			end
 		end
 	end
@@ -128,7 +128,7 @@ function PlaytimeRewardService:ClaimReward(player: Player): boolean
 	DataManager:SetValue(player, "PlaytimeRewards.CurrentRewardIndex", idx + 1)
 
 	NotifyPacket:FireClient(player, {
-		text = "Playtime reward! " .. rewardDescription(cash),
+		text = "Playtime reward! " .. rewardDescription(amount),
 		kind = "reward",
 	})
 
@@ -143,7 +143,7 @@ end
 
 function PlaytimeRewardService:Init()
 	DataManager = Loader.DataManager
-	CashService = Loader.CashService
+	CurrencyService = Loader.CurrencyService
 end
 
 local function waitForData(player: Player): boolean

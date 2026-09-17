@@ -1,19 +1,13 @@
 --!strict
 --[[
-	GroupRewardController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
-	Three pieces:
-	  (A) Avatar billboard above the local player's plot nameplate (guarded: no-op
-	      if the "PlayerAvatar" attachment under Nameplace.PlayerName isn't there).
-	  (B) The Store's Group Rewards section: polls for its claim button — SCOPED to
-	      that section, see the ⚠️ note in Start — fills the reward slots from the
-	      cash rows of GameConfig.Social.GroupReward.Rewards, and on click fires
-	      GroupRewardCheck → server verifies group membership + grants once →
-	      GroupRewardResult flips the button to CLAIMED.
-	  (C) The plot's Group Rewards pack ProximityPrompt ("LikeReward") opens the
-	      Store scrolled to that section (HUDController:OpenStoreSection).
+	The Store's Group Rewards section: polls for its claim button — SCOPED to that
+	section, see the note in Start — fills the reward slots from the currency rows of
+	GameConfig.Social.GroupReward.Rewards, and on click fires GroupRewardCheck → the
+	server verifies group membership and grants once → GroupRewardResult flips the
+	button to CLAIMED.
 
-	GroupRewardCheck / GroupRewardResult packets are registered in PacketSync.
+	A "LikeReward" ProximityPrompt under a GroupRewards model opens the Store scrolled
+	to that section.
 --]]
 
 local Players               = game:GetService("Players")
@@ -27,80 +21,23 @@ local Format = require(ReplicatedStorage.Shared.Util.Format)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local Images = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
-local Maps = require(ReplicatedStorage.Shared.Util.Maps)
 
 local player = Players.LocalPlayer
 
 -- Reward rows to show in the 3 RewardTemplate slots (same list the server grants).
 local GROUP_CFG = (GameConfig.Social and GameConfig.Social.GroupReward) or {}
 local GROUP_REWARDS = GROUP_CFG.Rewards or {}
-local CASH_ICON = Images.Icon("Cash")
-
+local CURRENCY_ICON = Images.Icon("Currency")
 
 local GroupRewardController = {}
 
 local SFXController: any = nil
-local avatarBillboard: Instance? = nil
 local checkButton: GuiButton? = nil
 local isChecking = false
 
 local CheckPacket: any = nil
 local ResultPacket: any = nil
 
--- ── Plot resolution (by owner, across all maps) ──────────────────────────────
-local function findMyPlot(): Instance?
-	return Maps.FindOwnedPlot(player.UserId)
-end
-
--- ── (A) Avatar billboard ─────────────────────────────────────────────────────
-local function createAvatarBillboard(attachment: Instance)
-	if avatarBillboard then avatarBillboard:Destroy() end
-
-	local ok, content = pcall(function()
-		return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
-	end)
-	if not ok then return end
-
-	local bg = Instance.new("BillboardGui")
-	bg.Name = "PlayerAvatarBillboard"
-	bg.Size = UDim2.fromOffset(75, 75)
-	bg.MaxDistance = math.huge
-	bg.LightInfluence = 0
-	bg.Adornee = attachment :: any
-
-	local img = Instance.new("ImageLabel")
-	img.Image = content
-	img.Size = UDim2.fromScale(1, 1)
-	img.Position = UDim2.fromScale(0.5, 0.5)
-	img.AnchorPoint = Vector2.new(0.5, 0.5)
-	img.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(1, 0)
-	corner.Parent = img
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = 3
-	stroke.Color = Color3.fromRGB(255, 255, 255)
-	stroke.Parent = img
-
-	img.Parent = bg
-	bg.Parent = attachment
-	avatarBillboard = bg
-end
-
-local function trySetupAvatar()
-	if avatarBillboard then avatarBillboard:Destroy(); avatarBillboard = nil end
-	local plot = findMyPlot()
-	if not plot then return end
-	-- Nameplace lives one level deep (Main Stuffs/Signs/Nameplace) — search recursively.
-	local nameplace = plot:FindFirstChild("Nameplace", true) or plot:FindFirstChild("Nameplate", true)
-	local namePart = nameplace and (nameplace:FindFirstChild("PlayerName") or nameplace)
-	local attach = namePart and namePart:FindFirstChild("PlayerAvatar")
-	if attach then createAvatarBillboard(attach) end
-end
-
--- ── (B) CHECK button ─────────────────────────────────────────────────────────
 local function setLabels(text: string)
 	if not checkButton then return end
 	-- The button has a text label + a drop-shadow copy; set them all.
@@ -127,10 +64,9 @@ end
 --[[
 	Fill the card's three reward slots from GROUP_REWARDS.
 
-	The kit authors them as named frames — Cash / ArcadeMachine / GearTemplate —
-	interleaved with "+" separators, so they are matched STRUCTURALLY (a frame with
-	both a `Name` label and an `ItemImage`) rather than by name: renaming a slot in
-	Studio must not silently drop a reward.
+	The kit authors them as named frames interleaved with "+" separators, so they are
+	matched STRUCTURALLY (a frame with both a `Name` label and an `ItemImage`) rather
+	than by name: renaming a slot in Studio must not silently drop a reward.
 
 	Each slot: Name (two-layer)  ItemImage (ImageLabel)  ItemRender (ViewportFrame)
 	           Cash (two-layer)  — the amount line.
@@ -168,11 +104,11 @@ local function populateRewards(card: Instance)
 		local img = slot:FindFirstChild("ItemImage")
 		local viewport = slot:FindFirstChild("ItemRender")
 
-		if r and r.kind == "cash" then
+		if r and r.kind == "currency" then
 			slot.Visible = true
-			UIKit.SetText(nameLabel, "Cash")
+			UIKit.SetText(nameLabel, "Currency")
 			UIKit.SetText(amountLabel, "+" .. Format.Money(r.amount or 0))
-			UIKit.SetIcon(img, CASH_ICON)
+			UIKit.SetIcon(img, CURRENCY_ICON)
 			if viewport and viewport:IsA("GuiObject") then viewport.Visible = false end
 		else
 			if r then
@@ -198,15 +134,9 @@ function GroupRewardController:Start()
 	local okR, pR = pcall(function() return Packet("GroupRewardResult") end)
 	ResultPacket = (okR and pR) or nil
 
-	-- (A) avatar billboard
-	player:GetAttributeChangedSignal("PlotIndex"):Connect(function()
-		task.spawn(trySetupAvatar)
-	end)
-	task.delay(2, trySetupAvatar)
-
-	-- (B) Group-reward CHECK button + reward rows.
+	-- Group-reward CHECK button + reward rows.
 	--
-	-- ⚠️ SCOPED, deliberately. This used to be playerGui:FindFirstChild("ButtonClaim",
+	-- SCOPED, deliberately. This used to be playerGui:FindFirstChild("ButtonClaim",
 	-- true) — a whole-PlayerGui recursive search. "ButtonClaim" also names the six
 	-- DailyRewards day buttons, and DailyRewards sorts BEFORE Store, so the search
 	-- bound the group-reward flow to Day 1's claim button: clicking a daily reward
@@ -277,7 +207,7 @@ function GroupRewardController:Start()
 		warn("[GroupRewardController] GroupReward packets unavailable; check button idle")
 	end
 
-	-- (C) The plot's Group Rewards pack has a ProximityPrompt named "LikeReward"
+	-- A Group Rewards model in the world carries a ProximityPrompt named "LikeReward"
 	-- ("Claim Reward"). Triggering it opens the Store scrolled to the Group Rewards
 	-- section so the player can hit CHECK. Guard by ancestor so we don't react to
 	-- any other prompt that happens to share the name.

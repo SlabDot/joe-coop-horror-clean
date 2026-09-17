@@ -30,7 +30,6 @@ local SFXController
 -- forwarders kept for anything still holding a reference.
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
--- ── Config ──────────────────────────────────────────────────────────────────
 
 -- Hover grow, pulled 1.10 -> 1.06. At 1.10 a button in a tight grid visibly shoved
 -- against its neighbours and the Back overshoot pushed it further still; 1.06 with
@@ -50,13 +49,12 @@ local SHRINK_EASE = TweenInfo.new(HOVER_OUT_TIME, Enum.EasingStyle.Quad, Enum.Ea
 local CLICK_SCALE = 0.93
 local CLICK_TIME = 0.07
 
--- Frames that play shop-open SFX
+-- Frames that play the shop-open SFX
 local SHOP_FRAMES = {
-	Decorations = true,
+	Store = true,
 	PremiumShop = true,
 }
 
--- ── State ───────────────────────────────────────────────────────────────────
 
 local openFrame = nil
 local tutorialLock = false
@@ -80,7 +78,6 @@ local SIDE_STAGGER = 0.035
 -- transitions don't overlap into one busy moment.
 local HUD_ENTRANCE_DELAY = 0.2
 
--- ── Helpers ─────────────────────────────────────────────────────────────────
 
 --[[
 	The button's UIScale and the scale it RESTS at.
@@ -287,7 +284,6 @@ local function hookAllButtons(parent: Instance)
 	end)
 end
 
--- ── Card decor: sunburst spin, glow breathe, star twinkle ───────────────────
 --[[
 	The kit draws a light-burst BEHIND every item — `SunBurst` on the shop cards,
 	plus a `Stars` folder of seven little sparkles on each Store
@@ -582,7 +578,6 @@ local function hookAllDecor(parent: Instance)
 		task.defer(considerDecor, desc)
 	end)
 end
--- ── Icon life: idle bob, hover hop, value pop, shine behind ─────────────────
 --[[
 	The HUD icons were static unless the pointer was on them — which on a phone is
 	never — so the whole rail read as a printed sheet next to a moving game. Each
@@ -765,7 +760,6 @@ local function registerIconLife(icon: Instance?, opts: { sway: boolean?, stride:
 	startIconDriver()
 end
 
--- ── What a shine is shining ON ─────────────────────────────────────────────
 --[[
 	Every sunburst the decor driver adopts hands its art to this, which finds the
 	thing the burst sits behind and gives that the idle treatment. So the rule across
@@ -883,7 +877,6 @@ function UITweenController:PopIcon(icon: Instance?)
 	if e then e.popAt = os.clock() end
 end
 
--- ── Shine behind an icon ────────────────────────────────────────────────────
 --[[
 	The kit draws a ray burst behind every ITEM on a shop card but nothing behind the
 	icons in the HUD, so the two halves of the game read as different products. This
@@ -953,7 +946,6 @@ local function addShine(icon: Instance?)
 	shine.Parent = parent
 end
 
--- ── Side panels ───────────────────────────────────────────────────────────
 
 --[[
 	Register a HUD rail that clears out of the way while a menu is up.
@@ -990,11 +982,10 @@ end
 
 	WHY THE HOME POSITION IS WATCHED, NOT JUST CAPTURED
 	---------------------------------------------------
-	Two of these rails are MOVED at runtime by their own controllers: the quest panel
-	grows and shrinks with the number of quests and re-seats ButtonDoubles beneath it
-	(QuestController). A home captured once at startup is therefore wrong the moment a
-	quest is claimed — every panel close would have yanked ButtonDoubles back to where
-	it sat on join and left a gap under the quest list.
+	Some of these rails are MOVED at runtime by their own controllers — a rail that
+	grows and shrinks re-seats the rail beneath it. A home captured once at startup is
+	therefore wrong the moment that happens: every panel close would yank the lower
+	rail back to where it sat on join and leave a gap above it.
 
 	So the home tracks whatever its owner last set, and a re-seat that lands while the
 	rail is parked off screen is absorbed: the new home is recorded and the rail is put
@@ -1095,9 +1086,9 @@ end
 	is on screen. Each rail then arrives from the edge it lives against, a beat apart,
 	on the same slide the panels use: the HUD assembles itself instead of appearing.
 
-	If a panel is already up at reveal — OfflineEarnings auto-pops for a returning
-	player — the rails stay parked and arrive when it closes, off the same broadcast
-	that drives them the rest of the session. The HUD must not slide in UNDER an open
+	If a panel is already up at reveal — a popup that auto-opens on join — the rails
+	stay parked and arrive when it closes, off the same broadcast that drives them the
+	rest of the session. The HUD must not slide in UNDER an open
 	panel and then immediately slide back out.
 ]]
 local function playHudEntrance(hud: ScreenGui)
@@ -1133,7 +1124,6 @@ local function playHudEntrance(hud: ScreenGui)
 	end)
 end
 
--- ── Frame Open / Close ──────────────────────────────────────────────────────
 
 local function findCloseButton(frame: Frame): GuiButton?
 	for _, desc in ipairs(frame:GetDescendants()) do
@@ -1210,7 +1200,6 @@ function UITweenController:SetTutorialLock(locked)
 	tutorialLock = locked
 end
 
--- ── Lifecycle ───────────────────────────────────────────────────────────────
 
 function UITweenController:Init()
 	SFXController = Loader.SFXController
@@ -1281,7 +1270,6 @@ function UITweenController:Start()
 	hookAllButtons(hud)
 	hookAllDecor(hud)
 
-	-- ── Icon life on the HUD ──
 	--
 	-- Curated rather than blanket. Every icon in the game bobbing would be noise, and
 	-- panel content is rebuilt constantly (a shop scroller re-clones its rows on every
@@ -1296,19 +1284,14 @@ function UITweenController:Start()
 		return node
 	end
 
-	-- A spinning ray burst behind the two COUNTERS, and nothing else. The rail
-	-- buttons deliberately don't get one: they already sit on their own bright
-	-- colour panels, and a burst behind every button turns the rails into noise
-	-- instead of drawing the eye anywhere in particular.
-	for _, path in ipairs({
-		{ "Currencys", "Bananas", "Icon" },
-		{ "Currencys", "People", "ImageLabel" },
-	}) do
-		addShine(resolve(hud, path))
-	end
+	-- A spinning ray burst behind the COUNTER, and nothing else. The rail buttons
+	-- deliberately don't get one: they already sit on their own bright colour panels,
+	-- and a burst behind every button turns the rails into noise instead of drawing the
+	-- eye anywhere in particular.
+	addShine(resolve(hud, { "Currencys", "Bananas", "Icon" }))
 
-	-- Idle bob/sway: every rail button's icon, plus the two currency icons (which sit
-	-- in plain Frames, not buttons, so the rail sweep below can't reach them).
+	-- Idle bob/sway: every rail button's icon, plus the currency icon (which sits in a
+	-- plain Frame, not a button, so the rail sweep below can't reach it).
 	for _, railName in ipairs({ "LeftButtons", "TopButtons", "ButtonDoubles" }) do
 		local rail = hud:FindFirstChild(railName)
 		if rail then
@@ -1320,10 +1303,9 @@ function UITweenController:Start()
 		end
 	end
 	registerIconLife(resolve(hud, { "Currencys", "Bananas", "Icon" }))
-	registerIconLife(resolve(hud, { "Currencys", "People", "ImageLabel" }))
 
-	-- The standalone shop ScreenGuis (ItemShop / DecorShop / Store) live OUTSIDE
-	-- HUD, so their buy/robux/gift buttons weren't getting the hover/click anim.
+	-- The standalone panel ScreenGuis (Store and friends) live OUTSIDE HUD, so their
+	-- buy/robux/gift buttons weren't getting the hover/click anim.
 	-- Hook them too (and tolerate them appearing a frame late).
 	--
 	-- Sunbursts as well as buttons: only `hud` was ever hooked, so every sunburst
@@ -1399,8 +1381,7 @@ function UITweenController:Start()
 	-- buttons get no hover/click pop. Keep the first block in step with
 	-- HUDController's PANEL_NAMES.
 	for _, n in ipairs({
-		"ItemShop", "Decorations", "Store", "DailyRewards", "OfflineEarnings",
-		"Settings", "Donations",
+		"Store", "DailyRewards", "Settings", "Donations",
 
 		-- Not HUDController panels, but real UI the player clicks, and all of it was
 		-- getting the click sound and none of the motion. The gift picker is built at

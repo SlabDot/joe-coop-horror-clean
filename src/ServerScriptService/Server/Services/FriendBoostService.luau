@@ -1,19 +1,12 @@
 --!strict
 --[[
-	FriendBoostService (server) — ported onto the ModuleLoader framework (NOT Knit).
 	Counts how many of each player's Roblox friends are currently in the same
 	server and exposes a stacking earnings multiplier (+5% per friend present).
-
-	CashService:GetMultiplier already folds this in defensively via
-	`Loader.FriendBoostService:GetMultiplier(player)` — no CashService change is
-	required (it was already wired).
 
 	Pushes FriendBoostUpdate { FriendCount = n } to each player on join / friend
 	change, and answers the RequestFriendBoostData pull endpoint (the client
 	controller fires it once its OnClientEvent listener is connected, which
 	closes the load-order race where a PlayerAdded push could arrive first).
-
-	Adapted from the reference skating FriendBoostService.
 
 	PUBLIC API (Loader.FriendBoostService):
 		:GetMultiplier(player)  -> number   (1 + 0.05 * friendsInServer)

@@ -1,13 +1,11 @@
 --!strict
 --[[
 	WorldLabel.luau — the house style for text drawn IN THE WORLD from code.
-	═══════════════════════════════════════════════════════════════════════════════
 	Every panel in this game is authored in the place and only filled by a controller,
-	so the HUD looks like one game. The world does NOT get that: prompts, quest
-	markers and NPC nameplates are built by scripts at runtime, and each one grew
-	its own look — bare `GothamBold` / `GothamBlack` TextLabels, TextScaled, a
-	TextStrokeTransparency of 0.4 and nothing else. That is the "programmer UI" the
-	2026-08-28 playtest called out ("ugly action ui", "ugly e interact").
+	so the HUD looks like one game. The world does NOT get that: prompts, objective
+	markers and nameplates are built by scripts at runtime, and each one otherwise grows
+	its own look — bare `GothamBold` TextLabels, TextScaled, a TextStrokeTransparency of
+	0.4 and nothing else.
 
 	This module is the one place that decides what world text looks like, so those
 	three stop drifting apart. It matches the authored kit rather than inventing a
@@ -21,7 +19,7 @@
 	           exactly how the kit builds its own labels (see UIKit.SetText, which
 	           walks a label and its child face).
 	  PLATE    rounded (0.28 scale), dark ink fill, light stroke, and a soft drop
-	           shadow behind it, so text over a bright park still reads. Pass
+	           shadow behind it, so text over a bright surface still reads. Pass
 	           `plate = false` for text that is a SHOUT rather than something you walk
 	           up to and read — the quest marker at the end of the beam is the one
 	           caller that does, and it fills the letters with a gradient instead.
@@ -30,14 +28,12 @@
 	           it to give the text depth.
 
 	NOTHING HERE REPLACES AN AUTHORED TEMPLATE. Callers that have one
-	(ReplicatedStorage.Assets.GUI.NpcBillboard, UpgradePlotGUI, …) must still prefer
+	(ReplicatedStorage.Assets.GUI.NpcBillboard, …) must still prefer
 	it — this is what they fall back to, and what the pieces with no template at all
 	are built from.
 --]]
 
 local WorldLabel = {}
-
--- ── House tokens ─────────────────────────────────────────────────────────────
 
 WorldLabel.Font = Enum.Font.FredokaOne
 WorldLabel.Ink = Color3.fromRGB(16, 20, 32)        -- plate fill / text shadow
@@ -51,8 +47,6 @@ local SHADOW_DROP = 0.075
 -- Outline thickness as a fraction of the label's height. The kit's plates read
 -- heavy, and a fixed pixel stroke goes spindly as a billboard shrinks with distance.
 local STROKE_RATIO = 0.09
-
--- ── Pieces ───────────────────────────────────────────────────────────────────
 
 --[[
 	A two-layer text label: a dark copy behind a light face, both stroked.

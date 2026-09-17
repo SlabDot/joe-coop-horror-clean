@@ -1,4 +1,5 @@
--- ModuleLoader.lua (ReplicatedStorage)
+-- Service/controller framework: Ignite requires every ModuleScript under the folders it
+-- scans and caches it by Instance name, then runs Init on all of them, then Start.
 local ModuleLoader = {}
 local CachedModules = {}
 
@@ -8,7 +9,7 @@ local CachedModules = {}
 -- A genuine typo still surfaces once. Cleared as soon as the name resolves.
 local warnedMissing = {}
 
--- This allows us to do `ModuleLoader.PlayerService` anywhere in our code
+-- This allows us to do `ModuleLoader.DataManager` anywhere in our code
 setmetatable(ModuleLoader, {
 	__index = function(_, moduleName)
 		local module = CachedModules[moduleName]

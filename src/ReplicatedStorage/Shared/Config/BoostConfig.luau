@@ -1,53 +1,71 @@
--- BoostConfig: tiered boost purchases (CashBoost, PeopleBoost). Tiers must be listed in
--- ascending Multiplier order. Price is display only: the real charge is the dev product's
+--!strict
+-- Tiered permanent boost purchases. A profile stores the owned TIER INDEX
+-- (ProfileTemplate.Boosts.CurrencyBoost / .XPBoost, 0 = not owned) and the multiplier is
+-- read back from here, so tiers must stay in ascending Multiplier order and a live tier is
+-- never reordered or removed. Price is display only: the real charge is the dev product's
 -- dashboard price. DevProductId 0 = no product yet.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local P = require(ReplicatedStorage.Shared.Config.DevProducts).Pending
 
+export type Tier = { DevProductId: number, Multiplier: number, Price: number }
+
 local BoostConfig = {}
 
 -- 8x is the cap so the economy can't break.
-BoostConfig.CashBoost = {
-    { DevProductId = P.CashBoost2x, Multiplier = 2, Price = 9   },
-    { DevProductId = P.CashBoost4x, Multiplier = 4, Price = 29  },
-    { DevProductId = P.CashBoost6x, Multiplier = 6, Price = 69  },
-    { DevProductId = P.CashBoost8x, Multiplier = 8, Price = 129 },
-}
+BoostConfig.CurrencyBoost = {
+	{ DevProductId = P.CurrencyBoost2x, Multiplier = 2, Price = 9 },
+	{ DevProductId = P.CurrencyBoost4x, Multiplier = 4, Price = 29 },
+	{ DevProductId = P.CurrencyBoost6x, Multiplier = 6, Price = 69 },
+	{ DevProductId = P.CurrencyBoost8x, Multiplier = 8, Price = 129 },
+} :: { Tier }
 
-BoostConfig.PeopleBoost = {
-    { DevProductId = P.PeopleBoost2x, Multiplier = 2, Price = 9   },
-    { DevProductId = P.PeopleBoost4x, Multiplier = 4, Price = 29  },
-    { DevProductId = P.PeopleBoost6x, Multiplier = 6, Price = 69  },
-    { DevProductId = P.PeopleBoost8x, Multiplier = 8, Price = 129 },
-}
+BoostConfig.XPBoost = {
+	{ DevProductId = P.XPBoost2x, Multiplier = 2, Price = 9 },
+	{ DevProductId = P.XPBoost4x, Multiplier = 4, Price = 29 },
+	{ DevProductId = P.XPBoost6x, Multiplier = 6, Price = 69 },
+	{ DevProductId = P.XPBoost8x, Multiplier = 8, Price = 129 },
+} :: { Tier }
 
--- Returns the next purchasable tier for the given boost and current multiplier
--- (the first tier whose Multiplier is strictly greater than current).
--- Returns nil if the player is already at max tier.
-function BoostConfig.GetNextTier(boostName, currentMultiplier)
-    local list = BoostConfig[boostName]
-    if not list then return nil end
-    for _, tier in ipairs(list) do
-        if tier.Multiplier > currentMultiplier then
-            return tier
-        end
-    end
-    return nil
+local BOOST_NAMES = { "CurrencyBoost", "XPBoost" }
+
+local function tiers(boostName: string): { Tier }?
+	if boostName ~= "CurrencyBoost" and boostName ~= "XPBoost" then return nil end
+	return (BoostConfig :: any)[boostName] :: { Tier }
 end
 
--- Lookup the boost name + tier data for a given dev product id.
-function BoostConfig.FindByProductId(productId)
-    for boostName, list in pairs(BoostConfig) do
-        if type(list) == "table" and (boostName == "CashBoost" or boostName == "PeopleBoost") then
-            for _, tier in ipairs(list) do
-                if tier.DevProductId == productId then
-                    return boostName, tier
-                end
-            end
-        end
-    end
-    return nil, nil
+function BoostConfig.Tiers(boostName: string): { Tier }
+	return tiers(boostName) or {}
+end
+
+-- The multiplier an owned tier index grants. Tier 0 (or an unknown boost) is 1x, never 0x.
+function BoostConfig.MultiplierFor(boostName: string, tierIndex: number?): number
+	local list = tiers(boostName)
+	local tier = list and list[tonumber(tierIndex) or 0]
+	return (tier and tier.Multiplier) or 1
+end
+
+-- The next purchasable tier above `currentTier`, as (index, tier). nil when already maxed.
+function BoostConfig.GetNextTier(boostName: string, currentTier: number?): (number?, Tier?)
+	local list = tiers(boostName)
+	if not list then return nil, nil end
+	local nextIndex = (tonumber(currentTier) or 0) + 1
+	local tier = list[nextIndex]
+	if not tier then return nil, nil end
+	return nextIndex, tier
+end
+
+-- Which boost and tier index a dev product id buys.
+function BoostConfig.FindByProductId(productId: number): (string?, number?, Tier?)
+	if productId <= 0 then return nil, nil, nil end
+	for _, boostName in BOOST_NAMES do
+		for index, tier in BoostConfig.Tiers(boostName) do
+			if tier.DevProductId == productId then
+				return boostName, index, tier
+			end
+		end
+	end
+	return nil, nil, nil
 end
 
 return BoostConfig

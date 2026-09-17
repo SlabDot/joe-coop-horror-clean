@@ -1,29 +1,22 @@
 --[[
 	ClientReady (Shared/Util) — the ONE place client code asks "is the game ready yet?"
-	----------------------------------------------------------------------------------
-	The join flow publishes three server-side signals, in order:
+
+	The join flow publishes two server-side signals, in order:
 
 	  1. Player attribute "DataLoaded"  (DataManager — true after the profile +
 	     PlayerData mirror exist; FALSE means the load failed and a kick is coming)
 	  2. Player "PlayerData" Folder     (DataManager mirror — replicates with #1)
-	  3. Player attribute "PlotIndex"   (PlotService — plot assigned + built)
 
 	plus one client-side one:
 
-	  4. Player attribute "LoadingScreenDone" (LoadingHandler in ReplicatedFirst —
+	  3. Player attribute "LoadingScreenDone" (LoadingHandler in ReplicatedFirst —
 	     the loading screen has fully faded out)
 
-	Before this module, every controller re-invented the wait: six copies of
-	`WaitForChild("PlayerData", 30)` that permanently gave up on a slow load
-	(blank cash HUD for the whole session), plus assorted 0.1–0.5s attribute
-	polls — one of them infinite. Everything here is event-driven (parked
-	threads, zero CPU while waiting) and the Bind* variants never give up:
-	late data binds late instead of never.
+	Everything here is event-driven (parked threads, zero CPU while waiting) and the
+	Bind* variants never give up: late data binds late instead of never.
 
 	Server-safe: ModuleLoader ignites Shared on both sides, so requiring this on
 	the server is harmless — every function just errors if called there.
-
-	(Single source of truth: edit the FILE, not the Studio copy — Rojo owns this.)
 ]]
 
 local Players = game:GetService("Players")
@@ -73,8 +66,6 @@ local function waitUntil(check: () -> any, signal: RBXScriptSignal, timeout: num
 	return result
 end
 
--- ── Data readiness ───────────────────────────────────────────────────────────
-
 -- Waits for DataManager to resolve the profile load. Returns true (loaded),
 -- false (load FAILED — a kick is on its way, do nothing expensive), or nil on
 -- timeout. No timeout = wait indefinitely (safe: DataManager always resolves
@@ -118,40 +109,6 @@ function ClientReady.BindPlayerData(callback: (Folder) -> ())
 	end)
 end
 
--- ── Plot readiness ───────────────────────────────────────────────────────────
-
--- Waits for PlotService's "plot assigned + built" signal. Returns the plot
--- index, or nil on timeout.
-function ClientReady.WaitForPlotIndex(timeout: number?): number?
-	local player = localPlayer()
-	return waitUntil(function()
-		return player:GetAttribute("PlotIndex")
-	end, player:GetAttributeChangedSignal("PlotIndex"), timeout)
-end
-
--- Waits until the player's own plot MODEL has actually streamed in on this
--- client (PlotIndex only says the server built it). Streaming arrival has no
--- per-model event, so this one is a low-frequency bounded poll — the only
--- poll in this module. Returns the plot Model or nil on timeout.
-function ClientReady.WaitForPlotModel(timeout: number): Model?
-	local player = localPlayer()
-	local deadline = os.clock() + timeout
-
-	local ok, Maps = pcall(function()
-		return require(script.Parent:WaitForChild("Maps", math.max(0, deadline - os.clock())))
-	end)
-	if not ok or not Maps then return nil end
-
-	while os.clock() < deadline do
-		local plot = Maps.FindOwnedPlot(player.UserId)
-		if plot then return plot end
-		task.wait(0.25)
-	end
-	return nil
-end
-
--- ── GUI readiness ────────────────────────────────────────────────────────────
-
 -- Waits for a top-level PlayerGui child (HUD, ConfettiGui, ...) by name.
 -- StarterGui clones into PlayerGui at FIRST CHARACTER SPAWN — which is seconds
 -- into the join under CharacterAutoLoads=false — so Start-time FindFirstChild
@@ -190,8 +147,6 @@ function ClientReady.BindGui(name: string, callback: (Instance) -> ())
 		callback(ClientReady.WaitForGui(name))
 	end)
 end
-
--- ── Loading screen ───────────────────────────────────────────────────────────
 
 -- Waits for LoadingHandler's hand-off. Returns true, or false on timeout
 -- (e.g. the loading GUI was absent and something went sideways — callers

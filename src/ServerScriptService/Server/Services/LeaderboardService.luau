@@ -1,7 +1,6 @@
 --!strict
 --[[
-	LeaderboardService (server) — global OrderedDataStore leaderboards + physical
-	display, on the ModuleLoader framework.
+	Global OrderedDataStore leaderboards + their physical display.
 	Periodically writes each player's stat to ordered datastores AND renders the
 	top players onto the physical boards at:
 		Workspace.Leaderboards.<BoardName>.Surface.Leaderboard.PlayerList
@@ -10,8 +9,8 @@
 	PlayerIcon (Frame), PlayerName (TextLabel), Value (TextLabel).
 
 	Boards (board model name -> profile stat):
-		Cash      -> TotalCash   (money)
-		Playtime  -> Playtime    (seconds -> Xh Ym)
+		Currency  -> TotalCurrency (number)
+		Playtime  -> Playtime      (seconds -> Xh Ym)
 
 	Studio-safe: every DataStore/thumbnail/name call is pcall-wrapped.
 --]]
@@ -36,7 +35,7 @@ local DONATE_PROMPT_DISTANCE = 12
 
 -- board model name -> stat config
 local BOARDS = {
-	Cash = { ProfilePath = "TotalCash", StoreScope = "TotalCash_v1", Format = "money" },
+	Currency = { ProfilePath = "TotalCurrency", StoreScope = "TotalCurrency_v1", Format = "short" },
 	Playtime = { ProfilePath = "Playtime", StoreScope = "Playtime_v1", Format = "time" },
 }
 
@@ -57,9 +56,7 @@ local function dataReady(player: Player): boolean
 end
 
 local function formatValue(kind: string, value: number): string
-	if kind == "money" then
-		return Format.Money(value)
-	elseif kind == "time" then
+	if kind == "time" then
 		local h = math.floor(value / 3600)
 		local m = math.floor(value / 60) % 60
 		if h > 0 then return ("%dh %dm"):format(h, m) end

@@ -7,19 +7,10 @@
 
 	Commands (prefix "/"; self-targeted):
 		/help                       list commands
-		/cash <n>                   add n Cash
-		/setcash <n>                set Cash to exactly n
-		/offline [hrs]              simulate hrs offline & show the popup (default 1)
+		/currency <n>               add n currency
+		/setcurrency <n>            set currency to exactly n
 		/skipdaily                  clear the daily-reward cooldown (next day claimable)
 		/resetdaily                 reset the daily-reward streak to Day 1
-		/resetquests                wipe quest progress
-		/quest n                    jump to quest n of the main chain
-		/questdone                  finish the active quest's objective
-		/xp <skill> <n>             add skill XP (Cooking, Service, Cleaning, Farming, Ranching)
-		/day                        skip to the next in-game day
-		/give <itemId> [n]          add items to your unplaced inventory
-		/restock                    reroll your shop stock now
-		/starterlot                 place a starter restaurant in a row at the plot pivot
 		/resettutorial              wipe tutorial progress & replay it from step 1
 		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
 		                            No args = you; a name = that player; "all confirm"
@@ -39,8 +30,6 @@ local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
-local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
-local Items = require(ReplicatedStorage.Shared.Config.Items)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 
 local NotifyPacket = Packet("Notify", Packet.Any)
@@ -53,7 +42,6 @@ local ADMINS = GameConfig.Admins or {}
 local CommandService = {}
 
 local DataManager: any
-local CashService: any
 
 local function reply(player: Player, text: string, kind: string?)
 	pcall(function()
@@ -80,7 +68,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /cash n, /setcash n, /offline [hrs], /skipdaily, /resetdaily, /resetquests, /quest n, /questdone, /xp skill n, /day, /give item n, /restock, /starterlot, /resettutorial, /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /skipdaily, /resetdaily, /resettutorial, /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -88,29 +76,30 @@ handlers["help"] = function(player)
 	reply(player, HELP)
 end
 
-handlers["cash"] = function(player, args)
+handlers["currency"] = function(player, args)
 	local n = tonumber(args[1])
-	if not n then reply(player, "Usage: /cash <number>", "error") return end
-	CashService = CashService or Loader.CashService
-	if CashService then CashService:AddCash(player, n, false, true) end
-	-- Economy analytics: admin-granted cash. Logged on PURPOSE — this is money entering
-	-- the economy from nowhere, and if a dev account's /cash is invisible it silently
+	if not n then reply(player, "Usage: /currency <number>", "error") return end
+	local Currency = Loader.CurrencyService
+	if not Currency then reply(player, "CurrencyService unavailable", "error") return end
+	Currency:Grant(player, "Currency", math.floor(n), "Admin")
+	-- Economy analytics: admin-granted currency. Logged on PURPOSE — this is money entering
+	-- the economy from nowhere, and if a dev account's /currency is invisible it silently
 	-- pollutes every average built from this data. Its own sku so it can be excluded.
 	do
 		local Analytics = Loader.AnalyticsService
 		if Analytics then
-			pcall(function() Analytics:LogCashSource(player, math.floor(n), "Admin") end)
+			pcall(function() Analytics:LogCurrencySource(player, math.floor(n), "Admin") end)
 		end
 	end
-	reply(player, "Added $" .. tostring(math.floor(n)), "success")
+	reply(player, "Added " .. tostring(math.floor(n)), "success")
 end
 
-handlers["setcash"] = function(player, args)
+handlers["setcurrency"] = function(player, args)
 	local n = tonumber(args[1])
-	if not n then reply(player, "Usage: /setcash <number>", "error") return end
+	if not n then reply(player, "Usage: /setcurrency <number>", "error") return end
 	DataManager = DataManager or Loader.DataManager
-	if DataManager then DataManager:SetValue(player, "Cash", math.floor(n)) end
-	reply(player, "Cash set to $" .. tostring(math.floor(n)), "success")
+	if DataManager then DataManager:SetValue(player, "Currency", math.floor(n)) end
+	reply(player, "Currency set to " .. tostring(math.floor(n)), "success")
 end
 
 --[[
@@ -127,8 +116,8 @@ end
 	The target is always KICKED afterwards, and that is not politeness: the wiped
 	Data only reaches the datastore on profile:Release(), and every service and
 	controller is still holding state built from the OLD save (the PlayerData
-	mirror, the built plot, the HUD, cached inventories). Rejoining re-runs the
-	whole join path off the defaults, which is the state you actually want to test.
+	mirror, the HUD, cached snapshots). Rejoining re-runs the whole join path off
+	the defaults, which is the state you actually want to test.
 ]]
 local function resolvePlayer(token: string): Player?
 	local low = token:lower()
@@ -208,22 +197,6 @@ handlers["reset"] = doReset
 -- as "reset", and a dev command you cannot remember the name of is a dead command.
 handlers["wipe"] = doReset
 
-handlers["offline"] = function(player, args)
-	DataManager = DataManager or Loader.DataManager
-	if not DataManager then reply(player, "DataManager unavailable", "error") return end
-	local hours = tonumber(args[1]) or 1
-	-- Pretend the player left `hours` ago, then re-run the offline computation so it
-	-- accrues PendingCash and fires OfflineData → the popup appears.
-	DataManager:SetValue(player, "LastTimeLeaved", os.time() - math.floor(hours * 3600))
-	local OGS = Loader.OfflineGainsService
-	if OGS and typeof(OGS._compute) == "function" then
-		pcall(function() OGS:_compute(player) end)
-		reply(player, ("Simulated %sh offline — check the popup"):format(tostring(hours)), "success")
-	else
-		reply(player, "OfflineGainsService unavailable", "error")
-	end
-end
-
 handlers["skipdaily"] = function(player)
 	DataManager = DataManager or Loader.DataManager
 	if not DataManager then reply(player, "DataManager unavailable", "error") return end
@@ -242,108 +215,6 @@ handlers["resetdaily"] = function(player)
 	local DRS = Loader.DailyRewardService
 	if DRS and typeof(DRS.SendUpdate) == "function" then pcall(function() DRS:SendUpdate(player) end) end
 	reply(player, "Daily streak reset to Day 1", "success")
-end
-
-handlers["resetquests"] = function(player)
-	local QS = Loader.QuestService
-	if QS and typeof(QS.ResetForPlayer) == "function" then
-		QS:ResetForPlayer(player)
-		reply(player, "Quests reset", "success")
-	else
-		reply(player, "QuestService unavailable", "error")
-	end
-end
-
-handlers["quest"] = function(player, args)
-	local index = tonumber(args[1])
-	if not index then reply(player, "Usage: /quest <number>", "error") return end
-	local QS = Loader.QuestService
-	if QS and QS:SetQuest(player, index) then
-		reply(player, "Jumped to quest " .. tostring(math.floor(index)), "success")
-	else
-		reply(player, "QuestService unavailable", "error")
-	end
-end
-
-handlers["questdone"] = function(player)
-	local QS = Loader.QuestService
-	if QS and QS:CompleteActive(player) then
-		reply(player, "Active quest completed", "success")
-	else
-		reply(player, "No active quest to complete", "error")
-	end
-end
-
-handlers["xp"] = function(player, args)
-	local raw, amount = args[1], tonumber(args[2])
-	if not raw or not amount then reply(player, "Usage: /xp <skill> <amount>", "error") return end
-	local skill = raw:sub(1, 1):upper() .. raw:sub(2):lower()
-	local SS = Loader.SkillService
-	if SS and SS:AddXP(player, skill, amount) then
-		reply(player, ("Added %d %s XP"):format(math.floor(amount), skill), "success")
-	else
-		reply(player, "Unknown skill or data not loaded", "error")
-	end
-end
-
-handlers["day"] = function(player)
-	local DS = Loader.DayService
-	if DS then
-		reply(player, "Now on day " .. tostring(DS:AdvanceDay(player)), "success")
-	else
-		reply(player, "DayService unavailable", "error")
-	end
-end
-
-handlers["give"] = function(player, args)
-	local itemId, count = args[1], tonumber(args[2] or "1")
-	if not itemId or not Items[itemId] or not count then reply(player, "Usage: /give <itemId> [count]", "error") return end
-	local Shop = Loader.ShopService
-	if Shop and Shop:GiveItem(player, itemId, count) then
-		reply(player, ("Gave %d %s"):format(math.floor(count), itemId), "success")
-	else
-		reply(player, "Couldn't give that", "error")
-	end
-end
-
-handlers["restock"] = function(player)
-	local Shop = Loader.ShopService
-	if Shop then
-		Shop:Restock(player)
-		reply(player, "Shop restocked", "success")
-	else
-		reply(player, "ShopService unavailable", "error")
-	end
-end
-
--- Seeds the sim with logical stations so orders, cooking and dishes can be tested before placement exists.
-local STARTER_LOT = { "CashRegister", "OrderStand", "RustyStove", "RustyFridge", "RustySink", "WoodenTable", "WoodenChair", "WoodenChair", "WoodenChair", "WoodenChair" }
-local STARTER_LOT_SPACING = 8
-
-handlers["starterlot"] = function(player)
-	DataManager = DataManager or Loader.DataManager
-	local profile = DataManager and DataManager:GetProfile(player)
-	local data = profile and profile.Data
-	if not data or type(data.Placed) ~= "table" then reply(player, "Data not loaded", "error") return end
-	local existing = {}
-	for _, entry in ipairs(data.Placed) do
-		if type(entry) == "table" and type(entry.uid) == "string" then existing[entry.uid] = true end
-	end
-	local added = 0
-	for index, itemId in ipairs(STARTER_LOT) do
-		local uid = ("starter-%d"):format(index)
-		if not existing[uid] then
-			local x = (index - (#STARTER_LOT + 1) / 2) * STARTER_LOT_SPACING
-			table.insert(data.Placed, { id = itemId, cf = { x, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 }, uid = uid })
-			GameEvents.ItemPlaced:Fire(player, itemId)
-			added += 1
-		end
-	end
-	local Placement = Loader.PlacementService
-	if Placement then
-		Placement:RestorePlaced(player)
-	end
-	reply(player, ("Starter lot: added %d stations in a row at the plot pivot"):format(added), "success")
 end
 
 handlers["resettutorial"] = function(player)

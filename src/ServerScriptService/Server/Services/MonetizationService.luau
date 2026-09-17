@@ -1,10 +1,9 @@
 --!strict
 --[[
-	MonetizationService (server) — ModuleLoader. Gamepass ownership + cash
-	multiplier, MarketplaceService.ProcessReceipt for all dev products (cash packs,
-	offline multiplier, items, tip jar tiers, boost tiers), and client prompt
-	requests. Mock ids (0) are inert: prompts -> "Coming soon!" Notify, receipts
-	ignored.
+	MonetizationService (server) — ModuleLoader. Gamepass ownership + the permanent
+	currency multiplier, MarketplaceService.ProcessReceipt for every dev product
+	(currency packs and boost tiers), and the client prompt requests. Mock ids (0) are
+	inert: prompts -> "Coming soon!" Notify, receipts ignored.
 --]]
 
 local Players = game:GetService("Players")
@@ -16,7 +15,6 @@ require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local PremiumConfig = require(ReplicatedStorage.Shared.Config.PremiumShopConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
-local Monetization = require(ReplicatedStorage.Shared.Config.Monetization)
 
 -- DEV: grant Robux items for free when they have no real dev-product id yet.
 local FAKE_PURCHASES = (GameConfig.Monetization and GameConfig.Monetization.FakePurchases) == true
@@ -26,7 +24,6 @@ MonetizationService._owns = {} :: { [number]: { [string]: boolean } }
 
 local productIdToKey: { [number]: string } = {}
 local productIdToItem: { [number]: string } = {}
-local productIdToTipJarTier: { [number]: number } = {}
 
 local PromptProductPacket
 local PromptGamepassPacket
@@ -100,13 +97,13 @@ function MonetizationService:OwnsGamepass(player: Player, key: string): boolean
 	return owned ~= nil and owned[key] == true
 end
 
-function MonetizationService:GetGamepassCashMult(player: Player): number
+function MonetizationService:GetGamepassCurrencyMult(player: Player): number
 	local mult = 1
 	if not player then return mult end
 	local owned = self._owns[player.UserId]
 	if not owned then return mult end
 	for passKey, pass in pairs(PremiumConfig.GamePasses) do
-		if owned[passKey] and pass.CashMultiplier then mult *= pass.CashMultiplier end
+		if owned[passKey] and pass.CurrencyMultiplier then mult *= pass.CurrencyMultiplier end
 	end
 	return mult
 end
@@ -114,69 +111,19 @@ end
 function MonetizationService:_grantProduct(player: Player, key: string): boolean
 	local product = PremiumConfig.Products[key]
 	if not product then return false end
-	local CashService = self.CashService or Loader.CashService
-	local DataManager = self.DataManager or Loader.DataManager
-	if product.Grant and product.Grant.Cash and CashService then
-		CashService:AddCash(player, product.Grant.Cash, false)
-		-- Economy analytics: cash bought with Robux. Flagged IAP (not Gameplay) so the
-		-- dashboard can separate "earned the economy" from "bought past it" — the two
-		-- must never be summed into one income figure when tuning.
-		local Analytics = Loader.AnalyticsService
-		if Analytics then
-			pcall(function() Analytics:LogCashSource(player, product.Grant.Cash, "RobuxCash:" .. tostring(key)) end)
-		end
-	end
-	-- "Get x5 More!" — credit `Mult`× the pending offline cash and claim it now, then
-	-- tell the client to close the OfflineEarnings popup (amount = 0 hides it).
-	if product.Kind == "offlineMultiply" and DataManager then
-		local mult = tonumber(product.Mult) or 2
-		local pending = DataManager:GetValue(player, "PendingCash") or 0
-		if pending > 0 then
-			local granted = math.floor(pending * mult)
-			if CashService then CashService:AddCash(player, granted, false) end
-			-- Logged under Offline (it IS the offline stream) but with the ":x5" detail so
-			-- the boosted claims can be told apart from ordinary ones.
-			do
-				local Analytics = Loader.AnalyticsService
-				if Analytics then
-					pcall(function() Analytics:LogCashSource(player, granted, "Offline:x" .. tostring(mult)) end)
-				end
-			end
-			DataManager:SetValue(player, "PendingCash", 0)
-			pcall(function() Packet("OfflineData"):FireClient(player, { amount = 0 }) end)
-		end
+	local amount = product.Grant and tonumber(product.Grant.Currency)
+	if not amount or amount <= 0 then return true end
+	local CurrencyService = self.CurrencyService or Loader.CurrencyService
+	if not CurrencyService then return false end
+	CurrencyService:Grant(player, "Currency", amount, "RobuxPack:" .. tostring(key))
+	-- Economy analytics: currency bought with Robux. Its own sku so the dashboard can
+	-- separate "earned the economy" from "bought past it" — the two must never be summed
+	-- into one income figure when tuning.
+	local Analytics = Loader.AnalyticsService
+	if Analytics then
+		pcall(function() Analytics:LogCurrencySource(player, amount, "RobuxPack:" .. tostring(key)) end)
 	end
 	return true
-end
-
--- Grant a tip-jar tier (own + persist + refresh the jar visuals on the plot). Only
--- moves the tier UP, so re-buying or an out-of-order receipt can't downgrade.
-function MonetizationService:_grantTipJar(player: Player, tier: number): boolean
-	local DataManager = self.DataManager or Loader.DataManager
-	if not DataManager then return false end
-	local current = tonumber(DataManager:GetValue(player, "TipJarTier")) or 0
-	if tier > current then
-		DataManager:SetValue(player, "TipJarTier", tier)
-	end
-	local info = Monetization.TipJars and Monetization.TipJars[tier]
-	notify(player, "Unlocked " .. ((info and info.displayName) or "Tip Jar") .. "!", "success")
-	return true
-end
-
--- Prompt the Robux purchase for a tip-jar tier. Real id → MarketplaceService prompt;
--- mock id (0) → dev free-grant under FakePurchases; otherwise "Coming soon".
-function MonetizationService:PromptTipJar(player: Player, tier: number)
-	local info = Monetization.TipJars and Monetization.TipJars[tier]
-	if not info then notify(player, "Coming soon!", "info"); return end
-	local pid = tonumber(info.id) or 0
-	if pid > 0 then
-		local ok, err = pcall(function() MarketplaceService:PromptProductPurchase(player, pid) end)
-		if not ok then warn("[MonetizationService] tip jar prompt failed: " .. tostring(err)) notify(player, "Something went wrong.", "error") end
-	elseif FAKE_PURCHASES then
-		self:_grantTipJar(player, tier)
-	else
-		notify(player, "Coming soon!", "info")
-	end
 end
 
 function MonetizationService:_grantItem(player: Player, itemId: string): boolean
@@ -190,10 +137,9 @@ function MonetizationService:_processReceipt(receiptInfo: any)
 	local granted = false
 	local ok, err = pcall(function()
 		if productIdToKey[pid] then granted = self:_grantProduct(player, productIdToKey[pid])
-		elseif productIdToTipJarTier[pid] then granted = self:_grantTipJar(player, productIdToTipJarTier[pid])
 		elseif productIdToItem[pid] then granted = self:_grantItem(player, productIdToItem[pid])
 		else
-			-- Progressive Cash/People boost tiers.
+			-- Progressive currency/XP boost tiers.
 			local BoostService = self.BoostService or Loader.BoostService
 			if BoostService and typeof(BoostService.GrantByProductId) == "function" then
 				granted = BoostService:GrantByProductId(player, pid)
@@ -234,12 +180,12 @@ end
 function MonetizationService:_onPromptBoost(player: Player, boostName: string)
 	local BoostService = self.BoostService or Loader.BoostService
 	if not BoostService then notify(player, "Something went wrong.", "error"); return end
-	local tier = BoostService:GetNextTier(player, boostName)
-	if not tier then notify(player, "Already maxed out!", "info"); return end
+	local tierIndex, tier = BoostService:GetNextTier(player, boostName)
+	if not tierIndex or not tier then notify(player, "Already maxed out!", "info"); return end
 	-- DEV: when FakePurchases is on, grant the next tier free even if it has a real
 	-- product id, so the whole upgrade loop is testable in Studio.
 	if FAKE_PURCHASES then
-		local applied = BoostService:ApplyTier(player, boostName, tier.Multiplier)
+		local applied = BoostService:ApplyTier(player, boostName, tierIndex)
 		if applied then
 			notify(player, ("%dx boost! (dev free)"):format(tier.Multiplier), "success")
 		else
@@ -305,15 +251,11 @@ function MonetizationService:_buildReverseMaps()
 	for itemId, pid in pairs(PremiumConfig.ItemProducts or {}) do
 		if pid and pid > 0 then productIdToItem[pid] = itemId end
 	end
-	for tier, info in pairs(Monetization.TipJars or {}) do
-		local pid = tonumber(info.id) or 0
-		if pid > 0 then productIdToTipJarTier[pid] = tier end
-	end
 end
 
 function MonetizationService:Init()
 	self.DataManager = Loader.DataManager
-	self.CashService = Loader.CashService
+	self.CurrencyService = Loader.CurrencyService
 	self.BoostService = Loader.BoostService
 end
 
