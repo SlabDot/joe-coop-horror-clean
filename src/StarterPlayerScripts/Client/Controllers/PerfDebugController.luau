@@ -1,7 +1,6 @@
 --!strict
 --[[
 	PerfDebugController (client) — a Studio-only frame-time profiler overlay.
-	-------------------------------------------------------------------------
 	Press F8 to toggle a small panel that shows live frame time (avg + worst ms)
 	and FPS, plus a column of toggles that DISABLE each major client cost centre.
 	Flip one off and watch the ms readout drop — the delta is roughly that
@@ -33,7 +32,6 @@ local PerfDebugController = {}
 
 local TOGGLE_KEY = Enum.KeyCode.F8
 
--- ── Instance-level disable helpers (store what we changed so revert is exact) ────
 type Changed = { Instance }
 
 local FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Fire", "Smoke", "Sparkles" }
@@ -60,7 +58,6 @@ local function restoreEnabled(changed: Changed)
 	end
 end
 
--- ── Toggle definitions ──────────────────────────────────────────────────────────
 -- Each: label + on()/off(). on() disables the subsystem, off() restores it.
 type Toggle = { label: string, on: () -> (), off: () -> (), active: boolean, button: TextButton? }
 
@@ -203,7 +200,6 @@ local toggles: { Toggle } = {
 	},
 }
 
--- ── One-shot actions (destructive / not reversible via toggle) ──────────────────
 type Action = { label: string, run: () -> string }
 
 local actions: { Action } = {
@@ -237,7 +233,6 @@ local actions: { Action } = {
 	},
 }
 
--- ── Frame-time sampling ─────────────────────────────────────────────────────────
 local sampleConn: RBXScriptConnection? = nil
 local accum = 0
 local frames = 0
@@ -245,7 +240,6 @@ local worst = 0
 local sinceUpdate = 0
 local avgMs, maxMs, fps = 0, 0, 0
 
--- ── UI ──────────────────────────────────────────────────────────────────────────
 local gui: ScreenGui? = nil
 local statLabel: TextLabel? = nil
 local visible = false

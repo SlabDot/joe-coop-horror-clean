@@ -8,7 +8,7 @@ local ServerStorage = game:GetService("ServerStorage")
 
 -- // Folders
 
-local diagnosticsFolder = ServerStorage.JoeAIDiagnostics
+local diagnosticsFolder = ServerStorage.Assets.JoeAIDiagnostics
 
 -- // Constants
 

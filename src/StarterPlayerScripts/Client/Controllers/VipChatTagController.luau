@@ -1,7 +1,6 @@
 --!strict
 --[[
 	VipChatTagController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Prefixes chat messages from players carrying the VipPerksActive attribute
 	with a gold [★ VIP ★] tag. Attributes replicate from the server, so every
 	client sees the same VIP list without extra networking.

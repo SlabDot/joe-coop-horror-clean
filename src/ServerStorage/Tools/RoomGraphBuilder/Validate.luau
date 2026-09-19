@@ -99,7 +99,7 @@ function Validate.Run(): { string }
 		end
 	end
 
-	local linkedDoors, taggedDoors = 0, 0
+	local taggedDoors = 0
 	for _, door in Contract.Doors() do
 		if CollectionService:HasTag(door, Contract.DoorTag) then
 			taggedDoors += 1
@@ -109,7 +109,6 @@ function Validate.Run(): { string }
 				table.insert(problems, string.format("door '%s' is not linked to two rooms",
 					tostring(door:GetAttribute("DoorId"))))
 			else
-				linkedDoors += 1
 				if not byName[a :: string] then
 					table.insert(problems, string.format("door '%s' names unknown room '%s'",
 						tostring(door:GetAttribute("DoorId")), tostring(a)))
@@ -127,7 +126,7 @@ function Validate.Run(): { string }
 	end
 
 	if taggedDoors == 0 then
-		table.insert(problems, "no doors tagged - run Auto-link doors")
+		table.insert(problems, "no doors tagged - run AutoLinkDoors")
 	end
 
 	local reached = connectivity(rooms)

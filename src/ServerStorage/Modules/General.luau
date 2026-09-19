@@ -6,7 +6,7 @@
 local Players = game:GetService("Players")
 local ServerStorage = game:GetService("ServerStorage")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local throwablesFolder = ServerStorage:WaitForChild("TOOLS_THROWABLE")
+local throwablesFolder = ServerStorage:WaitForChild("Assets"):WaitForChild("TOOLS_THROWABLE")
 local General = {}
 local doorStates = {}
 

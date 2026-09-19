@@ -1,7 +1,6 @@
 --!strict
 --[[
 	CommandController (client) — relays "/" chat to the server CommandService.
-	-------------------------------------------------------------------------------
 	This game uses TextChatService, where Player.Chatted does NOT fire server-side.
 	So we catch the local player's outgoing messages via SendingMessage and forward
 	any that start with "/" to the server over the AdminCommand packet. The server

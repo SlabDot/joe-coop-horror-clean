@@ -1,7 +1,6 @@
 --!strict
 --[[
 	CharacterAnimsController (client) — ModuleLoader framework.
-	-----------------------------------------------------------
 	Puts the custom locomotion set from `Shared/Config/CharacterAnims` on the PLAYER's
 	character, instead of the stock Roblox avatar set.
 

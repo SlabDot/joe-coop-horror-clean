@@ -1,7 +1,6 @@
 --!strict
 --[[
 	NotificationController (client) — ported onto the ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Listens on the Notify packet (server -> client { text, kind? }) and shows a
 	transient toast under the HUD ScreenGui.
 
@@ -100,8 +99,6 @@ local MAX_VISIBLE = 3
 
 local NotificationController = {}
 
--- ── Container ────────────────────────────────────────────────────────────────
-
 -- Build (once) a vertically-stacked container for toasts under the HUD.
 -- `bottom` = anchor near the bottom of the screen (used for placement warnings);
 -- otherwise the default top-centre stack — but sitting a bit LOWER than before so
@@ -184,8 +181,6 @@ function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 	self._containers[key] = container
 	return container
 end
-
--- ── Show ─────────────────────────────────────────────────────────────────────
 
 function NotificationController:Show(text: string, kind: string?, bottom: boolean?)
 	local container = self:_ensureContainer(bottom)
@@ -596,8 +591,6 @@ function NotificationController:ShowBottom(text: string, kind: string?)
 	self:Show(text, kind, true)
 end
 
--- ── Persistent toasts ────────────────────────────────────────────────────────
-
 --[[
 	A toast that stays up until the caller takes it down.
 
@@ -636,8 +629,6 @@ function NotificationController:HidePersistent(toast: Toast?)
 	if not toast then return end
 	self:_fadeOutToast(toast)
 end
-
--- ── Lifecycle ────────────────────────────────────────────────────────────────
 
 function NotificationController:Init() end
 

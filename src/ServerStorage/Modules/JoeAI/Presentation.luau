@@ -4,11 +4,13 @@
 -- // Roblox Services
 
 local ContentProvider = game:GetService("ContentProvider")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 -- // Imports
 
 local Config = require(script.Parent.Config)
+local JoeAssets = require(ReplicatedStorage.SharedModules.JoeAssets)
 local Replication = require(script.Parent.Replication)
 
 -- // Types
@@ -64,12 +66,12 @@ end
 
 -- // Public Methods
 
-function Presentation.new(joeModel: Model, aiAssets: Script): Presentation
+function Presentation.new(joeModel: Model): Presentation
 	local humanoid = joeModel:FindFirstChildOfClass("Humanoid")
 	local rootPart = joeModel:FindFirstChild("HumanoidRootPart")
 	local visualModel = joeModel:FindFirstChild("JOE")
 	local heads = joeModel:FindFirstChild("HEADS")
-	local animations = aiAssets:FindFirstChild("Animations")
+	local animations = JoeAssets.Animations()
 	assert(humanoid, "Joe Humanoid missing")
 	assert(rootPart and rootPart:IsA("BasePart"), "Joe HumanoidRootPart missing")
 	assert(visualModel and visualModel:IsA("Model"), "Joe visual model missing")

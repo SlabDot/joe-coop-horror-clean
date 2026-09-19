@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 
 local CarCurve =
 	require(ReplicatedStorage:WaitForChild("SharedModules"):WaitForChild("JoeCarCurve"))
+local JoeAssets = require(ReplicatedStorage:WaitForChild("SharedModules"):WaitForChild("JoeAssets"))
 
 -- // Types
 
@@ -80,7 +81,7 @@ local STATE_TRACKS: { [string]: string } = table.freeze({
 -- // Variables
 
 local serverJoe = Workspace:FindFirstChild("JoeNPC")
-local template = ReplicatedStorage:WaitForChild("JoeVisualTemplate")
+local template = JoeAssets.VisualTemplate()
 local visual: Model? = nil
 local rootPart: BasePart? = nil
 local tracks: { [string]: AnimationTrack } = {}
@@ -665,7 +666,7 @@ function JoeClient.Init()
 	end
 
 	local joe = clone:FindFirstChild("JOE")
-	local animations = clone:FindFirstChild("Animations")
+	local animations = JoeAssets.Animations()
 	local heads = clone:FindFirstChild("HEADS")
 	local animationController = joe and joe:FindFirstChildOfClass("AnimationController")
 	local animator = animationController and animationController:FindFirstChildOfClass("Animator")

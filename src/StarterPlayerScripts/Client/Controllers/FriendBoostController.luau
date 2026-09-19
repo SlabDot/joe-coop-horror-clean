@@ -1,7 +1,6 @@
 --!strict
 --[[
 	FriendBoostController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Wires the "invite friends" button to SocialService:PromptGameInvite and
 	displays the current friends-in-server boost.
 

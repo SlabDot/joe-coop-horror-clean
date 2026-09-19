@@ -132,7 +132,7 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 
 	local registry = PlayerRegistry.new()
 	local navigation = Navigation.new(humanoid, rootPart)
-	local presentation = Presentation.new(joeModel, aiAssets)
+	local presentation = Presentation.new(joeModel)
 	local perception = Perception.new(joeModel, rootPart, registry, profile)
 	local doors = Workspace.House.Doors
 	assert(doors:IsA("Folder"), "Joe door folder missing")

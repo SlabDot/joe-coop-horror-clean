@@ -1,7 +1,6 @@
 --!strict
 --[[
 	UiCurtain — hide the whole interface for a cutscene, and put it back exactly.
-	-------------------------------------------------------------------------------
 	A cutscene that plays behind the HUD is not a cutscene, so the drop is here rather
 	than copied into each one that needs the screen to itself.
 

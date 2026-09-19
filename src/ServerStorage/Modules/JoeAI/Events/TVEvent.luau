@@ -37,10 +37,10 @@ local function run(context: any, isActive: () -> boolean): boolean
 	assert(television:IsA("Folder"), "Joe TV event folder missing")
 	local sitPoint = television.sit_point
 	local exitPoint = television.exit_point
-	local screen = television.Television.SCREEN
+	local screen = Television.GetScreen()
 	assert(sitPoint:IsA("BasePart"), "TV sit point missing")
 	assert(exitPoint:IsA("BasePart"), "TV exit point missing")
-	assert(screen:IsA("BasePart"), "TV screen missing")
+	assert(screen, "TV screen missing")
 
 	context.navigation:Cancel()
 	context.humanoid:MoveTo(context.rootPart.Position)
@@ -121,12 +121,12 @@ local function run(context: any, isActive: () -> boolean): boolean
 end
 
 function TVEvent.Run(context: any, isActive: () -> boolean): boolean
-	if not isActive() then return false end
+	if not isActive() or not Television.GetScreen() then return false end
 	local succeeded, completed = xpcall(function()
 		return run(context, isActive)
 	end, debug.traceback)
-	local screen = workspace.House.EventSpecials.TV.Television.SCREEN
-	if screen:IsA("BasePart") then setTelevisionEnabled(screen, false) end
+	local screen = Television.GetScreen()
+	if screen then setTelevisionEnabled(screen, false) end
 	Replication.SetEvent(nil, nil)
 	if not succeeded then error(completed, 0) end
 	return completed

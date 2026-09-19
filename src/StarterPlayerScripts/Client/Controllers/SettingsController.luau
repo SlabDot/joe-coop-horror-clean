@@ -1,7 +1,6 @@
 --!strict
 --[[
 	SettingsController (client) — ported onto the ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Drives PlayerGui.Settings.Frame.Content.ScrollingFrame, which holds one row per
 	setting:
 		MUSIC / SFX   each a Frame with "ON" and "OFF" GuiButtons
@@ -36,8 +35,6 @@ local ToggleSettingPacket = Packet("ToggleSetting", Packet.Any)
 local player = Players.LocalPlayer
 
 local SettingsController = {}
-
--- ── Helpers ──────────────────────────────────────────────────────────────────
 
 local function rfind(root: Instance?, name: string): Instance?
 	if not root then return nil end
@@ -91,8 +88,6 @@ local function applyLocal(key: string, value: boolean)
 	-- SFX is consumed by SFXController/EffectController reading PlayerData; no
 	-- generic local mute is safe to apply here.
 end
-
--- ── Lifecycle ────────────────────────────────────────────────────────────────
 
 function SettingsController:Init() end
 

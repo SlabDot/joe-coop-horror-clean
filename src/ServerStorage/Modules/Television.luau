@@ -3,6 +3,7 @@
 
 -- // Roblox Services
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -10,10 +11,16 @@ local Workspace = game:GetService("Workspace")
 -- // Imports
 
 local Config = require(ReplicatedStorage.SharedModules.InteractionConfig)
+local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Awareness = require(script.Parent.JoeAI.Awareness)
+
+-- // Constants
+
+local SCREEN_TAG = "JoeTelevision"
 
 -- // Variables
 
+local log = Log.new("Television")
 local started = false
 local lastToggle = -math.huge
 
@@ -22,6 +29,17 @@ local lastToggle = -math.huge
 local Television = {}
 
 -- // Public Methods
+
+-- The screen is found by tag, not by path, so the TV can be moved between rooms in Studio
+-- without breaking the prompt or Joe's TV routine.
+function Television.GetScreen(): BasePart?
+	for _, instance in CollectionService:GetTagged(SCREEN_TAG) do
+		if instance:IsA("BasePart") and instance:IsDescendantOf(Workspace) then
+			return instance
+		end
+	end
+	return nil
+end
 
 function Television.SetEnabled(screen: BasePart, enabled: boolean)
 	screen:SetAttribute("InteractionPowered", enabled)
@@ -36,9 +54,11 @@ function Television.Start()
 		return
 	end
 	started = true
-	local television = Workspace.House.EventSpecials.TV.Television
-	local screen = television.SCREEN
-	assert(screen:IsA("BasePart"), "Television screen missing")
+	local screen = Television.GetScreen()
+	if not screen then
+		log:Warn("no BasePart tagged %s in Workspace; the TV prompt and Joe's TV routine are off", SCREEN_TAG)
+		return
+	end
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "TelevisionPower"
 	prompt.ObjectText = "Television"

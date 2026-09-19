@@ -1,9 +1,7 @@
 --!strict
 
 -- Studio-only authoring tool for the room layer that sits over Joe's route network.
--- Every action returns a one-line summary. Call them from the command bar:
---   local Tool = require(game.ServerStorage.Tools.RoomGraphBuilder)
---   print(Tool.AutoLinkDoors())
+-- Require this module from the command bar and call an action; each returns a one-line summary.
 
 local RunService = game:GetService("RunService")
 

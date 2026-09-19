@@ -139,8 +139,10 @@ function Export.Build(): (string, string)
 		table.insert(lines, string.format("\t\tid = %s,", quote(room.Name)))
 		table.insert(lines, string.format("\t\tfloor = %s,", quote(tostring(room:GetAttribute("Floor")))))
 		table.insert(lines, string.format("\t\tindoor = %s,", tostring(room:GetAttribute("Indoor") ~= false)))
-		table.insert(lines, string.format("\t\tbaseWeight = %s,", tostring(room:GetAttribute("BaseWeight") or Contract.RoomDefaults.BaseWeight)))
-		table.insert(lines, string.format("\t\tlight = %s,", tostring(room:GetAttribute("Light") or Contract.RoomDefaults.Light)))
+		table.insert(lines, string.format("\t\tbaseWeight = %s,",
+			tostring(room:GetAttribute("BaseWeight") or Contract.RoomDefaults.BaseWeight)))
+		table.insert(lines, string.format("\t\tlight = %s,",
+			tostring(room:GetAttribute("Light") or Contract.RoomDefaults.Light)))
 		table.insert(lines, string.format("\t\tnodes = { %s },", table.concat(quoted, ", ")))
 		table.insert(lines, "\t},")
 	end
