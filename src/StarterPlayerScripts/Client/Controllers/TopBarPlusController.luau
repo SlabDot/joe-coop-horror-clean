@@ -69,7 +69,9 @@ end
 
 function TopBarPlusController:Init()
 	local ok, mod = pcall(function()
-		return require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("TopbarPlus"))
+		local packages = ReplicatedStorage:FindFirstChild("Packages")
+		local topbar = packages and packages:FindFirstChild("TopbarPlus")
+		return topbar and require(topbar)
 	end)
 	if ok and mod then
 		Icon = mod

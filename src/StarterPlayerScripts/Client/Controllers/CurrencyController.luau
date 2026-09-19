@@ -18,13 +18,13 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
-local Abbreviate = require(ReplicatedStorage.Shared.Abbreviate)
+local Format = require(ReplicatedStorage.Shared.Util.Format)
 local ClientReady = require(ReplicatedStorage.Shared.Util.ClientReady)
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 
 local player = Players.LocalPlayer
 
-local CashController = {}
+local CurrencyController = {}
 
 -- TEXT-only feedback (a size pop read badly): a gain flashes the label green, a spend
 -- flashes it red, then it fades back. Throttled so a burst of changes reads as one flash.
@@ -52,7 +52,7 @@ end
 -- + jingle. Thresholds at or below the join balance are marked done at bind so returning
 -- players aren't congratulated for what they already had; only the HIGHEST newly-crossed
 -- milestone celebrates when several land at once.
-local MILESTONES = { 1e3, 5e3, 25e3, 100e3, 500e3, 1e6 }
+local MILESTONES = { 1e3, 5e3, 15e3, 40e3, 100e3 }
 local milestoneDone: { [number]: boolean } = {}
 
 local function seedMilestones(balance: number)
@@ -81,7 +81,7 @@ local function checkMilestones(balance: number)
 	end
 	local Notif = Loader.NotificationController
 	if Notif and typeof(Notif.Show) == "function" then
-		pcall(function() Notif:Show("New record! " .. Abbreviate.Format(best :: number), "success") end)
+		pcall(function() Notif:Show("New record! " .. Format.Short(best :: number), "success") end)
 	end
 end
 
@@ -103,24 +103,24 @@ local function juice(gained: boolean)
 	end
 end
 
-function CashController:Init() end
+function CurrencyController:Init() end
 
-function CashController:Start()
+function CurrencyController:Start()
 	local playerGui = player:WaitForChild("PlayerGui", 30) :: Instance?
 	if not playerGui then
-		warn("[CashController] PlayerGui not found")
+		warn("[CurrencyController] PlayerGui not found")
 		return
 	end
 
 	local hud = playerGui:WaitForChild("HUD", 30) :: Instance?
 	if not hud then
-		warn("[CashController] HUD not found in PlayerGui")
+		warn("[CurrencyController] HUD not found in PlayerGui")
 		return
 	end
 
 	local currencyLabel = UIKit.ResolveLabel(hud, { "Currencys", "Bananas", "Quantity" })
 	if not currencyLabel then
-		warn("[CashController] Currencys.Bananas.Quantity label not found")
+		warn("[CurrencyController] Currencys.Bananas.Quantity label not found")
 	end
 
 	--[[
@@ -152,7 +152,7 @@ function CashController:Start()
 
 	local currencyValue = playerData:WaitForChild("Currency", 10)
 	if not (currencyValue and currencyValue:IsA("NumberValue")) then
-		warn("[CashController] PlayerData.Currency NumberValue not found")
+		warn("[CurrencyController] PlayerData.Currency NumberValue not found")
 		return
 	end
 
@@ -171,7 +171,7 @@ function CashController:Start()
 	local rollConn: RBXScriptConnection? = nil
 
 	local function draw(value: number)
-		UIKit.SetText(currencyLabel, Abbreviate.Format(math.floor(value + 0.5)))
+		UIKit.SetText(currencyLabel, Format.Short(math.floor(value + 0.5)))
 	end
 
 	local function stopRoll()
@@ -223,4 +223,4 @@ function CashController:Start()
 	currencyValue.Changed:Connect(updateCurrency)
 end
 
-return CashController
+return CurrencyController

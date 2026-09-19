@@ -4,24 +4,24 @@
       "BackgroundColor3": {
         "Color3": [0.098, 0.1059, 0.1137]
       },
-      "BackgroundTransparency": { "Float64": 0.3 },
+      "BackgroundTransparency": 0.3,
       "CornerRadius": {
         "UDim": [0.0, 8]
       },
       "EquipBorderColor3": {
         "Color3": [1.0, 1.0, 1.0]
       },
-      "EquipBorderSizePixel": { "Float64": 5 },
-      "InsetIconPadding": { "Bool": true },
-      "OutlineEquipBorder": { "Bool": true },
+      "EquipBorderSizePixel": 5,
+      "InsetIconPadding": true,
+      "OutlineEquipBorder": true,
       "TextColor3": {
         "Color3": [1.0, 1.0, 1.0]
       },
-      "TextSize": { "Float64": 16 },
+      "TextSize": 16,
       "TextStrokeColor3": {
         "Color3": [0.0, 0.0, 0.0]
       },
-      "TextStrokeTransparency": { "Float64": 0.5 }
+      "TextStrokeTransparency": 0.5
     }
   }
 }

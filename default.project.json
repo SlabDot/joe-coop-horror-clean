@@ -9,7 +9,7 @@
       "$path": "src/ReplicatedStorage",
       "Assets": {
         "$className": "Folder",
-        "$ignoreUnknownInstances": true
+        "$keepUnknowns": true
       }
     },
     "ServerScriptService": {
@@ -39,6 +39,9 @@
     "Workspace": {
       "$className": "Workspace",
       "$properties": {
+        "Attributes": {
+          "LogLevelClient": "Warning"
+        },
         "StreamingEnabled": true
       }
     }

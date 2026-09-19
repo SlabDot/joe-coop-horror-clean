@@ -614,26 +614,25 @@ function SFXController:_bindUiSounds()
 	end)
 end
 
--- ── Lifecycle ──────────────────────────────────────────────────────────────────
+function SFXController:Init() end
 
-function SFXController:Init()
+function SFXController:Start()
+	-- Resolved here, not in Init: WaitForChild yields, and a yielding Init stalls
+	-- every remaining controller in the framework's single Init thread.
 	soundEffects = SoundService:WaitForChild("SoundEffects", 30)
 	if not soundEffects then
 		warn("[SFXController] SoundService.SoundEffects not found")
-		return
-	end
-	-- Ensure code-defined sounds exist so :Play("<name>") works without authoring them.
-	for name, id in pairs(DEFINED) do
-		if not soundEffects:FindFirstChild(name, true) then
-			local s = Instance.new("Sound")
-			s.Name = name
-			s.SoundId = "rbxassetid://" .. id
-			s.Parent = soundEffects
+	else
+		for name, id in pairs(DEFINED) do
+			if not soundEffects:FindFirstChild(name, true) then
+				local s = Instance.new("Sound")
+				s.Name = name
+				s.SoundId = "rbxassetid://" .. id
+				s.Parent = soundEffects
+			end
 		end
 	end
-end
 
-function SFXController:Start()
 	-- Auto-bind UI click sounds (the single owner of the click sound).
 	self:_bindUiSounds()
 
