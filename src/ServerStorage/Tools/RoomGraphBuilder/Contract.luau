@@ -12,6 +12,20 @@ Contract.DoorTag = "JoeDoor"
 
 Contract.RoomsFolderName = "Rooms"
 
+-- Where the house keeps its furniture grouped per room, and what its authored room volumes are
+-- called inside each of those folders.
+Contract.RoomSourcePath = { "Interior", "Rooms" }
+Contract.ZoneNames = { Zone = true, Space = true }
+
+-- Door sides that open out of the house link to this id instead of a room volume.
+Contract.OutsideId = "Outside"
+-- Must clear the tallest open space in the house (the stairwell runs three storeys), or it reads
+-- as outdoors. Mirrors JoeAI.Strategy.ClassifyArea, which also treats "roof overhead" as indoors.
+local ROOF_RAY_LENGTH = 150
+local ROOF_CONTAINERS = { "House", "Roof", "Basement" }
+-- Everything that makes up the building, so a scan of its footprint finds every floor.
+local BUILDING_CONTAINERS = { "House", "Interior", "Basement" }
+
 -- Y bands measured from this place: basement sits at -123..-21, ground doors at ~22,
 -- middle at ~43, upper at ~67. A room's Floor is derived from its centre, never typed by hand.
 Contract.FloorBands = {
@@ -66,6 +80,20 @@ function Contract.FloorFolder(floor: Floor): Folder
 	return folder
 end
 
+-- A room is one volume part, or several grouped in a Model named after the room when one box
+-- cannot cover it (an L-shaped hall). Either way that name is the RoomId.
+function Contract.RoomContainer(volume: BasePart): Instance
+	local parent = volume.Parent
+	if parent and parent:IsA("Model") then
+		return parent
+	end
+	return volume
+end
+
+function Contract.RoomIdOf(volume: BasePart): string
+	return Contract.RoomContainer(volume).Name
+end
+
 function Contract.Rooms(): { BasePart }
 	local result = {}
 	for _, instance in CollectionService:GetTagged(Contract.RoomTag) do
@@ -74,9 +102,75 @@ function Contract.Rooms(): { BasePart }
 		end
 	end
 	table.sort(result, function(a, b)
-		return a.Name < b.Name
+		local idA, idB = Contract.RoomIdOf(a), Contract.RoomIdOf(b)
+		if idA ~= idB then
+			return idA < idB
+		end
+		return a:GetFullName() < b:GetFullName()
 	end)
 	return result
+end
+
+-- Returns the door plane's centre and the direction through it, towards the two rooms it joins.
+-- A rigged door's COLLISION leaf is 0.5 thick along its Z, so its LookVector is exact; the model's
+-- bounding box is not, because the hitbox reaching 6 studs into each room is its deepest part.
+function Contract.DoorPlane(door: Model): (Vector3, Vector3)
+	local leaf = door:FindFirstChild("COLLISION")
+	if leaf and leaf:IsA("BasePart") then
+		return leaf.Position, leaf.CFrame.LookVector
+	end
+	-- Unrigged fallback: the thin horizontal axis. Y is excluded because a flat trapdoor would
+	-- otherwise resolve to the floors above and below.
+	local cf, size = door:GetBoundingBox()
+	return cf.Position, if size.X <= size.Z then cf.RightVector else cf.LookVector
+end
+
+-- Builds the roof raycast once, for callers that test thousands of points in one pass.
+function Contract.OutdoorTest(): (Vector3) -> boolean
+	local containers = {}
+	for _, name in ROOF_CONTAINERS do
+		local container = Workspace:FindFirstChild(name)
+		if container then
+			table.insert(containers, container)
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = containers
+	local reach = Vector3.new(0, ROOF_RAY_LENGTH, 0)
+	return function(point: Vector3): boolean
+		return Workspace:Raycast(point, reach, params) == nil
+	end
+end
+
+function Contract.IsOutdoors(point: Vector3): boolean
+	return Contract.OutdoorTest()(point)
+end
+
+function Contract.Footprint(): (Vector3?, Vector3?)
+	local min: Vector3? = nil
+	local max: Vector3? = nil
+	for _, name in BUILDING_CONTAINERS do
+		local container = Workspace:FindFirstChild(name)
+		if container then
+			for _, descendant in container:GetDescendants() do
+				if descendant:IsA("BasePart") then
+					local position = descendant.Position
+					min = if min then min:Min(position) else position
+					max = if max then max:Max(position) else position
+				end
+			end
+		end
+	end
+	return min, max
+end
+
+function Contract.RoomSourceFolder(): Instance?
+	local node: Instance? = Workspace
+	for _, name in Contract.RoomSourcePath do
+		node = if node then node:FindFirstChild(name) else nil
+	end
+	return node
 end
 
 function Contract.DoorsFolder(): Folder?

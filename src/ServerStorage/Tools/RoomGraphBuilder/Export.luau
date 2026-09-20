@@ -54,6 +54,14 @@ local function quote(value: string): string
 	return string.format("%q", value)
 end
 
+-- Room folders like "Bathroom 2" are not valid bare table keys in Luau.
+local function tableKey(name: string): string
+	if string.match(name, "^[%a_][%w_]*$") then
+		return name
+	end
+	return "[" .. quote(name) .. "]"
+end
+
 function Export.Build(): (string, string)
 	local rooms = Contract.Rooms()
 	if #rooms == 0 then
@@ -101,17 +109,30 @@ function Export.Build(): (string, string)
 
 	for i = 1, #rooms do
 		for j = i + 1, #rooms do
-			local key = pairKey(rooms[i].Name, rooms[j].Name)
-			if not seen[key] and touching(rooms[i], rooms[j]) then
+			local idA, idB = Contract.RoomIdOf(rooms[i]), Contract.RoomIdOf(rooms[j])
+			local key = pairKey(idA, idB)
+			if idA ~= idB and not seen[key] and touching(rooms[i], rooms[j]) then
 				seen[key] = true
 				table.insert(links, {
-					a = rooms[i].Name,
-					b = rooms[j].Name,
+					a = idA,
+					b = idB,
 					kind = "Open",
 					doorId = nil,
 					joeCanUse = true,
 				})
 			end
+		end
+	end
+
+	-- One row per room: an L-shaped room's several volumes share an id and its first volume's
+	-- attributes stand for the whole room.
+	local roomIds: { string } = {}
+	local firstVolume: { [string]: BasePart } = {}
+	for _, room in rooms do
+		local roomId = Contract.RoomIdOf(room)
+		if not firstVolume[roomId] then
+			firstVolume[roomId] = room
+			table.insert(roomIds, roomId)
 		end
 	end
 
@@ -128,23 +149,43 @@ function Export.Build(): (string, string)
 	table.insert(lines, "")
 	table.insert(lines, "RoomGraph.Rooms = {")
 
-	for _, room in rooms do
-		local nodes = nodesByRoom[room.Name] or {}
+	local function emitRoom(roomId: string, floor: string, indoor: boolean, baseWeight: any, light: any)
+		local nodes = nodesByRoom[roomId] or {}
 		table.sort(nodes)
 		local quoted = {}
 		for _, nodeId in nodes do
 			table.insert(quoted, quote(nodeId))
 		end
-		table.insert(lines, string.format("\t%s = {", room.Name))
-		table.insert(lines, string.format("\t\tid = %s,", quote(room.Name)))
-		table.insert(lines, string.format("\t\tfloor = %s,", quote(tostring(room:GetAttribute("Floor")))))
-		table.insert(lines, string.format("\t\tindoor = %s,", tostring(room:GetAttribute("Indoor") ~= false)))
-		table.insert(lines, string.format("\t\tbaseWeight = %s,",
-			tostring(room:GetAttribute("BaseWeight") or Contract.RoomDefaults.BaseWeight)))
-		table.insert(lines, string.format("\t\tlight = %s,",
-			tostring(room:GetAttribute("Light") or Contract.RoomDefaults.Light)))
+		table.insert(lines, string.format("\t%s = {", tableKey(roomId)))
+		table.insert(lines, string.format("\t\tid = %s,", quote(roomId)))
+		table.insert(lines, string.format("\t\tfloor = %s,", quote(floor)))
+		table.insert(lines, string.format("\t\tindoor = %s,", tostring(indoor)))
+		table.insert(lines, string.format("\t\tbaseWeight = %s,", tostring(baseWeight)))
+		table.insert(lines, string.format("\t\tlight = %s,", tostring(light)))
 		table.insert(lines, string.format("\t\tnodes = { %s },", table.concat(quoted, ", ")))
 		table.insert(lines, "\t},")
+	end
+
+	for _, roomId in roomIds do
+		local room = firstVolume[roomId]
+		emitRoom(
+			roomId,
+			tostring(room:GetAttribute("Floor")),
+			room:GetAttribute("Indoor") ~= false,
+			room:GetAttribute("BaseWeight") or Contract.RoomDefaults.BaseWeight,
+			room:GetAttribute("Light") or Contract.RoomDefaults.Light
+		)
+	end
+
+	local outsideUsed = nodesByRoom[Contract.OutsideId] ~= nil
+	for _, link in links do
+		if link.a == Contract.OutsideId or link.b == Contract.OutsideId then
+			outsideUsed = true
+		end
+	end
+	if outsideUsed then
+		table.insert(roomIds, Contract.OutsideId)
+		emitRoom(Contract.OutsideId, "outside", false, Contract.RoomDefaults.BaseWeight, 1)
 	end
 
 	table.insert(lines, "} :: { [string]: Room }")
@@ -176,7 +217,7 @@ function Export.Build(): (string, string)
 	end
 
 	local summary = string.format("%d rooms, %d links (%d door, %d open), %d nodes mapped",
-		#rooms, #links, doorLinks, #links - doorLinks, mapped)
+		#roomIds, #links, doorLinks, #links - doorLinks, mapped)
 
 	return table.concat(lines, "\n"), summary
 end

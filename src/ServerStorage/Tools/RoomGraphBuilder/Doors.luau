@@ -8,16 +8,6 @@ local PROBE_DISTANCES = { 3, 6, 10, 16 }
 
 local Doors = {}
 
--- A door's thin axis is the one it swings across, so it points at the two rooms it joins.
--- Y is excluded: a door is never thinner vertically than horizontally, and a flat trapdoor
--- would otherwise resolve to the floor above and below.
-local function normalOf(cf: CFrame, size: Vector3): Vector3
-	if size.X <= size.Z then
-		return cf.RightVector
-	end
-	return cf.LookVector
-end
-
 local function sortedDoors(): { Model }
 	local doors = Contract.Doors()
 	table.sort(doors, function(a, b)
@@ -49,28 +39,42 @@ function Doors.AutoLink(): string
 	local linked, halfLinked, unlinked = 0, 0, 0
 
 	for index, door in doors do
-		local cf, size = door:GetBoundingBox()
-		local normal = normalOf(cf, size)
-		local origin = cf.Position
+		local origin, normal = Contract.DoorPlane(door)
 
-		local sideA: BasePart? = nil
-		local sideB: BasePart? = nil
-		for _, distance in PROBE_DISTANCES do
-			if not sideA then
-				sideA = Contract.RoomAt(origin - normal * distance, rooms)
+		-- Walks out from the door on one side and returns the first room that is not `exclude`,
+		-- so a room volume that reaches through the doorway does not hide the room beyond it. A
+		-- side with no room and no roof over it is the outside of the house.
+		local function probe(sign: number, exclude: string?): string?
+			for _, distance in PROBE_DISTANCES do
+				local hit = Contract.RoomAt(origin + normal * (sign * distance), rooms)
+				if hit then
+					local roomId = Contract.RoomIdOf(hit)
+					if roomId ~= exclude then
+						return roomId
+					end
+				end
 			end
-			if not sideB then
-				sideB = Contract.RoomAt(origin + normal * distance, rooms)
+			if exclude ~= Contract.OutsideId and Contract.IsOutdoors(origin + normal * (sign * PROBE_DISTANCES[2])) then
+				return Contract.OutsideId
+			end
+			return nil
+		end
+
+		local roomA = probe(-1, nil)
+		local roomB = probe(1, roomA)
+		if not roomB then
+			local reverseB = probe(1, nil)
+			local reverseA = probe(-1, reverseB)
+			if reverseA and reverseB then
+				roomA, roomB = reverseA, reverseB
 			end
 		end
 
-		if sideA and sideB and sideA == sideB then
-			sideB = nil
+		if door:GetAttribute("DoorId") == nil then
+			door:SetAttribute("DoorId", string.format("Door%02d", index))
 		end
-
-		door:SetAttribute("DoorId", string.format("Door%02d", index))
-		door:SetAttribute("RoomA", if sideA then sideA.Name else "")
-		door:SetAttribute("RoomB", if sideB then sideB.Name else "")
+		door:SetAttribute("RoomA", roomA or "")
+		door:SetAttribute("RoomB", roomB or "")
 		door:SetAttribute("Interactive", isInteractive(door))
 		if door:GetAttribute("JoeCanUse") == nil then
 			door:SetAttribute("JoeCanUse", Contract.DoorDefaults.JoeCanUse)
@@ -86,9 +90,9 @@ function Doors.AutoLink(): string
 		end
 		CollectionService:AddTag(door, Contract.DoorTag)
 
-		if sideA and sideB then
+		if roomA and roomB then
 			linked += 1
-		elseif sideA or sideB then
+		elseif roomA or roomB then
 			halfLinked += 1
 		else
 			unlinked += 1
@@ -101,32 +105,115 @@ end
 
 -- Selected door gets its two rooms from the two selected rooms, for the cases the probe
 -- cannot resolve (a door opening into a stairwell, a door flush with a wall).
+-- Any piece of a doorway (its Leaf, its Frame, a rig part) resolves to the doorway model itself.
+local function doorOf(instance: Instance): Model?
+	local folder = Contract.DoorsFolder()
+	if not folder then
+		return nil
+	end
+	local node: Instance? = instance
+	while node and node.Parent ~= folder do
+		node = node.Parent
+	end
+	return if node and node:IsA("Model") then node else nil
+end
+
+local function selectedRoomId(instance: Instance): string?
+	if instance:IsA("BasePart") and CollectionService:HasTag(instance, Contract.RoomTag) then
+		return Contract.RoomIdOf(instance)
+	end
+	if instance:IsA("Model") then
+		for _, child in instance:GetChildren() do
+			if child:IsA("BasePart") and CollectionService:HasTag(child, Contract.RoomTag) then
+				return instance.Name
+			end
+		end
+	end
+	return nil
+end
+
 function Doors.LinkSelection(selection: { Instance }): string
 	local door: Model? = nil
-	local picked: { BasePart } = {}
+	local picked: { string } = {}
+	local seen: { [string]: boolean } = {}
 
 	for _, instance in selection do
-		if instance:IsA("Model") and instance:IsDescendantOf(Contract.DoorsFolder() or instance) then
-			door = instance
-		elseif instance:IsA("BasePart") and CollectionService:HasTag(instance, Contract.RoomTag) then
-			table.insert(picked, instance)
+		local roomId = selectedRoomId(instance)
+		if roomId then
+			if not seen[roomId] then
+				seen[roomId] = true
+				table.insert(picked, roomId)
+			end
+		elseif not door then
+			door = doorOf(instance)
 		end
 	end
 
 	if not door then
-		return "select one door model plus two rooms"
+		return "select one door (any part of it) plus two rooms"
 	end
 	if #picked ~= 2 then
-		return string.format("select exactly two rooms (got %d)", #picked)
+		return string.format("select exactly two different rooms (got %d)", #picked)
 	end
 
-	door:SetAttribute("RoomA", picked[1].Name)
-	door:SetAttribute("RoomB", picked[2].Name)
+	door:SetAttribute("RoomA", picked[1])
+	door:SetAttribute("RoomB", picked[2])
 	door:SetAttribute("Interactive", isInteractive(door))
 	CollectionService:AddTag(door, Contract.DoorTag)
 
-	return string.format("%s joins %s and %s",
-		tostring(door:GetAttribute("DoorId")), picked[1].Name, picked[2].Name)
+	return string.format("%s joins %s and %s", tostring(door:GetAttribute("DoorId")), picked[1], picked[2])
+end
+
+-- Names each linked door after the two rooms it joins ("Bathroom 2 - LaundryRooms"), with Outside
+-- always second. DoorId follows the name, and FrameId references to a renamed door (the halves of
+-- a double door share one frame) are rewritten so they keep pointing at the right model.
+function Doors.RenameByRooms(): string
+	local doors = sortedDoors()
+	local newNames: { [Model]: string } = {}
+	local byOldName: { [string]: string } = {}
+	local counts: { [string]: number } = {}
+	local unlinked = {}
+
+	for _, door in doors do
+		local a, b = door:GetAttribute("RoomA"), door:GetAttribute("RoomB")
+		if type(a) ~= "string" or type(b) ~= "string" or a == "" or b == "" then
+			table.insert(unlinked, door.Name)
+			continue
+		end
+		local first, second = a, b
+		if second < first then
+			first, second = second, first
+		end
+		if first == Contract.OutsideId then
+			first, second = second, first
+		end
+		local base = first .. " - " .. second
+		counts[base] = (counts[base] or 0) + 1
+		local name = if counts[base] == 1 then base else base .. " #" .. counts[base]
+		newNames[door] = name
+		byOldName[door.Name] = name
+	end
+
+	local renamed = 0
+	for door, name in newNames do
+		if door.Name ~= name then
+			renamed += 1
+		end
+		door.Name = name
+		door:SetAttribute("DoorId", name)
+	end
+	for _, door in doors do
+		local frameId = door:GetAttribute("FrameId")
+		if type(frameId) == "string" and byOldName[frameId] then
+			door:SetAttribute("FrameId", byOldName[frameId])
+		end
+	end
+
+	local summary = string.format("renamed %d doors after the rooms they join", renamed)
+	if #unlinked > 0 then
+		summary ..= "\nkept, not linked on both sides: " .. table.concat(unlinked, ", ")
+	end
+	return summary
 end
 
 function Doors.Report(): string

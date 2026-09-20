@@ -16,11 +16,7 @@
       "$path": "src/ServerScriptService"
     },
     "ServerStorage": {
-      "$path": "src/ServerStorage",
-      "Assets": {
-        "$className": "Folder",
-        "$keepUnknowns": true
-      }
+      "$path": "src/ServerStorage"
     },
     "SoundService": {
       "$className": "SoundService",
@@ -68,7 +64,13 @@
       "World": {
         "$className": "Folder",
         "Areas": {
-          "$className": "Folder"
+          "$className": "Folder",
+          "Forest": {
+            "$className": "Folder",
+            "Model": {
+              "$className": "Model"
+            }
+          }
         }
       }
     }
