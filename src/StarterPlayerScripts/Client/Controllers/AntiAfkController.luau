@@ -1,7 +1,6 @@
 --!strict
 --[[
 	AntiAfkController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Teleports the player back into the same server after ~18 minutes of idle,
 	dodging Roblox's 20-minute AFK kick. Generic (carried over unchanged from
 	the reference, only re-styled onto our framework).

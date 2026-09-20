@@ -23,6 +23,9 @@ local Players = game:GetService("Players")
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local Log = require(ReplicatedStorage.Shared.Util.Log)
+
+local log = Log.new("PlaytimeRewardService")
 
 local PlaytimeRewardUpdatePacket = Packet("PlaytimeRewardUpdate", Packet.Any)
 local ClaimPlaytimeRewardPacket = Packet("ClaimPlaytimeReward", Packet.Any)
@@ -133,7 +136,7 @@ function PlaytimeRewardService:ClaimReward(player: Player): boolean
 	})
 
 	self:SendUpdate(player)
-	print("[PlaytimeRewardService] " .. player.Name .. " claimed reward " .. idx)
+	log:Info("%s claimed reward %d", player.Name, idx)
 	return true
 end
 

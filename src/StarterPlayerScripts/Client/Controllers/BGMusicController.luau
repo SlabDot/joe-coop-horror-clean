@@ -1,7 +1,6 @@
 --!strict
 --[[
 	BGMusicController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Plays the SoundService.Bgmusic tracks in a continuous shuffled loop.
 
 	* Respects PlayerData.Settings.Music (BoolValue): when false, the current

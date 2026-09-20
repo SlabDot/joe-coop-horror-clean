@@ -1,7 +1,6 @@
 --!strict
 --[[
 	StreamingPauseController (client) — custom "loading area" indicator.
-	-------------------------------------------------------------------
 	Workspace.StreamingIntegrityMode = PauseOutsideLoadedArea (place setting —
 	it's NotScriptable) freezes the character when it enters a region that
 	hasn't streamed in yet, instead of letting them fall through the world.

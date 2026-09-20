@@ -1,7 +1,6 @@
 --!strict
 --[[
 	EventController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Listens for a server signal (ReplicatedStorage.Remotes.PromptEventRsvp,
 	a RemoteEvent that EXISTS in our place) to show the Roblox Event RSVP popup.
 	SocialService:PromptRsvpToEventAsync MUST run on the client.

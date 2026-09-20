@@ -1,7 +1,6 @@
 --!strict
 --[[
 	ResetController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Disables the default Roblox reset/respawn button in the escape menu.
 	SetCore may not be ready immediately, so we retry until it takes.
 	Generic — carried over unchanged from the reference.

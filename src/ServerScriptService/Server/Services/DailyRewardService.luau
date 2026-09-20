@@ -28,6 +28,9 @@ require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 
 local DailyRewardsConfig = require(ReplicatedStorage.Shared.Config.DailyRewardsConfig)
+local Log = require(ReplicatedStorage.Shared.Util.Log)
+
+local log = Log.new("DailyRewardService")
 
 local DailyRewardUpdatePacket = Packet("DailyRewardUpdate", Packet.Any)
 local ClaimDailyRewardPacket = Packet("ClaimDailyReward", Packet.Any)
@@ -147,7 +150,7 @@ function DailyRewardService:ClaimReward(player: Player): boolean
 	})
 
 	self:SendUpdate(player)
-	print("[DailyRewardService] " .. player.Name .. " claimed Day " .. day .. ": " .. tostring(rewardName))
+	log:Info("%s claimed Day %d: %s", player.Name, day, tostring(rewardName))
 	return true
 end
 

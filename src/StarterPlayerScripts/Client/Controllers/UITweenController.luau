@@ -981,7 +981,6 @@ end
 	it parted for the panel rather than sliding away as one sheet.
 
 	WHY THE HOME POSITION IS WATCHED, NOT JUST CAPTURED
-	---------------------------------------------------
 	Some of these rails are MOVED at runtime by their own controllers — a rail that
 	grows and shrinks re-seats the rail beneath it. A home captured once at startup is
 	therefore wrong the moment that happens: every panel close would yank the lower

@@ -1,7 +1,6 @@
 --!strict
 --[[
 	TutorialVisibilityController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Hides TopbarPlus icons AND a list of HUD frames while the player has not
 	completed the tutorial, then shows them once the TutorialCompleted attribute
 	flips true. TopbarPlus IS vendored, so the icon side works; the require is

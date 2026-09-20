@@ -1,7 +1,6 @@
 --!strict
 --[[
 	DonationsController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	The "Support the Game" panel: PlayerGui.Donations, opened from the "Donate"
 	ProximityPrompt on each map's Leaderboards.Upgrade board.
 

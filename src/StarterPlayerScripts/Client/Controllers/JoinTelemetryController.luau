@@ -1,7 +1,6 @@
 --!strict
 --[[
 	JoinTelemetryController (client) — the join funnel's client-side leg.
-	--------------------------------------------------------------------
 	Waits for the loading screen to fully hand off, then reports how long the
 	join FELT (LoadingRevealSeconds, stamped by LoadingHandler at reveal) to the
 	server once. AnalyticsService turns it into join-funnel step 5 ("Revealed")

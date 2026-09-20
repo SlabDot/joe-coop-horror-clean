@@ -1,7 +1,6 @@
 --!strict
 --[[
 	ScreenOrientationController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Locks phones/tablets to landscape. The HUD (placement buttons, shop, quests)
 	is laid out wide, so a portrait player sees it cramped and overlapping.
 

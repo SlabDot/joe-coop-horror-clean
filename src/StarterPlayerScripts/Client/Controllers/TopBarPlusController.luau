@@ -1,7 +1,6 @@
 --!strict
 --[[
 	TopBarPlusController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Adds TopbarPlus icons (Daily Rewards, Settings, Feedback) to the top bar.
 	TopbarPlus IS vendored in our ReplicatedStorage.Packages, so we use it; the
 	require is still pcall-guarded so a missing/broken package degrades to a
@@ -36,7 +35,6 @@ local TopBarPlusController = {}
 local Icon: any = nil
 local player = Players.LocalPlayer
 
--- ── Panel toggle ────────────────────────────────────────────────────────────
 -- HUDController owns panel visibility (it registers every panel and exposes
 -- OpenPanel / ClosePanel / IsPanelOpen). This controller used to resolve frames
 -- itself and set .Visible, which meant two owners for one frame — open a panel

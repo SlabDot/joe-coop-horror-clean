@@ -40,9 +40,38 @@
       "$className": "Workspace",
       "$properties": {
         "Attributes": {
-          "LogLevelClient": "Warning"
+          "HouseOrigin": {
+            "Vector3": [40.0, 16.0, 230.0]
+          },
+          "LobbyOrigin": {
+            "Vector3": [6000.0, 100.0, 230.0]
+          }
         },
         "StreamingEnabled": true
+      },
+      "JoeNPC": {
+        "$className": "Model",
+        "$properties": {
+          "ModelStreamingMode": "Persistent"
+        },
+        "AI": {
+          "$className": "Script",
+          "$properties": {
+            "Source": "--!strict\n--!optimize 2\n\n-- // Roblox Services\n\nlocal ServerStorage = game:GetService(\"ServerStorage\")\n\n-- // Imports\n\nlocal Controller = require(ServerStorage.Modules.JoeAI.Controller)\nlocal ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistry)\nlocal Types = require(ServerStorage.Modules.JoeAI.Types)\n\n-- // Constants\n\nlocal DIFFICULTY: Types.Difficulty = \"Medium\"\n\n-- // Main\n\nlocal joeModel = script.Parent\nassert(joeModel:IsA(\"Model\"), \"Joe AI parent must be a Model\")\n\nlocal controller = Controller.new(joeModel, script, DIFFICULTY)\nControllerRegistry.Register(joeModel, controller)\ncontroller:Start()\n"
+          }
+        }
+      },
+      "World": {
+        "$className": "Folder",
+        "Areas": {
+          "$className": "Folder",
+          "Forest": {
+            "$className": "Folder",
+            "Model": {
+              "$className": "Model"
+            }
+          }
+        }
       }
     }
   }

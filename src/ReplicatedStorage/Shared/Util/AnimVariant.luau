@@ -1,7 +1,6 @@
 --!strict
 --[[
 	AnimVariant (shared util) — per-PLATFORM animation clips.
-	-------------------------------------------------------------------------------
 	Some clips only behave on one input family: a clip that reads correctly on a
 	phone can be broken on PC/console and vice-versa. Rather than pick one and live
 	with the bug, an instance can carry BOTH and the client plays the one for the

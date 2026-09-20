@@ -1,7 +1,6 @@
 --!strict
 --[[
 	PlaytimeRewardController.luau — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Drives the playtime-reward UI.
 
 	Our HUD has a "Quests" frame containing a "QuestTemplate" (ImageButton)
@@ -36,13 +35,9 @@ local player = Players.LocalPlayer
 
 local PlaytimeRewardController = {}
 
--- ── State ─────────────────────────────────────────────────────────────────────
-
 local rewardData: any = nil
 local entry: Instance? = nil      -- the live quest entry we update
 local isClaiming = false
-
--- ── Helpers ───────────────────────────────────────────────────────────────────
 
 
 local function updateEntry()
@@ -123,8 +118,6 @@ local function setupEntry()
 	end
 end
 
--- ── Public API ────────────────────────────────────────────────────────────────
-
 function PlaytimeRewardController:GetData()
 	return rewardData
 end
@@ -153,8 +146,6 @@ function PlaytimeRewardController:Claim()
 		isClaiming = false
 	end)
 end
-
--- ── Lifecycle ─────────────────────────────────────────────────────────────────
 
 function PlaytimeRewardController:Init() end
 

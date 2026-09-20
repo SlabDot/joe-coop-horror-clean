@@ -1,7 +1,6 @@
 --!strict
 --[[
 	PreloadController (client) — DISABLED.
-	-------------------------------------------------------------------------
 	Preloading is OFF. We deliberately do NOT warm any asset caches up front — every
 	asset loads on demand (shop first-open, first placement). This keeps
 	the join frame light and, crucially, stops animation keyframe data from being pulled

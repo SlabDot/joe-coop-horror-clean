@@ -1,7 +1,6 @@
 --!strict
 --[[
 	ConfettiController (client) — ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Screen-space confetti burst using the ConfettiGui in PlayerGui:
 		ConfettiGui.Sizes      -> colored Frame templates (Red, Orange, ...)
 		ConfettiGui.Container  -> where live pieces are parented
@@ -64,8 +63,6 @@ local function resolveGui(): boolean
 	return #templates > 0
 end
 
--- ── Public API ──────────────────────────────────────────────────────────────
-
 function ConfettiController:Play(count: number?)
 	if not resolveGui() then return end
 	local n = count or 40
@@ -115,8 +112,6 @@ function ConfettiController:Play(count: number?)
 		end)
 	end
 end
-
--- ── Lifecycle ─────────────────────────────────────────────────────────────────
 
 function ConfettiController:Init() end
 

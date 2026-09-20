@@ -1,7 +1,6 @@
 --!strict
 --[[
 	SFXController (client) — the central SOUND MANAGER (ModuleLoader, NOT Knit).
-	-------------------------------------------------------------------------
 	One place that plays + tracks every sound in the game:
 
 		SFX     — one-shot effects from SoundService.SoundEffects.<name>
@@ -62,7 +61,6 @@ local SFX_GROUP_NAME = "SfxGroup"
 -- Key that toggles the on-screen sound debug overlay.
 local DEBUG_KEY = Enum.KeyCode.F9
 
--- ── Debug / registry state ─────────────────────────────────────────────────────
 type ActiveEntry = { name: string, source: string, started: number }
 local activeSfx: { [Sound]: ActiveEntry } = {} -- currently-playing one-shots
 local currentMusic: string? = nil              -- reported by BGMusicController
@@ -120,8 +118,6 @@ local DEFINED: { [string]: string } = {
 	Impact = "124623492043035", -- a dropped object hitting the ground
 }
 
--- ── Helpers ──────────────────────────────────────────────────────────────────
-
 -- Recursive find so nested SoundEffects sub-folders (Ramps/impression/…) work.
 local function findSound(name: string): Sound?
 	if not soundEffects then return nil end
@@ -161,7 +157,6 @@ end
 
 --[[
 	THE THROTTLE — one gate, so no caller can machine-gun a sound.
-	-------------------------------------------------------------------------------
 	Effects fire per THING, not per sound: a cash burst rings MoneyLand on each coin
 	landing, a crowd of customers all tip at once. Twelve copies of the same 0.6s clip starting inside
 	400ms is not twelve sounds, it is one loud rasp — and it is the same clip, so
@@ -221,8 +216,6 @@ local function gate(name: string): (boolean, number)
 	lastPlayed[name] = now
 	return true, DUCK[math.min(live + 1, #DUCK)]
 end
-
--- ── Public API ───────────────────────────────────────────────────────────────
 
 --[[
 	Play a named one-shot. Returns TRUE if a sound was actually started.
@@ -481,8 +474,6 @@ function SFXController:SfxEnabled(): boolean
 	return not sfxValue or sfxValue.Value == true
 end
 
--- ── Debug overlay ──────────────────────────────────────────────────────────────
-
 function SFXController:_ensureOverlay(): ScreenGui?
 	if overlay and overlay.Parent then return overlay end
 	local pg = player:WaitForChild("PlayerGui", 30) :: Instance?
@@ -586,8 +577,6 @@ function SFXController:ToggleDebugOverlay()
 		overlayLabel.Text = buildOverlayText()
 	end
 end
-
--- ── UI click auto-binding ──────────────────────────────────────────────────────
 
 function SFXController:_bindButton(inst: Instance)
 	if inst:IsA("GuiButton") then

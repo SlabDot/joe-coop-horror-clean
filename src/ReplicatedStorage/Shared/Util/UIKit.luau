@@ -3,7 +3,6 @@
 	UIKit — shared helpers for the UI kit (place-authored ScreenGuis).
 
 	WHY THIS EXISTS
-	---------------
 	Every piece of text in this kit is authored as a TWO-LAYER PAIR: an outer
 	TextLabel holding the dark drop-shadow, and a direct TextLabel CHILD holding
 	the light front face (usually with a UIGradient/UIStroke on it). Both carry
@@ -20,7 +19,6 @@
 	UIKit.SetButtonText for those.
 
 	PANEL SHELL
-	-----------
 	Every popup panel is its own ScreenGui with a uniform shell:
 
 		<Panel>                     ScreenGui
@@ -33,8 +31,6 @@
 --]]
 
 local UIKit = {}
-
--- ── Text ────────────────────────────────────────────────────────────────────
 
 --[[
 	Set text on a kit label, including its shadow/front twin.
@@ -134,8 +130,6 @@ function UIKit.SetIcon(image: Instance?, assetId: string?): boolean
 	return true
 end
 
--- ── Lookups ─────────────────────────────────────────────────────────────────
-
 --[[
 	Walk an ordered path of child names, falling back to a recursive search for
 	the LAST segment when the strict path is missing. Returns nil rather than
@@ -164,8 +158,6 @@ function UIKit.ResolveButton(root: Instance?, path: { string }): GuiButton?
 	local found = UIKit.Resolve(root, path)
 	return (found and found:IsA("GuiButton")) and found or nil
 end
-
--- ── Panel shell ─────────────────────────────────────────────────────────────
 
 export type Panel = {
 	Gui: ScreenGui,
@@ -200,6 +192,8 @@ export type Panel = {
 function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Panel?
 	if not playerGui then return nil end
 
+	-- A timeout of 0 is a non-yielding probe (callers retry it); WaitForChild rejects 0 outright.
+	local mayWait = timeout == nil or timeout > 0
 	local gui: Instance? = nil
 	local frame: Instance? = nil
 
@@ -212,7 +206,7 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 
 	-- (2) a plain Frame parked under HUD.Center
 	if not frame then
-		local hud = playerGui:FindFirstChild("HUD") or playerGui:WaitForChild("HUD", 5)
+		local hud = playerGui:FindFirstChild("HUD") or (mayWait and playerGui:WaitForChild("HUD", 5) or nil)
 		local centre = hud and (hud:FindFirstChild("Center") or hud:FindFirstChild("Centre"))
 		local f = centre and centre:FindFirstChild(name)
 		if f and f:IsA("GuiObject") then
@@ -222,6 +216,7 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 
 	-- (3) neither yet — it may still be replicating; wait for the ScreenGui form.
 	if not frame then
+		if not mayWait then return nil end
 		gui = playerGui:WaitForChild(name, timeout or 30)
 		if not gui or not gui:IsA("ScreenGui") then return nil end
 		frame = gui:FindFirstChild("Frame")
@@ -274,8 +269,6 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 			or UIKit.ResolveButton(header or frame, { "Close" }),
 	}
 end
-
--- ── Store section list ──────────────────────────────────────────────────────
 
 --[[
 	Resolve the Store panel's CURATED section list.

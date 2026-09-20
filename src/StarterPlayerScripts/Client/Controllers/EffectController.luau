@@ -1,7 +1,6 @@
 --!strict
 --[[
 	EffectController (client) — ported onto the ModuleLoader framework (NOT Knit).
-	-------------------------------------------------------------------------
 	Local VFX/SFX renderer driven by ReplicatedStorage.Shared.EffectRegistry:
 		* 3D positional sounds (and 2D UI sounds)
 		* runtime particle bursts + multi-color confetti (no texture uploads)
@@ -38,7 +37,6 @@ type Params = { [string]: any }
 
 local EffectController = {}
 
--- ── Camera shake (trauma model) ──────────────────────────────────────────────
 local trauma = 0          -- 0..1, decays every frame
 local MAX_OFFSET = 1.2    -- studs
 local MAX_TILT = 0.05     -- radians
@@ -46,8 +44,6 @@ local MAX_TILT = 0.05     -- radians
 local function addTrauma(amount: number)
 	trauma = math.clamp(trauma + amount, 0, 1)
 end
-
--- ── Helpers ──────────────────────────────────────────────────────────────────
 
 -- Normalize a CFrame | Vector3 | nil into a CFrame? for positioning.
 local function toCFrame(cfOrPosition: any): CFrame?
@@ -218,8 +214,6 @@ local function applyShake(shake: any, cf: CFrame)
 	addTrauma((shake.magnitude or 0.5) * falloff)
 end
 
--- ── Public API ───────────────────────────────────────────────────────────────
-
 -- Play a single named sound preset (2D unless a position is given).
 function EffectController:PlaySound(soundKey: string, cfOrPosition: any?)
 	playSound(soundKey, toCFrame(cfOrPosition))
@@ -255,8 +249,6 @@ function EffectController:Play(effectId: string, cfOrPosition: any?, params: Par
 	end
 end
 
--- ── UI click SFX auto-binding ────────────────────────────────────────────────
-
 local function bindButton(inst: Instance)
 	if inst:IsA("GuiButton") then
 		inst.Activated:Connect(function()
@@ -274,8 +266,6 @@ function EffectController:_bindUiSounds()
 	end
 	playerGui.DescendantAdded:Connect(bindButton)
 end
-
--- ── Lifecycle ────────────────────────────────────────────────────────────────
 
 function EffectController:Init()
 	-- Camera shake driver.
