@@ -1,23 +1,14 @@
 --!strict
---[[
-	Drives StarterGui.Main.Hotbar from CarrySnapshot and sends UseItem intents.
-
-	The authored bar has five slots named "1".."5", each with an Icon, a Number, a hidden
-	Amount and a hidden Bar. Slots past CraftingConfig.Carry.ItemCapacity render empty rather
-	than being destroyed, so the capacity stays a tunable the bar follows without Studio work.
-
-	A slot's Bar is the authored charge readout — its Filler carries a UIGradient named
-	"Durability" — so it shows only for an item whose recipe grants more than one charge.
---]]
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
+local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
-local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 
 local CarrySnapshot = Packet("CarrySnapshot")
 local UseItem = Packet("UseItem")
@@ -32,18 +23,27 @@ local NUMBER_KEYS: { Enum.KeyCode } = {
 }
 
 type Slot = {
-	frame: Frame,
 	icon: ImageLabel?,
 	amount: TextLabel?,
 	bar: Frame?,
 	filler: Frame?,
 }
 
+type Entry = {
+	name: string,
+	icon: string,
+	charges: number,
+	maxCharges: number,
+	itemId: string?,
+	tool: Tool?,
+}
+
 local HotbarController = {}
 
 local log = Log.new("HotbarController")
 local slots: { Slot } = {}
-local carried: { { itemId: string, charges: number } } = {}
+local crafted: { { itemId: string, charges: number } } = {}
+local entries: { Entry } = {}
 
 local function clearSlot(slot: Slot)
 	if slot.icon then
@@ -57,33 +57,89 @@ local function clearSlot(slot: Slot)
 	end
 end
 
-local function fillSlot(slot: Slot, itemId: string, charges: number)
-	local recipe = CraftingConfig.GetRecipe(itemId)
+local function fillSlot(slot: Slot, entry: Entry)
 	if slot.icon then
-		UIKit.SetIcon(slot.icon, if recipe then recipe.Icon else "")
+		slot.icon.Image = entry.icon
 	end
+	-- Icons are content that may not exist yet, so a slot with no image falls back to the
+	-- name rather than rendering as an empty square.
 	if slot.amount then
-		-- A single-charge item reads cleaner with no counter at all.
-		slot.amount.Visible = charges > 1
-		if charges > 1 then
-			UIKit.SetText(slot.amount, `x{charges}`)
+		if entry.charges > 1 then
+			slot.amount.Visible = true
+			slot.amount.Text = `x{entry.charges}`
+		elseif entry.icon == "" then
+			slot.amount.Visible = true
+			slot.amount.Text = entry.name
+		else
+			slot.amount.Visible = false
 		end
 	end
-	-- Charges left out of what the recipe grants. A one-charge item has nothing to show.
-	local maxCharges = if recipe then recipe.Charges else 1
 	if slot.bar then
-		slot.bar.Visible = maxCharges > 1
+		slot.bar.Visible = entry.maxCharges > 1
 	end
-	if slot.filler and maxCharges > 1 then
-		slot.filler.Size = UDim2.fromScale(math.clamp(charges / maxCharges, 0, 1), 1)
+	if entry.maxCharges > 1 then
+		HudKit.SetFill(slot.filler, entry.charges / entry.maxCharges)
 	end
 end
 
-local function render()
+local function carriedTools(): { Tool }
+	local player = Players.LocalPlayer
+	local tools: { Tool } = {}
+	local backpack = player and player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		for _, child in backpack:GetChildren() do
+			if child:IsA("Tool") then
+				table.insert(tools, child)
+			end
+		end
+	end
+	local character = player and player.Character
+	if character then
+		for _, child in character:GetChildren() do
+			if child:IsA("Tool") then
+				table.insert(tools, child)
+			end
+		end
+	end
+	table.sort(tools, function(a, b)
+		return a.Name < b.Name
+	end)
+	return tools
+end
+
+local function rebuild()
+	table.clear(entries)
+
+	for _, item in crafted do
+		local recipe = CraftingConfig.GetRecipe(item.itemId)
+		table.insert(entries, {
+			name = if recipe then recipe.Name else item.itemId,
+			icon = if recipe then recipe.Icon else "",
+			charges = item.charges,
+			maxCharges = if recipe then recipe.Charges else 1,
+			itemId = item.itemId,
+			tool = nil,
+		})
+	end
+
+	for _, tool in carriedTools() do
+		if #entries >= SLOT_COUNT then
+			break
+		end
+		table.insert(entries, {
+			name = tool.Name,
+			icon = tool.TextureId,
+			charges = 1,
+			maxCharges = 1,
+			itemId = nil,
+			tool = tool,
+		})
+	end
+
 	for index, slot in slots do
-		local item = carried[index]
-		if item then
-			fillSlot(slot, item.itemId, item.charges)
+		local entry = entries[index]
+		if entry then
+			fillSlot(slot, entry)
 		else
 			clearSlot(slot)
 		end
@@ -91,21 +147,37 @@ local function render()
 end
 
 function HotbarController:Use(index: number)
-	local item = carried[index]
-	if not item then
+	local entry = entries[index]
+	if not entry then
 		return
 	end
-	UseItem:Fire({ itemId = item.itemId })
+
+	local tool = entry.tool
+	if tool then
+		local player = Players.LocalPlayer
+		local character = player and player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid then
+			return
+		end
+		if tool.Parent == character then
+			humanoid:UnequipTools()
+		else
+			humanoid:EquipTool(tool)
+		end
+		return
+	end
+
+	if entry.itemId then
+		UseItem:Fire({ itemId = entry.itemId })
+	end
 end
 
 function HotbarController:Init() end
 
 function HotbarController:Start()
-	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui", 30)
-	local main = playerGui and playerGui:WaitForChild("Main", 30)
-	local hotbar = main and main:FindFirstChild("Hotbar")
-	if not hotbar or not hotbar:IsA("Frame") then
+	local hotbar = HudKit.Panel("Hotbar")
+	if not hotbar then
 		log:Warn("Main.Hotbar not found; controller idle")
 		return
 	end
@@ -121,7 +193,6 @@ function HotbarController:Start()
 		local bar = frame:FindFirstChild("Bar")
 		local filler = bar and bar:FindFirstChild("Filler")
 		local slot: Slot = {
-			frame = frame,
 			icon = if icon and icon:IsA("ImageLabel") then icon else nil,
 			amount = if amount and amount:IsA("TextLabel") then amount else nil,
 			bar = if bar and bar:IsA("Frame") then bar else nil,
@@ -130,12 +201,9 @@ function HotbarController:Start()
 		slots[index] = slot
 		clearSlot(slot)
 
-		local button = frame:FindFirstChildWhichIsA("GuiButton")
-		if button then
-			button.Activated:Connect(function()
-				self:Use(index)
-			end)
-		end
+		HudKit.Button(frame, function()
+			self:Use(index)
+		end)
 	end
 
 	if #slots == 0 then
@@ -143,12 +211,35 @@ function HotbarController:Start()
 		return
 	end
 
+	-- Main.Hotbar replaces the Roblox backpack bar, so both must never be on screen at once.
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+	end)
+
 	CarrySnapshot.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" or type(data.items) ~= "table" then
 			return
 		end
-		carried = data.items
-		render()
+		crafted = data.items
+		rebuild()
+	end)
+
+	local player = Players.LocalPlayer
+	local function watch(container: Instance)
+		container.ChildAdded:Connect(rebuild)
+		container.ChildRemoved:Connect(rebuild)
+	end
+
+	local backpack = player:WaitForChild("Backpack", 30)
+	if backpack then
+		watch(backpack)
+	end
+	if player.Character then
+		watch(player.Character)
+	end
+	player.CharacterAdded:Connect(function(character)
+		watch(character)
+		rebuild()
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
@@ -160,6 +251,8 @@ function HotbarController:Start()
 			self:Use(index)
 		end
 	end)
+
+	rebuild()
 end
 
 return HotbarController

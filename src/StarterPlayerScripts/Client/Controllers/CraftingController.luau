@@ -1,31 +1,13 @@
 --!strict
---[[
-	Drives StarterGui.Main.Crafting from CraftSnapshot and sends CraftItem intents.
-
-	Authored shape this binds to:
-	  ScrollingFrame > `Next` x3      recipe card template (Icon, TextLabel, TextButton, Materials)
-	  Materials      > `Material`     requirement row template (MatIcon, TextLabel)
-	  SidePanel      > Icon, two TextLabels (title, description), Craft > TextButton, Materials
-	  Crafting.Materials              panel-level carried-materials strip, rows named `Frame`
-
-	Two quirks the place file imposes, both handled by index rather than name:
-	  * SidePanel holds two TextLabels BOTH named "TextLabel" — title first, description second.
-	  * The panel-level strip names its rows `Frame`, while every other strip names them
-	    `Material`.
-
-	There is no progress bar authored anywhere in Crafting, so an in-flight craft counts down
-	in the Craft button's own label.
---]]
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
+local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
-local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 
 local CraftSnapshot = Packet("CraftSnapshot")
 local RequestCrafting = Packet("RequestCrafting")
@@ -60,54 +42,16 @@ local recipes: { Recipe } = {}
 local selectedId: string? = nil
 local active: { recipeId: string, timer: TimerKit.Timer }? = nil
 
-local function textLabels(parent: Instance): { TextLabel }
-	local found = {}
-	for _, child in parent:GetChildren() do
-		if child:IsA("TextLabel") then
-			table.insert(found, child)
-		end
-	end
-	return found
-end
-
-local function clearNamed(parent: Instance, name: string)
-	for _, child in parent:GetChildren() do
-		if child.Name == name and child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-end
-
-local function fillRows(strip: Instance, required: { [string]: number }, rowName: string)
-	clearNamed(strip, rowName)
-	local template = rowTemplate
-	if not template then
-		return
-	end
-
-	local ids = {}
-	for materialId in required do
-		table.insert(ids, materialId)
-	end
-	table.sort(ids)
-
-	for order, materialId in ids do
-		local row = template:Clone()
-		row.Name = rowName
-		row.LayoutOrder = order
-
+local function requirementRows(required: { [string]: number }): { HudKit.Row }
+	local rows: { HudKit.Row } = {}
+	for _, materialId in HudKit.SortedKeys(required) do
 		local material = CraftingConfig.GetMaterial(materialId)
-		local icon = row:FindFirstChild("MatIcon")
-		if icon and icon:IsA("ImageLabel") then
-			UIKit.SetIcon(icon, if material then material.Icon else "")
-		end
-		local count = row:FindFirstChild("TextLabel")
-		if count and count:IsA("TextLabel") then
-			UIKit.SetText(count, tostring(required[materialId]))
-		end
-
-		row.Parent = strip
+		table.insert(rows, {
+			icon = if material then material.Icon else "",
+			text = tostring(required[materialId]),
+		})
 	end
+	return rows
 end
 
 local function findRecipe(recipeId: string): Recipe?
@@ -126,32 +70,20 @@ local function renderSidePanel()
 	end
 
 	local recipe = if selectedId then findRecipe(selectedId) else nil
-	local labels = textLabels(side)
-	if labels[1] then
-		UIKit.SetText(labels[1], if recipe then recipe.name else "")
-	end
-	if labels[2] then
-		UIKit.SetText(labels[2], if recipe then recipe.description else "")
-	end
-
-	local icon = side:FindFirstChild("Icon")
-	if icon and icon:IsA("ImageLabel") then
-		UIKit.SetIcon(icon, if recipe then recipe.icon else "")
-	end
-
-	local strip = side:FindFirstChild("Materials")
-	if strip then
-		fillRows(strip, if recipe then recipe.required else {}, ROW_NAME)
-	end
+	-- SidePanel holds two TextLabels both named "TextLabel": title first, description second.
+	HudKit.LabelAt(side, 1, if recipe then recipe.name else "")
+	HudKit.LabelAt(side, 2, if recipe then recipe.description else "")
+	HudKit.SetIcon(side, "Icon", if recipe then recipe.icon else "")
+	HudKit.FillRows(
+		side:FindFirstChild("Materials"),
+		rowTemplate,
+		ROW_NAME,
+		if recipe then requirementRows(recipe.required) else {}
+	)
 
 	if craftLabel and not active then
-		UIKit.SetText(craftLabel, if recipe and not recipe.craftable then "Missing" else "Craft")
+		craftLabel.Text = if recipe and not recipe.craftable then "Missing" else "Craft"
 	end
-end
-
-local function selectRecipe(recipeId: string)
-	selectedId = recipeId
-	renderSidePanel()
 end
 
 local function renderCards()
@@ -159,46 +91,32 @@ local function renderCards()
 	if not scroller or not template then
 		return
 	end
-	clearNamed(scroller, CARD_NAME)
+	HudKit.ClearNamed(scroller, CARD_NAME)
 
 	for order, recipe in recipes do
 		local card = template:Clone()
 		card.Name = CARD_NAME
 		card.LayoutOrder = order
+		HudKit.SetIcon(card, "Icon", recipe.icon)
+		HudKit.SetLabel(card, "TextLabel", recipe.name)
+		HudKit.FillRows(card:FindFirstChild("Materials"), rowTemplate, ROW_NAME, requirementRows(recipe.required))
 
-		local icon = card:FindFirstChild("Icon")
-		if icon and icon:IsA("ImageLabel") then
-			UIKit.SetIcon(icon, recipe.icon)
-		end
-		local nameLabel = card:FindFirstChild("TextLabel")
-		if nameLabel and nameLabel:IsA("TextLabel") then
-			UIKit.SetText(nameLabel, recipe.name)
-		end
-		local strip = card:FindFirstChild("Materials")
-		if strip then
-			fillRows(strip, recipe.required, ROW_NAME)
-		end
-
-		local button = card:FindFirstChildWhichIsA("GuiButton")
-		if button then
-			local id = recipe.id
-			button.Activated:Connect(function()
-				selectRecipe(id)
-			end)
-		end
+		local id = recipe.id
+		HudKit.Button(card, function()
+			selectedId = id
+			renderSidePanel()
+		end)
 
 		card.Parent = scroller
 	end
 end
 
 function CraftingController:IsOpen(): boolean
-	return panel ~= nil and panel.Visible
+	return HudKit.IsOpen(panel)
 end
 
 function CraftingController:SetOpen(open: boolean)
-	if panel then
-		panel.Visible = open
-	end
+	HudKit.SetOpen(panel, open)
 	if open then
 		RequestCrafting:Fire({})
 	end
@@ -209,20 +127,16 @@ function CraftingController:Toggle()
 end
 
 function CraftingController:Craft()
-	if active or not selectedId then
-		return
+	if not active and selectedId then
+		CraftItem:Fire({ recipeId = selectedId })
 	end
-	CraftItem:Fire({ recipeId = selectedId })
 end
 
 function CraftingController:Init() end
 
 function CraftingController:Start()
-	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui", 30)
-	local main = playerGui and playerGui:WaitForChild("Main", 30)
-	local crafting = main and main:FindFirstChild("Crafting")
-	if not crafting or not crafting:IsA("Frame") then
+	local crafting = HudKit.Panel("Crafting")
+	if not crafting then
 		log:Warn("Main.Crafting not found; controller idle")
 		return
 	end
@@ -235,46 +149,32 @@ function CraftingController:Start()
 	end
 	list = scroller
 
-	local card = scroller:FindFirstChild(CARD_NAME)
-	if not card or not card:IsA("Frame") then
-		log:Warn("no '%s' card template in Main.Crafting.ScrollingFrame; controller idle", CARD_NAME)
-		return
-	end
-	cardTemplate = card:Clone()
-
 	local side = crafting:FindFirstChild("SidePanel")
 	if side and side:IsA("Frame") then
 		sidePanel = side
-		local strip = side:FindFirstChild("Materials")
-		local row = strip and strip:FindFirstChild(ROW_NAME)
-		if row and row:IsA("Frame") then
-			rowTemplate = row:Clone()
-		end
+		rowTemplate = HudKit.TakeTemplate(side:FindFirstChild("Materials"), ROW_NAME)
 
 		local craft = side:FindFirstChild("Craft")
 		if craft then
 			craftLabel = craft:FindFirstChildWhichIsA("TextLabel")
-			local button = craft:FindFirstChildWhichIsA("GuiButton")
-			if button then
-				button.Activated:Connect(function()
-					self:Craft()
-				end)
-			end
+			HudKit.Button(craft, function()
+				self:Craft()
+			end)
 		end
 	end
 	if not rowTemplate then
 		log:Warn("no '%s' row template under SidePanel.Materials; requirements will not render", ROW_NAME)
 	end
 
-	clearNamed(scroller, CARD_NAME)
-
-	local close = crafting:FindFirstChild("Close")
-	local closeButton = close and close:FindFirstChildWhichIsA("GuiButton")
-	if closeButton then
-		closeButton.Activated:Connect(function()
-			self:SetOpen(false)
-		end)
+	cardTemplate = HudKit.TakeTemplate(scroller, CARD_NAME)
+	if not cardTemplate then
+		log:Warn("no '%s' card template in Main.Crafting.ScrollingFrame; controller idle", CARD_NAME)
+		return
 	end
+
+	HudKit.Button(crafting:FindFirstChild("Close"), function()
+		self:SetOpen(false)
+	end)
 
 	CraftSnapshot.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" or type(data.recipes) ~= "table" then
@@ -296,16 +196,11 @@ function CraftingController:Start()
 	end)
 
 	CraftResult.OnClientEvent:Connect(function(data: any)
-		if type(data) ~= "table" then
-			return
-		end
-		if data.ok ~= true and craftLabel then
-			UIKit.SetText(craftLabel, tostring(data.reason or "Failed"))
+		if type(data) == "table" and data.ok ~= true and craftLabel then
+			craftLabel.Text = tostring(data.reason or "Failed")
 		end
 	end)
 
-	-- The craft timer is server-authoritative start+duration, so the countdown is computed
-	-- here rather than ticked over the network.
 	RunService.Heartbeat:Connect(function()
 		local running = active
 		if not running or not craftLabel then
@@ -316,7 +211,7 @@ function CraftingController:Start()
 			renderSidePanel()
 			return
 		end
-		UIKit.SetText(craftLabel, string.format("%.1fs", TimerKit.Remaining(running.timer)))
+		craftLabel.Text = string.format("%.1fs", TimerKit.Remaining(running.timer))
 	end)
 
 	RequestCrafting:Fire({})
