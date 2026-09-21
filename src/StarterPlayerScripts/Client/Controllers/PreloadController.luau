@@ -2,7 +2,7 @@
 --[[
 	PreloadController (client) — DISABLED.
 	Preloading is OFF. We deliberately do NOT warm any asset caches up front — every
-	asset loads on demand (shop first-open, first placement). This keeps
+	asset loads on demand (shop first-open, first craft). This keeps
 	the join frame light and, crucially, stops animation keyframe data from being pulled
 	into the resident "Animation" memory pool at join (PreloadAsync on an Animation
 	downloads its clip data). Minor first-show pop-in is the accepted trade.

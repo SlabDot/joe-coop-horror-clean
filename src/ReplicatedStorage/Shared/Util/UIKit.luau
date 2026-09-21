@@ -230,9 +230,9 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 	--[[
 		⚠️ MAKE EVERY SCROLL LIST ACTUALLY CLIP.
 
-		The imported kit ships its ScrollingFrames with ClipsDescendants = FALSE — six
-		of the eight in this place (ItemShop, Store, Decorations, Index, Sell,
-		Donations). A scroller that does not clip keeps PAINTING its cards after they
+		The imported kit ships its ScrollingFrames with ClipsDescendants = FALSE, so
+		every panel built from it inherits the fault (Store and Donations today).
+		A scroller that does not clip keeps PAINTING its cards after they
 		have scrolled out of the scroll window, so item art bleeds past the bottom of
 		the list and floats over the panel behind it. It reads like a ZIndex fault and
 		is not one — clipping and draw order are independent, and no amount of ZIndex

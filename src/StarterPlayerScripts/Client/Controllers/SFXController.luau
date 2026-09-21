@@ -77,7 +77,7 @@ end
 
 -- Per-source volume scale applied on top of each sound's authored Volume, so a whole
 -- category can be turned down without re-tuning every clip (keeps their relative mix).
--- "npc" = customer reaction/tip sounds. Lower and the 3D falloff makes them inaudible
+-- "npc" = Joe reaction sounds. Lower and the 3D falloff makes them inaudible
 -- from normal camera range; per-name cooldowns already stop the many-at-once pileup.
 local SOURCE_VOLUME_SCALE: { [string]: number } = {
 	npc = 0.8,
@@ -158,7 +158,7 @@ end
 --[[
 	THE THROTTLE — one gate, so no caller can machine-gun a sound.
 	Effects fire per THING, not per sound: a cash burst rings MoneyLand on each coin
-	landing, a crowd of customers all tip at once. Twelve copies of the same 0.6s clip starting inside
+	landing, a room full of props is disturbed at once. Twelve copies of the same 0.6s clip starting inside
 	400ms is not twelve sounds, it is one loud rasp — and it is the same clip, so
 	they phase against each other and it reads as broken audio rather than as money.
 
@@ -381,7 +381,7 @@ function SFXController:PlayAt(
 		return
 	end
 
-	-- Same throttle as the 2D path: a crowd of customers all tipping at once is the
+	-- Same throttle as the 2D path: a burst of identical world sounds at once is the
 	-- other place this piles up.
 	local allowed, duck = gate(soundName)
 	if not allowed then

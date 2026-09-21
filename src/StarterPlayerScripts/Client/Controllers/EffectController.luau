@@ -7,7 +7,7 @@
 		* trauma-based camera shake with distance falloff
 
 	It also auto-binds a click sound to every GUI button (current + future), so
-	the whole HUD/Store/Decor UI feels responsive with zero per-button work.
+	the whole HUD and panel UI feels responsive with zero per-button work.
 
 	PUBLIC API (callable via Loader.EffectController):
 		:Play(effectId, cfOrPosition, params?)   -- full registry effect by id

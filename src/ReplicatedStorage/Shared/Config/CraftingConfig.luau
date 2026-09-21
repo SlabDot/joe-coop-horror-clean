@@ -102,7 +102,7 @@ end
 -- A player carries this many material units total, and this many crafted items.
 CraftingConfig.Carry = {
 	MaterialCapacity = 12,
-	ItemCapacity = 3,
+	ItemCapacity = 5,
 	-- Dropping half the stack on being downed is what makes a down cost the team something.
 	DropFractionOnDown = 0.5,
 }
