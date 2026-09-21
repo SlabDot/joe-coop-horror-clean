@@ -1,7 +1,6 @@
 --!strict
 --[[
 	PacketGuard — per-player rate limiting for client→server packets.
-	═══════════════════════════════════════════════════════════════════════════════
 
 	WHY THIS EXISTS.
 

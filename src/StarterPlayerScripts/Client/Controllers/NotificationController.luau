@@ -5,11 +5,10 @@
 	transient toast under the HUD ScreenGui.
 
 	THE TOAST IS A CLONE OF AN AUTHORED HUD TEMPLATE.
-	═══════════════════════════════════════════════════════════════════════════════
 	This used to build its own label: a grey `GothamBold` pill at TextSize 15 with a
 	black UIStroke, invented here and matching nothing else in the game. Every message
-	the server sends — "Collected $1.2M in tips!", "You can't place that there!",
-	a quest payout — came out looking like debug output pasted over the HUD, which is
+	the server sends — "Joe is heading your way", "Not enough materials", a quest
+	payout — came out looking like debug output pasted over the HUD, which is
 	what the 2026-08-28 playtest meant by the notification UI being ugly.
 
 	`HUD.Toast` is that template: a purpose-built notification plate authored in the
@@ -80,8 +79,8 @@ local DISPLAY_ORDER = 5000
 --[[
 	HOW MANY TOASTS MAY BE ON SCREEN, AND FOR HOW LONG.
 
-	The 2026-09-05 playtest: a burst of server messages (a quest completing while
-	tips collect while a purchase lands) left 5-10 plates stacked down the middle of
+	The 2026-09-05 playtest: a burst of server messages (a quest completing while a
+	craft finishes and a purchase lands) left 5-10 plates stacked down the middle of
 	the screen for seconds at a time, which is not a notification any more, it is an
 	obstruction. Two knobs fix it:
 
@@ -90,7 +89,7 @@ local DISPLAY_ORDER = 5000
 	    the oldest one early (it fades out normally, so it never pops) so the player
 	    is only ever reading the three most recent things the game said.
 
-	Countdown toasts (Tip Rush) are PINNED: they own their own lifetime and are never
+	Countdown toasts are PINNED: they own their own lifetime and are never
 	retired early by an unrelated notification, though they still count toward the cap
 	so the stack can't grow past three either way.
 ]]
@@ -100,7 +99,7 @@ local MAX_VISIBLE = 3
 local NotificationController = {}
 
 -- Build (once) a vertically-stacked container for toasts under the HUD.
--- `bottom` = anchor near the bottom of the screen (used for placement warnings);
+-- `bottom` = anchor near the bottom of the screen (used for blocked-action warnings);
 -- otherwise the default top-centre stack — but sitting a bit LOWER than before so
 -- it no longer overshadows the top HUD (cash / level bar).
 function NotificationController:_ensureContainer(bottom: boolean?): Frame?
@@ -119,7 +118,7 @@ function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 
 		They used to live inside the HUD ScreenGui. ZIndex cannot save you there:
 		ordering between two ScreenGuis is decided by DisplayOrder, and only WITHIN one
-		does ZIndex apply. The Store / ItemShop / Decorations panels are their own
+		does ZIndex apply. The Store, DailyRewards and Donations panels are their own
 		ScreenGuis at a higher DisplayOrder, so a toast fired while a shop was open —
 		"Not enough cash!", "Coming soon!", a purchase confirmation, i.e. exactly the
 		moments a shop IS open — was painted over no matter how high its ZIndex went.
@@ -558,7 +557,7 @@ end
 
 -- Countdown toast: same look and stack as a normal toast, but it lives
 -- `duration` secs and rewrites itself with the remaining time (via `format`,
--- called with whole seconds left) — used by Tip Rush instead of bespoke UI.
+-- called with whole seconds left) — for timed events instead of bespoke UI.
 -- Plays NO automatic sound; the caller owns its own fanfare.
 function NotificationController:ShowCountdown(format: (number) -> string, kind: string?, duration: number)
 	local container = self:_ensureContainer(false)
@@ -579,8 +578,8 @@ function NotificationController:ShowCountdown(format: (number) -> string, kind: 
 	end)
 end
 
--- Bottom-of-screen variant (placement warnings etc.). Debounced so repeated
--- clicks on the same blocked spot don't stack duplicate popups.
+-- Bottom-of-screen variant (blocked-action warnings etc.). Debounced so repeated
+-- clicks on the same blocked target don't stack duplicate popups.
 function NotificationController:ShowBottom(text: string, kind: string?)
 	local now = os.clock()
 	if self._lastBottom == text and now - (self._lastBottomAt or 0) < 1.5 then

@@ -121,4 +121,7 @@ Packet("FriendBoostUpdate", Packet.Any) -- server -> client { FriendCount }
 Packet("RequestFriendBoostData", Packet.Any) -- client -> server {}
 Packet("RequestHideState", Packet.Any) -- client -> server {}
 
+Packet("HungerState", Packet.Any) -- server -> client { hunger, max, starving, canSprint, inRound }
+Packet("RequestHungerState", Packet.Any) -- client -> server {}
+
 return {}

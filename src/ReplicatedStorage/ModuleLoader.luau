@@ -25,11 +25,29 @@ setmetatable(ModuleLoader, {
 	end
 })
 
+-- `noload` on a ModuleScript skips that module; `noload` on a Folder above it skips everything
+-- inside. Data folders (per-item config modules) use the folder form: they are plain tables
+-- their own registry requires, and caching them by Instance name would let an item called
+-- "Log" or "Maps" shadow a real module.
+local function isNoLoad(instance: Instance, root: Instance): boolean
+	local current: Instance? = instance
+	while current do
+		if current:GetAttribute('noload') then
+			return true
+		end
+		if current == root then
+			return false
+		end
+		current = current.Parent
+	end
+	return false
+end
+
 function ModuleLoader.Ignite(foldersToScan: {Folder})
 	-- Step 1: Auto-Discover and Require EVERYTHING
 	for _, folder in foldersToScan do
 		for _, instance in folder:GetDescendants() do
-			if instance:IsA("ModuleScript") and not instance:GetAttribute('noload') then
+			if instance:IsA("ModuleScript") and not isNoLoad(instance, folder) then
 				local success, loadedModule = pcall(require, instance)
 				if success and type(loadedModule) == "table" then
 					CachedModules[instance.Name] = loadedModule

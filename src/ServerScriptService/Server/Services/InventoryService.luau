@@ -88,7 +88,7 @@ function InventoryService:RoomFor(player: Player, materialId: string): number
 	if not material then
 		return 0
 	end
-	local stackRoom = math.max(0, material.stackSize - self:MaterialCount(player, materialId))
+	local stackRoom = math.max(0, material.StackSize - self:MaterialCount(player, materialId))
 	return math.min(stackRoom, self:FreeMaterialSpace(player))
 end
 
@@ -186,6 +186,72 @@ function InventoryService:RemoveItem(player: Player, itemId: string): boolean
 		end
 	end
 	return false
+end
+
+function InventoryService:CountItem(player: Player, itemId: string): number
+	local total = 0
+	for _, item in carryOf(player).items do
+		if item.itemId == itemId then
+			total += 1
+		end
+	end
+	return total
+end
+
+function InventoryService:HasItems(player: Player, cost: { [string]: number }): boolean
+	for itemId, needed in cost do
+		if self:CountItem(player, itemId) < needed then
+			return false
+		end
+	end
+	return true
+end
+
+function InventoryService:MissingItemsFor(player: Player, cost: { [string]: number }): { [string]: number }
+	local missing: { [string]: number } = {}
+	for itemId, needed in cost do
+		local short = needed - self:CountItem(player, itemId)
+		if short > 0 then
+			missing[itemId] = short
+		end
+	end
+	return missing
+end
+
+-- Every item in `cost` at once, or nothing, and the removed entries come back so a cancel can
+-- restore them with the charges they actually had rather than a fresh full stack.
+function InventoryService:SpendItems(player: Player, cost: { [string]: number }): { CarriedItem }?
+	if not self:HasItems(player, cost) then
+		return nil
+	end
+
+	local items = carryOf(player).items
+	local removed: { CarriedItem } = {}
+	for itemId, needed in cost do
+		for _ = 1, needed do
+			for index, item in items do
+				if item.itemId == itemId then
+					table.insert(removed, table.remove(items, index) :: CarriedItem)
+					break
+				end
+			end
+		end
+	end
+	push(player)
+	return removed
+end
+
+-- Deliberately skips the capacity check: these entries were already the player's, and a full
+-- pack at refund time must not be what makes them disappear.
+function InventoryService:RestoreItems(player: Player, removed: { CarriedItem })
+	if #removed == 0 then
+		return
+	end
+	local items = carryOf(player).items
+	for _, item in removed do
+		table.insert(items, item)
+	end
+	push(player)
 end
 
 -- Spends one charge and drops the item when the last one goes. Returns false when the player
