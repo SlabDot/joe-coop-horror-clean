@@ -1,7 +1,7 @@
 --!strict
 --[[
 	TopBarPlusController (client) — ModuleLoader framework (NOT Knit).
-	Adds TopbarPlus icons (Daily Rewards, Settings, Feedback) to the top bar.
+	Adds TopbarPlus icons (Settings, Feedback) to the top bar.
 	TopbarPlus IS vendored in our ReplicatedStorage.Packages, so we use it; the
 	require is still pcall-guarded so a missing/broken package degrades to a
 	clean no-op instead of erroring.
@@ -11,11 +11,6 @@
 	icon's selected state is kept in sync by watching the panel's Visible, so an
 	open triggered from anywhere else doesn't desync the toggle. If a panel does
 	not exist the icon still appears and warns once instead of dead-clicking.
-
-	** NOTE / FOLLOW-UP **: there is no dedicated "DailyRewards" or "Settings"
-	ScreenGui/frame in our StarterGui. The Daily icon falls back to any frame
-	named "DailyReward(s)"; Settings falls back to a frame named "Settings"
-	(SettingsController populates such a frame if present). Reported.
 
 	Feedback icon prompts SocialService:PromptFeedbackSubmissionAsync (pcall'd).
 --]]
@@ -59,8 +54,8 @@ end
 local function resolveFrame(playerGui: Instance, name: string): GuiObject?
 	-- Go through UIKit.Panel, which knows BOTH homes: a panel's own ScreenGui and
 	-- a plain Frame under HUD.Center. Matching only the ScreenGui form here is why
-	-- the Settings and DailyRewards icons reported "no panel" and did nothing once
-	-- those two were moved into the centre set.
+	-- the Settings icon reported "no panel" and did nothing once it was moved into
+	-- the centre set.
 	local panel = UIKit.Panel(playerGui, name, 0)
 	return panel and panel.Frame or nil
 end
@@ -84,11 +79,9 @@ function TopBarPlusController:Start()
 	local playerGui = player:WaitForChild("PlayerGui", 30)
 	if not playerGui then return end
 
-	-- Panels are addressed BY NAME, resolved inside HUDController at press time —
-	-- so a slow load (the HUD cloning into PlayerGui after this Start ran) can no
-	-- longer bind an icon to nil forever, which was the "press the daily icon,
-	-- nothing happens" bug.
-	local DAILY_PANEL = "DailyRewards"
+	-- Panels are addressed BY NAME, resolved inside HUDController at press time, so
+	-- a slow load (the HUD cloning into PlayerGui after this Start ran) can no longer
+	-- bind an icon to nil forever.
 	local SETTINGS_PANEL = "Settings"
 
 	local function makeIcon(name: string, image: any, caption: string, order: number)
@@ -104,11 +97,7 @@ function TopBarPlusController:Start()
 		return ok and icon or nil
 	end
 
-	local dailyIcon = makeIcon("DailyRewardsIcon", "rbxassetid://97651580914952", "Daily Rewards", 1)
 	local settingsIcon = makeIcon("SettingsIcon", "rbxassetid://6031280882", "Settings", 2)
-
-	-- Exposed for any tutorial overlay that wants to target this widget.
-	TopBarPlusController.DailyIcon = dailyIcon
 
 	-- Icon <-> panel wiring. TopbarPlus already toggles selected/deselected per
 	-- press, so "selected" must OPEN and "deselected" must CLOSE — the old code
@@ -130,9 +119,8 @@ function TopBarPlusController:Start()
 			end)
 		end)
 
-		-- External opens/closes (DailyRewardController's auto-open, the panel's own
-		-- X, another controller's OpenPanel) keep the icon's state in sync by
-		-- watching the panel itself. Redundant select/deselect calls are harmless:
+		-- External opens/closes (the panel's own X, another controller's OpenPanel)
+		-- keep the icon's state in sync by watching the panel itself. Redundant select/deselect calls are harmless:
 		-- the property doesn't change again, so there's no signal loop.
 		task.spawn(function()
 			local pg = player:WaitForChild("PlayerGui", 30)
@@ -159,7 +147,6 @@ function TopBarPlusController:Start()
 		end)
 	end
 
-	wire(dailyIcon, DAILY_PANEL)
 	wire(settingsIcon, SETTINGS_PANEL)
 
 	-- Feedback icon.

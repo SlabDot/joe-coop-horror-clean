@@ -138,17 +138,6 @@ GameConfig.Debug = {
 	Sound = false,
 }
 
-GameConfig.Social = {
-	-- 0 disables the group reward: Player:IsInGroup(0) is always false.
-	GroupId = 0,
-	GroupReward = {
-		ProfileKey = "GroupRewardClaimed",
-		Rewards = {
-			{ kind = "currency", amount = 1000 },
-		},
-	},
-}
-
 GameConfig.Leaderboards = {
 	-- OrderedDataStore categories; the key is also the ProfileTemplate.Stats counter.
 	Categories = { "Wins", "Escapes", "ObjectivesCompleted", "CurrencyEarned", "SecretsFound", "MatchesPlayed" },

@@ -271,44 +271,6 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 end
 
 --[[
-	Resolve the Store panel's CURATED section list.
-
-	Store.Frame.Content holds THREE ScrollingFrames: the live storefront, plus the
-	two previous kits (renamed "StoreOld" 2026-08-27, both Visible = false) whose
-	products do not exist in PremiumShopConfig.
-
-	The live one is named "Store" AND has a "Bananas" section — name alone was a coin
-	flip while both kits were called "Store", and contents alone is not enough now
-	that a StoreOld also has a Bananas section. Returns (curated, { the others }),
-	where the others are every OTHER ScrollingFrame under Content whatever its name,
-	so a leftover can be hidden rather than left advertising dead products.
-
-	Every consumer must go through this — a plain deep FindFirstChild inside the
-	Store will happily land in the imported subtree (or, worse, in another panel:
-	"ButtonClaim" also exists six times inside DailyRewards).
-]]
-function UIKit.StoreSections(playerGui: Instance?, timeout: number?): (ScrollingFrame?, { ScrollingFrame })
-	local imported: { ScrollingFrame } = {}
-	local panel = UIKit.Panel(playerGui, "Store", timeout)
-	local content = panel and panel.Content
-	if not content then return nil, imported end
-
-	local curated: ScrollingFrame? = nil
-	for _, child in ipairs(content:GetChildren()) do
-		if child:IsA("ScrollingFrame") and child.Name == "Store"
-			and child:FindFirstChild("Bananas") and not curated then
-			curated = child
-		end
-	end
-	for _, child in ipairs(content:GetChildren()) do
-		if child:IsA("ScrollingFrame") and child ~= curated then
-			table.insert(imported, child)
-		end
-	end
-	return curated, imported
-end
-
---[[
 	Let authored UIGradients render at the colours they were actually drawn in.
 
 	⚠️ A UIGradient MULTIPLIES its host's colour — it does not replace it. So a

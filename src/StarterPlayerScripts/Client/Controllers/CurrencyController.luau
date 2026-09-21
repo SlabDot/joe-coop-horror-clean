@@ -71,10 +71,6 @@ local function checkMilestones(balance: number)
 	end
 	if not best then return end
 
-	local Confetti = Loader.ConfettiController
-	if Confetti and typeof(Confetti.Play) == "function" then
-		pcall(function() Confetti:Play(60) end)
-	end
 	local SFXController = Loader.SFXController
 	if SFXController and typeof(SFXController.Play) == "function" then
 		pcall(function() SFXController:Play("Success") end)

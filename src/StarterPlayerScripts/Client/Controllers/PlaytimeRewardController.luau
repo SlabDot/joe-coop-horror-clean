@@ -137,11 +137,6 @@ function PlaytimeRewardController:Claim()
 	if SFXController and typeof(SFXController.Play) == "function" then
 		pcall(function() SFXController:Play("Claim") end)
 	end
-	local ConfettiController = Loader.ConfettiController
-	if ConfettiController and typeof(ConfettiController.Play) == "function" then
-		pcall(function() ConfettiController:Play(40) end)
-	end
-
 	task.delay(2, function()
 		isClaiming = false
 	end)

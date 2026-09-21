@@ -9,8 +9,6 @@
 		/help                       list commands
 		/currency <n>               add n currency
 		/setcurrency <n>            set currency to exactly n
-		/skipdaily                  clear the daily-reward cooldown (next day claimable)
-		/resetdaily                 reset the daily-reward streak to Day 1
 		/resettutorial              wipe tutorial progress & replay it from step 1
 		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
 		                            No args = you; a name = that player; "all confirm"
@@ -68,7 +66,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /currency n, /setcurrency n, /skipdaily, /resetdaily, /resettutorial, /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -196,26 +194,6 @@ handlers["reset"] = doReset
 -- Same command, the other word for it. Muscle memory says "wipe" at least as often
 -- as "reset", and a dev command you cannot remember the name of is a dead command.
 handlers["wipe"] = doReset
-
-handlers["skipdaily"] = function(player)
-	DataManager = DataManager or Loader.DataManager
-	if not DataManager then reply(player, "DataManager unavailable", "error") return end
-	-- LastClaimed = 0 makes the next day immediately claimable (and skips expiry).
-	DataManager:SetValue(player, "DailyRewards.LastClaimed", 0)
-	local DRS = Loader.DailyRewardService
-	if DRS and typeof(DRS.SendUpdate) == "function" then pcall(function() DRS:SendUpdate(player) end) end
-	reply(player, "Daily cooldown skipped — next day is claimable!", "success")
-end
-
-handlers["resetdaily"] = function(player)
-	DataManager = DataManager or Loader.DataManager
-	if not DataManager then reply(player, "DataManager unavailable", "error") return end
-	DataManager:SetValue(player, "DailyRewards.Streak", 0)
-	DataManager:SetValue(player, "DailyRewards.LastClaimed", 0)
-	local DRS = Loader.DailyRewardService
-	if DRS and typeof(DRS.SendUpdate) == "function" then pcall(function() DRS:SendUpdate(player) end) end
-	reply(player, "Daily streak reset to Day 1", "success")
-end
 
 handlers["resettutorial"] = function(player)
 	local TS = Loader.TutorialService

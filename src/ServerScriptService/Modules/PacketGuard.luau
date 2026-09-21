@@ -18,7 +18,6 @@
 	    the server. At 20 players that is ~380 web calls per packet. Held down, it
 	    trips Roblox's engine-wide throttle on the friends API, every IsFriendsWith
 	    starts failing, and EVERY player's friend boost silently reads zero.
-	  * `GroupRewardCheck` → `Player:IsInGroup`, another web call, same story.
 
 	Both also `task.spawn` a fresh thread per packet, so the spam accumulates live
 	threads (FriendBoost's can each sit in a 30s DataLoaded wait) on top of the calls.

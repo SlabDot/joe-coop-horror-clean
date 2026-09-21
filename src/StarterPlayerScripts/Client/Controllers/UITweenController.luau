@@ -1380,7 +1380,7 @@ function UITweenController:Start()
 	-- buttons get no hover/click pop. Keep the first block in step with
 	-- HUDController's PANEL_NAMES.
 	for _, n in ipairs({
-		"Store", "DailyRewards", "Settings", "Donations",
+		"Settings", "Donations",
 
 		-- Not HUDController panels, but real UI the player clicks, and all of it was
 		-- getting the click sound and none of the motion. The gift picker is built at

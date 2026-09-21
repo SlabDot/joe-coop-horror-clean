@@ -2,10 +2,12 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local Signal = require(ReplicatedStorage.Packages.Signal)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
@@ -22,12 +24,22 @@ local NUMBER_KEYS: { Enum.KeyCode } = {
 	Enum.KeyCode.Five,
 }
 
+local SELECT_TWEEN = TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local SELECTED_SCALE = 1.16
+local SELECTED_SHINE_COLOR = Color3.fromRGB(255, 214, 92)
+local SELECTED_SHINE_TRANSPARENCY = 0
+
 type Slot = {
 	frame: Frame,
 	icon: ImageLabel?,
 	amount: TextLabel?,
 	bar: Frame?,
 	filler: Frame?,
+	scale: UIScale?,
+	shine: ImageLabel?,
+	shineColor: Color3,
+	shineTransparency: number,
+	selected: boolean,
 }
 
 type Entry = {
@@ -41,63 +53,94 @@ type Entry = {
 
 local HotbarController = {}
 
+HotbarController.ItemsChanged = Signal.new()
+
 local log = Log.new("HotbarController")
 local slots: { Slot } = {}
-local selectedIndex: number? = nil
 local crafted: { { itemId: string, charges: number } } = {}
 local entries: { Entry } = {}
-
-local function assetModel(folderName: string, childName: string): Instance?
-	local assets = ReplicatedStorage:FindFirstChild("Assets")
-	local folder = assets and assets:FindFirstChild(folderName)
-	return folder and folder:FindFirstChild(childName)
-end
-
-local function previewSource(entry: Entry): Instance?
-	local tool = entry.tool
-	if tool then
-		return tool:FindFirstChild("Handle") or tool
-	end
-	return if entry.itemId then assetModel("Items", entry.itemId) else nil
-end
+local selectedItemId: string? = nil
+local lastCount = -1
 
 local function clearSlot(slot: Slot)
 	if slot.icon then
 		slot.icon.Image = ""
-		HudKit.ClearViewport(slot.icon)
 	end
 	if slot.amount then
 		slot.amount.Visible = false
 	end
-	HudKit.SetName(slot.frame, "")
 	if slot.bar then
 		slot.bar.Visible = false
 	end
 end
 
--- Icon art may not exist yet, so an iconless item falls back to a 3D preview.
 local function fillSlot(slot: Slot, entry: Entry)
 	if slot.icon then
 		slot.icon.Image = entry.icon
-		if entry.icon == "" then
-			HudKit.ShowViewport(slot.icon, previewSource(entry))
-		else
-			HudKit.ClearViewport(slot.icon)
-		end
 	end
-
+	-- Icons are content that may not exist yet, so a slot with no image falls back to the
+	-- name rather than rendering as an empty square.
 	if slot.amount then
-		slot.amount.Visible = entry.charges > 1
 		if entry.charges > 1 then
+			slot.amount.Visible = true
 			slot.amount.Text = `x{entry.charges}`
+		elseif entry.icon == "" then
+			slot.amount.Visible = true
+			slot.amount.Text = entry.name
+		else
+			slot.amount.Visible = false
 		end
 	end
-	HudKit.SetName(slot.frame, entry.name, slot.amount)
 	if slot.bar then
 		slot.bar.Visible = entry.maxCharges > 1
 	end
 	if entry.maxCharges > 1 then
 		HudKit.SetFill(slot.filler, entry.charges / entry.maxCharges)
+	end
+end
+
+local function setSelected(slot: Slot, selected: boolean)
+	if slot.selected == selected then
+		return
+	end
+	slot.selected = selected
+
+	if slot.scale then
+		TweenService:Create(slot.scale, SELECT_TWEEN, {
+			Scale = if selected then SELECTED_SCALE else 1,
+		}):Play()
+	end
+	if slot.shine then
+		TweenService:Create(slot.shine, SELECT_TWEEN, {
+			ImageColor3 = if selected then SELECTED_SHINE_COLOR else slot.shineColor,
+			ImageTransparency = if selected then SELECTED_SHINE_TRANSPARENCY else slot.shineTransparency,
+		}):Play()
+	end
+end
+
+local function selectedIndexNow(): number?
+	local player = Players.LocalPlayer
+	local character = player and player.Character
+
+	for index, entry in entries do
+		if entry.tool and entry.tool.Parent == character then
+			return index
+		end
+	end
+	if selectedItemId then
+		for index, entry in entries do
+			if entry.itemId == selectedItemId then
+				return index
+			end
+		end
+	end
+	return nil
+end
+
+local function applySelection()
+	local selected = selectedIndexNow()
+	for index, slot in slots do
+		setSelected(slot, entries[index] ~= nil and index == selected)
 	end
 end
 
@@ -155,17 +198,6 @@ local function rebuild()
 		})
 	end
 
-	local player = Players.LocalPlayer
-	local character = player and player.Character
-
-	selectedIndex = nil
-	for index, entry in entries do
-		if entry.tool and entry.tool.Parent == character then
-			selectedIndex = index
-			break
-		end
-	end
-
 	for index, slot in slots do
 		local entry = entries[index]
 		if entry then
@@ -173,8 +205,19 @@ local function rebuild()
 		else
 			clearSlot(slot)
 		end
-		HudKit.SetSelected(slot.frame, entry ~= nil and index == selectedIndex)
+		slot.frame.Visible = entry ~= nil
 	end
+
+	applySelection()
+
+	if #entries ~= lastCount then
+		lastCount = #entries
+		HotbarController.ItemsChanged:Fire(#entries)
+	end
+end
+
+function HotbarController:HasItems(): boolean
+	return #entries > 0
 end
 
 function HotbarController:Use(index: number)
@@ -191,19 +234,19 @@ function HotbarController:Use(index: number)
 		if not humanoid then
 			return
 		end
+		selectedItemId = nil
 		if tool.Parent == character then
 			humanoid:UnequipTools()
 		else
 			humanoid:EquipTool(tool)
 		end
+		applySelection()
 		return
 	end
 
 	if entry.itemId then
-		selectedIndex = index
-		for slotIndex, slot in slots do
-			HudKit.SetSelected(slot.frame, entries[slotIndex] ~= nil and slotIndex == index)
-		end
+		selectedItemId = entry.itemId
+		applySelection()
 		UseItem:Fire({ itemId = entry.itemId })
 	end
 end
@@ -227,15 +270,23 @@ function HotbarController:Start()
 		local amount = frame:FindFirstChild("Amount")
 		local bar = frame:FindFirstChild("Bar")
 		local filler = bar and bar:FindFirstChild("Filler")
+		local shine = frame:FindFirstChild("Shine")
+		local shineLabel = if shine and shine:IsA("ImageLabel") then shine else nil
 		local slot: Slot = {
 			frame = frame,
 			icon = if icon and icon:IsA("ImageLabel") then icon else nil,
 			amount = if amount and amount:IsA("TextLabel") then amount else nil,
 			bar = if bar and bar:IsA("Frame") then bar else nil,
 			filler = if filler and filler:IsA("Frame") then filler else nil,
+			scale = frame:FindFirstChildOfClass("UIScale"),
+			shine = shineLabel,
+			shineColor = if shineLabel then shineLabel.ImageColor3 else Color3.new(1, 1, 1),
+			shineTransparency = if shineLabel then shineLabel.ImageTransparency else 0,
+			selected = false,
 		}
 		slots[index] = slot
 		clearSlot(slot)
+		frame.Visible = false
 
 		HudKit.Button(frame, function()
 			self:Use(index)

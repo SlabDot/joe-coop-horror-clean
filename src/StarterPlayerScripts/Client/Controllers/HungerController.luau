@@ -2,6 +2,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
@@ -12,6 +13,7 @@ local HungerState = Packet("HungerState")
 local RequestHungerState = Packet("RequestHungerState")
 
 local FILL_TWEEN = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local MOVE_TWEEN = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local FED_COLOR = Color3.fromRGB(210, 114, 0)
 local LOW_COLOR = Color3.fromRGB(178, 58, 32)
 local LOW_FRACTION = 0.25
@@ -19,8 +21,12 @@ local LOW_FRACTION = 0.25
 local HungerController = {}
 
 local log = Log.new("HungerController")
+local panel: Frame? = nil
 local filler: Frame? = nil
 local valueLabel: TextLabel? = nil
+local abovePosition = UDim2.new()
+local restPosition = UDim2.new()
+local raised: boolean? = nil
 local answered = false
 
 -- The authored panel holds two same-named `Number` labels: a standing hint and the readout.
@@ -37,6 +43,21 @@ local function findValueLabel(root: Instance): TextLabel?
 		fallback = fallback or child
 	end
 	return fallback
+end
+
+local function setRaised(next: boolean, instant: boolean?)
+	local bar = panel
+	if not bar or raised == next then
+		return
+	end
+	raised = next
+
+	local goal = if next then abovePosition else restPosition
+	if instant then
+		bar.Position = goal
+		return
+	end
+	TweenService:Create(bar, MOVE_TWEEN, { Position = goal }):Play()
 end
 
 local function render(hunger: number, max: number, starving: boolean)
@@ -61,6 +82,7 @@ function HungerController:Start()
 		log:Warn("Main.Hunger not found; controller idle")
 		return
 	end
+	panel = hunger
 
 	local group = hunger:FindFirstChild("CanvasGroup")
 	local found = group and group:FindFirstChild("Filler")
@@ -70,7 +92,19 @@ function HungerController:Start()
 		log:Warn("Main.Hunger.CanvasGroup.Filler not found; the bar will not move")
 	end
 
+	abovePosition = hunger.Position
+	local hotbar = HudKit.Panel("Hotbar")
+	restPosition = if hotbar then UDim2.new(hunger.Position.X, hotbar.Position.Y) else hunger.Position
+
 	hunger.Visible = false
+
+	local Hotbar = Loader.HotbarController
+	if Hotbar then
+		Hotbar.ItemsChanged:Connect(function(count: number)
+			setRaised(count > 0)
+		end)
+	end
+	setRaised(Hotbar ~= nil and Hotbar:HasItems(), true)
 
 	HungerState.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" or type(data.hunger) ~= "number" or type(data.max) ~= "number" then

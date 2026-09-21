@@ -1,15 +1,14 @@
 --!strict
 --[[
-	Owns popup panel open/close + nav buttons — the SINGLE owner of panel visibility, so
+	Owns popup panel open/close — the SINGLE owner of panel visibility, so
 	no two controllers can fight over the same frame.
 
 	Each popup is its own ScreenGui with a uniform shell (see UIKit.Panel):
 	    <Panel>.Frame.Header.ButtonExit + <Panel>.Frame.Content
 
-	* Nav buttons toggle their panel; opening one closes every other.
-	* Every panel's Header.ButtonExit closes it, INCLUDING the ones with no nav button —
-	  those are opened by their own controllers, and an unwired X there would trap the
-	  player inside.
+	* Opening one panel closes every other.
+	* Every panel's Header.ButtonExit closes it, so a panel its own controller opened
+	  can always be left.
 	* Other controllers open panels through HUDController:OpenPanel(name) / ClosePanel /
 	  CloseAllPanels / IsPanelOpen. Don't set .Visible directly.
 
@@ -19,21 +18,13 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 -- Panel open/close motion + the blur/dim backdrop. HUDController still owns WHICH
 -- panel is visible; UIAnim owns HOW it gets there. See UIAnim's header.
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
--- Quint/Out for the jump-to-section scroll: it covers most of the distance up front
--- and lands soft, which is what makes a long travel read as fast rather than slow.
-local SCROLL_EASE = TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-require(ReplicatedStorage.Shared.PacketSync)
-local Packet = require(ReplicatedStorage.Packages.Packet)
 local Sfx = require(ReplicatedStorage.Shared.Util.Sfx)
-
-local OpenCashStorePacket = Packet("OpenCashStore")
 
 local player = Players.LocalPlayer
 
@@ -42,11 +33,6 @@ local HUDController = {}
 local function rfind(root: Instance?, name: string): Instance?
 	if not root then return nil end
 	return root:FindFirstChild(name, true)
-end
-
-local function shallow(root: Instance?, name: string): Instance?
-	if not root then return nil end
-	return root:FindFirstChild(name)
 end
 
 -- Panels are shown/hidden through UIAnim so they get the rise+pop and the
@@ -61,7 +47,7 @@ end
 
 -- "Open" means visible AND not already playing its close animation. The frame stays
 -- Visible for CLOSE_TIME while it drops away, so a plain .Visible read would call a
--- dying panel open and make the nav button's toggle skip a beat.
+-- dying panel open, so a re-open would skip a beat.
 local function isVisible(frame: Instance?): boolean
 	return frame ~= nil and frame:IsA("GuiObject") and UIAnim.IsOpen(frame :: GuiObject)
 end
@@ -83,7 +69,7 @@ function HUDController:Start()
 		return
 	end
 
-	local hud = playerGui:WaitForChild("HUD", 30)
+	playerGui:WaitForChild("HUD", 30)
 
 	-- Every popup in this kit is its OWN ScreenGui with a uniform shell:
 	--     <Panel>.Frame.Header.ButtonExit  +  <Panel>.Frame.Content
@@ -92,15 +78,11 @@ function HUDController:Start()
 	--
 	-- We WAIT for each one: they replicate with StarterGui and can land after
 	-- this Start on a slow join. A one-shot FindFirstChild then resolved to nil
-	-- and the nav buttons silently did nothing — and, worse, no ButtonExit got
-	-- wired, so a panel opened by anything else couldn't be closed.
+	-- and no ButtonExit got wired, so a panel opened by anything else couldn't
+	-- be closed.
 	local PANEL_NAMES = {
-		"Store", "DailyRewards", "Settings", "Donations",
+		"Settings", "Donations",
 	}
-
-	-- Panels whose own controller already animates their content in — see the
-	-- UIAnim.NoStagger call below.
-	local OWN_ENTRANCE = { Store = true }
 
 	local panels: { [string]: GuiObject } = {}
 	local managed: { GuiObject } = {}
@@ -120,14 +102,6 @@ function HUDController:Start()
 			-- Position here and returns it there after every open/close. Registering
 			-- lazily on first Open would capture whatever the frame happened to be at.
 			UIAnim.Register(panel.Frame)
-			-- The Store ships a hand-authored content entrance that is better than the
-			-- generic cascade AND drives the same per-card UIScale, so it would animate
-			-- twice (StoreController.playEntrance). Opt it out here rather than in that
-			-- controller, so "which panel animates how" is answered in the one place
-			-- that owns panel visibility.
-			if OWN_ENTRANCE[name] then
-				UIAnim.NoStagger(panel.Frame)
-			end
 			panels[name] = panel.Frame
 			table.insert(managed, panel.Frame)
 		else
@@ -165,16 +139,6 @@ function HUDController:Start()
 		end
 	end
 
-	local function toggle(target: Instance?)
-		if not target then return end
-		if isVisible(target) then
-			hidePanel(target)
-			Sfx.Play("CloseSfx")
-		else
-			openOnly(target)
-		end
-	end
-
 	-- Public: the ONE way any other controller opens/closes a panel. Panel
 	-- visibility lives here so two controllers can never fight over it — a
 	-- controller that wants its panel shown asks by name and gets the exclusive
@@ -207,84 +171,8 @@ function HUDController:Start()
 		return isVisible(panels[name])
 	end
 
-	-- Open the Store and scroll to a named section ("GroupRewards",
-	-- "Gamepasses", …). The Store's body is a stack of ScrollingFrames under
-	-- Frame.Content, so the section could be in any of them — find it, then
-	-- scroll ITS scroller. Re-applied a few frames to win against the open
-	-- tween/layout settling.
-	local function openStoreScrolledTo(sectionName: string)
-		local sf = panels["Store"]
-		if not sf then return end
-		if not isVisible(sf) then
-			openOnly(sf)
-		end
-		task.spawn(function()
-			local content = sf:FindFirstChild("Content")
-			local section = content and content:FindFirstChild(sectionName, true)
-			if not (section and section:IsA("GuiObject")) then
-				warn(("[HUDController] Store section '%s' not found"):format(sectionName))
-				return
-			end
-			-- The scroller is whichever ScrollingFrame ancestor actually holds it.
-			local scroller: ScrollingFrame? = nil
-			local node: Instance? = section.Parent
-			while node and node ~= sf do
-				if node:IsA("ScrollingFrame") then
-					scroller = node
-					break
-				end
-				node = node.Parent
-			end
-			if not scroller then return end
-
-			-- Let the panel's open tween and the layout settle FIRST, holding the
-			-- scroller at the top, then travel to the section as one smooth ride.
-			--
-			-- This used to snap CanvasPosition every frame for eight frames, which is a
-			-- correct way to win the race with the layout and a terrible thing to watch:
-			-- the store appeared already scrolled into its middle, so a player sent here
-			-- from a world prompt had no idea the list continued above them. Measuring on
-			-- every settle frame and only MOVING at the end keeps the accuracy and buys
-			-- the context back.
-			local targetY = 0
-			for _ = 1, 8 do
-				task.wait()
-				targetY = math.max(0, (section.AbsolutePosition.Y - scroller.AbsolutePosition.Y) + scroller.CanvasPosition.Y)
-			end
-			if targetY <= 1 then return end
-			TweenService:Create(scroller, SCROLL_EASE, { CanvasPosition = Vector2.new(0, targetY) }):Play()
-		end)
-	end
-	-- Public: let other controllers open the Store jumped to a section.
-	HUDController.OpenStoreSection = function(_, name: string)
-		openStoreScrolledTo(name)
-	end
-
-	-- Monetization funnel: the server fires OpenCashStore when a buy fails for lack of
-	-- currency — pop the Robux store straight away so the player can top up.
-	OpenCashStorePacket.OnClientEvent:Connect(function()
-		-- "Bananas" is the currency-pack section's instance name in the Store kit.
-		openStoreScrolledTo("Bananas")
-	end)
-
-	local leftButtons = shallow(hud, "LeftButtons")
-
-	local function navButton(parent: Instance?, name: string, fn: () -> ())
-		local btn = rfind(parent, name) or rfind(hud, name)
-		if not btn then
-			warn(("[HUDController] nav button '%s' not found in the HUD"):format(name))
-			return
-		end
-		connectButton(btn, fn)
-	end
-
-	navButton(leftButtons, "ButtonStore", function()
-		toggle(panels["Store"])
-	end)
-
-	-- Every panel's Header.ButtonExit closes it. Wired for ALL panels, including the
-	-- ones with no nav button — those are opened by their own controllers, and an
-	-- unwired X there means a panel the player is stuck inside.
+	-- Every panel's Header.ButtonExit closes it: the panels are opened by their own
+	-- controllers, and an unwired X there means a panel the player is stuck inside.
 	for name, frame in pairs(panels) do
 		-- The two kits name the X differently: "ButtonExit" in the shop kit,
 		-- "Close" in the HUD.Center set. Accept either, or a centre panel opens
