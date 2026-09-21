@@ -8,6 +8,7 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local PullRetry = require(ReplicatedStorage.Shared.Util.PullRetry)
+local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
 local HungerState = Packet("HungerState")
 local RequestHungerState = Packet("RequestHungerState")
@@ -27,6 +28,7 @@ local valueLabel: TextLabel? = nil
 local abovePosition = UDim2.new()
 local restPosition = UDim2.new()
 local raised: boolean? = nil
+local wasLow = false
 local answered = false
 
 -- The authored panel holds two same-named `Number` labels: a standing hint and the readout.
@@ -72,6 +74,14 @@ local function render(hunger: number, max: number, starving: boolean)
 	if valueLabel then
 		valueLabel.Text = `Hunger ({math.floor(hunger)}/{math.floor(max)})`
 	end
+
+	-- One pulse on the way into trouble, not on every tick inside it: a bar that throbs
+	-- continuously stops reading as an alert and starts reading as decoration.
+	local low = starving or fraction <= LOW_FRACTION
+	if low and not wasLow then
+		UIAnim.Pulse(panel, if starving then 1.12 else 1.08)
+	end
+	wasLow = low
 end
 
 function HungerController:Init() end

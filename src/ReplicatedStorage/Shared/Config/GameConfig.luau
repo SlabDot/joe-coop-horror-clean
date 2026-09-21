@@ -71,6 +71,10 @@ GameConfig.Stamina = {
 	SprintUnlockAt = 15,
 	-- One vault or window climb.
 	VaultCost = 15,
+	-- Below PlayerWalkSpeed, held for ExhaustedSeconds after the bar empties. The punishment
+	-- for badly managed stamina, and the moment Joe usually closes.
+	ExhaustedSpeed = 13,
+	ExhaustedSeconds = 2,
 }
 
 GameConfig.Hunger = {
@@ -80,8 +84,8 @@ GameConfig.Hunger = {
 	StartAt = 100,
 	-- Empties a full bar in about five minutes of walking, two of sprinting.
 	DrainPerSecond = 0.33,
-	-- Drain is scaled by how fast the character is actually moving, so a future sprint system
-	-- makes players hungrier without this service knowing about it.
+	-- Drain is scaled by how fast the character is actually moving, so sprinting costs hunger
+	-- as well as stamina without HungerService knowing the sprint system exists.
 	SprintMultiplier = 2.5,
 	IdleMultiplier = 0.5,
 	-- At zero a player cannot sprint and walks at this fraction of PlayerWalkSpeed.
