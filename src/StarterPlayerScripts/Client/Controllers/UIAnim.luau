@@ -1094,6 +1094,66 @@ function UIAnim.Pulse(obj: GuiObject?, strength: number?)
 	end)
 end
 
+local holdTokens: { [GuiObject]: number } = {}
+
+local HOLD_SCALE = 1.16
+local HOLD_BREATHE = 1.035
+local HOLD_BREATHE_TIME = 0.9
+
+local function breathe(obj: GuiObject, uiScale: UIScale, token: number, target: number)
+	local function step(to: number, andThen: () -> ())
+		local tween = TweenService:Create(uiScale,
+			TweenInfo.new(HOLD_BREATHE_TIME, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+			{ Scale = to })
+		tween:Play()
+		tween.Completed:Once(function()
+			if holdTokens[obj] ~= token or not obj.Parent then return end
+			andThen()
+		end)
+	end
+	step(target * HOLD_BREATHE, function()
+		step(target, function()
+			breathe(obj, uiScale, token, target)
+		end)
+	end)
+end
+
+--[[
+	The "this one is active" state: a pop up to `scale`, then a slow breathe for as long
+	as it stays held, and a settle back to rest on release. Relative to the authored
+	scale, like Pulse, so it composes with whatever else owns the object's size.
+
+	Scale only. The hotbar slots this was written for sit in a UIListLayout, which
+	overwrites Position every frame — a lift has to go on something inside the slot.
+]]
+function UIAnim.Hold(obj: GuiObject?, held: boolean, scale: number?)
+	if not (obj and obj:IsA("GuiObject")) then return end
+
+	local uiScale, base = scaleOf(obj)
+	local token = (holdTokens[obj] or 0) + 1
+	holdTokens[obj] = token
+	local target = base * (scale or HOLD_SCALE)
+
+	if reducedMotion then
+		uiScale.Scale = if held then target else base
+		return
+	end
+
+	if not held then
+		TweenService:Create(uiScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Scale = base }):Play()
+		return
+	end
+
+	local pop = TweenService:Create(uiScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{ Scale = target })
+	pop:Play()
+	pop.Completed:Once(function()
+		if holdTokens[obj] ~= token or not obj.Parent then return end
+		breathe(obj, uiScale, token, target)
+	end)
+end
+
 local shakeTokens: { [GuiObject]: number } = {}
 
 --[[

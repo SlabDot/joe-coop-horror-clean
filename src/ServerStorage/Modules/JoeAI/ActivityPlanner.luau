@@ -759,7 +759,8 @@ function ActivityPlanner.SelectEvent(self: any, intent: StrategicIntent?): Activ
 		end
 	end
 
-	if intent.environment == "outdoor"
+	if Config.CarEventEnabled
+		and intent.environment == "outdoor"
 		and self.strategy:IsOnlyEligibleOutdoorGroup(intent.groupId)
 		and now - (self.lastUsed["event:CAR"] or -math.huge) >= 120
 		and self.random:NextNumber() < 0.1

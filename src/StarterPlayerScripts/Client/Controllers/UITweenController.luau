@@ -91,8 +91,28 @@ local HUD_ENTRANCE_DELAY = 0.2
 	for the rest of the session. UIAnim records the authored value once, before
 	anything animates, and hands the same number to everyone.
 ]]
-local function ensureUIScale(button: GuiButton): (UIScale, number)
+local function ensureUIScale(button: GuiObject): (UIScale, number)
 	return UIAnim.EnsureScale(button)
+end
+
+--[[
+	What to actually animate for a button.
+
+	The in-match kit (`Main`) authors its buttons as an invisible TextButton filling a
+	wrapper Frame that carries all the art — icon, title, shine, plate. Scaling and
+	tilting the BUTTON there moves nothing the player can see, so hover read as dead
+	on every button in that kit. The wrapper is the visual, so the motion goes there;
+	the button is still what hit-tests and fires the events.
+]]
+local function hostOf(button: GuiButton): GuiObject
+	local parent = button.Parent
+	if not (parent and parent:IsA("GuiObject")) then return button end
+	if button.BackgroundTransparency < 0.99 then return button end
+	if button:IsA("TextButton") and button.Text ~= "" then return button end
+	if button:IsA("ImageButton") and button.Image ~= "" then return button end
+	local size = button.Size
+	if size.X.Scale < 1 or size.Y.Scale < 1 then return button end
+	return parent
 end
 
 --[[
@@ -138,6 +158,10 @@ local function iconOf(button: GuiObject): GuiObject?
 				and n ~= "glow"
 				and n ~= "studs"
 				and n ~= "pattern"
+				-- A toggle's two stacked faces are state art; hopping the one that
+				-- happens to come first moves nothing half the time.
+				and n ~= "on"
+				and n ~= "off"
 			then
 				return d
 			end
@@ -153,16 +177,23 @@ end
 local iconLifeHop: (GuiObject) -> boolean = function() return false end
 
 local function setupHover(button: GuiButton)
-	if button:GetAttribute("NoHover") then return end
 	-- Hooking the same button twice stacks duplicate connections and re-captures
 	-- originalScale mid-tween. hookAllButtons runs over the HUD and again over
 	-- individual GUIs, and its DescendantAdded fires on every ancestor it's bound
 	-- to, so the same button can reach setupHover more than once.
 	if button:GetAttribute("HoverHooked") then return end
+	local host = hostOf(button)
+	-- NoHover opts a button out, on either half of the pair. The hotbar slots carry it:
+	-- their UIScale is held by UIAnim.Hold for as long as the item is selected, and two
+	-- systems writing one UIScale leaves the slot at whichever wrote last.
+	if button:GetAttribute("NoHover") or host:GetAttribute("NoHover") then return end
+	-- Two buttons sharing one wrapper would otherwise stack two engines on it.
+	if host ~= button and host:GetAttribute("HoverHooked") then return end
 	button:SetAttribute("HoverHooked", true)
+	host:SetAttribute("HoverHooked", true)
 
-	local uiScale, originalScale = ensureUIScale(button)
-	local originalRotation = button.Rotation
+	local uiScale, originalScale = ensureUIScale(host)
+	local originalRotation = host.Rotation
 
 	local hovered = false
 	local popping = false
@@ -189,12 +220,12 @@ local function setupHover(button: GuiButton)
 	local function wiggle()
 		wiggleSeq += 1
 		local mySeq = wiggleSeq
-		local out = TweenService:Create(button, TweenInfo.new(0.09, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		local out = TweenService:Create(host, TweenInfo.new(0.09, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
 			{ Rotation = originalRotation - HOVER_TILT_DEG })
 		out:Play()
 		out.Completed:Once(function()
 			if mySeq ~= wiggleSeq then return end
-			TweenService:Create(button, TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			TweenService:Create(host, TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 				{ Rotation = originalRotation }):Play()
 		end)
 	end
@@ -203,7 +234,7 @@ local function setupHover(button: GuiButton)
 	-- the whole-button tilt. Position only (Rotation/UIScale stay free for the
 	-- badge-driven icon animations — book wobble, starter-pack pop — so nothing
 	-- fights). Skips badge/sunburst art so those keep their own animations.
-	local hopIcon: GuiObject? = iconOf(button)
+	local hopIcon: GuiObject? = iconOf(host)
 	local hopHome: UDim2? = hopIcon and hopIcon.Position or nil
 	local hopping = false
 	local function hop()
@@ -239,7 +270,7 @@ local function setupHover(button: GuiButton)
 		-- Cancel any wiggle mid-flight and glide the tilt back to rest. Sine, and a
 		-- touch slower than the tilt-out, so leaving a button never snaps.
 		wiggleSeq += 1
-		TweenService:Create(button, TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		TweenService:Create(host, TweenInfo.new(0.16, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
 			{ Rotation = originalRotation }):Play()
 	end)
 
@@ -1383,8 +1414,9 @@ function UITweenController:Start()
 		"Settings",
 
 		-- Not HUDController panels, but real UI the player clicks, and all of it was
-		-- getting the click sound and none of the motion.
-		"TutorialGui", "AdminPanel",
+		-- getting the click sound and none of the motion. "Main" is the in-match kit:
+		-- its button strip, its panels and their rows all live in that one ScreenGui.
+		"Main", "TutorialGui", "AdminPanel",
 	}) do
 		hookGui(n)
 	end

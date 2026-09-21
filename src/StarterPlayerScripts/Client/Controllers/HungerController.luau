@@ -111,7 +111,9 @@ function HungerController:Start()
 			return
 		end
 		answered = true
-		hunger.Visible = data.inRound == true
+		-- Shown as soon as the server answers rather than only in a round: RoundService
+		-- never puts anyone in a match yet, so the round gate hid the bar permanently.
+		hunger.Visible = true
 		render(data.hunger, data.max, data.starving == true)
 	end)
 

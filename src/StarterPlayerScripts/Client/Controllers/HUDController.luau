@@ -10,7 +10,7 @@
 	* Every panel's Header.ButtonExit closes it, so a panel its own controller opened
 	  can always be left.
 	* Other controllers open panels through HUDController:OpenPanel(name) / ClosePanel /
-	  CloseAllPanels / IsPanelOpen. Don't set .Visible directly.
+	  TogglePanel / CloseAllPanels / IsPanelOpen. Don't set .Visible directly.
 
 	Does NOT touch HUD.Enabled or Loading.Enabled — LoadingHandler (ReplicatedFirst) owns
 	that handoff exclusively.
@@ -171,8 +171,28 @@ function HUDController:Start()
 		openOnly(nil)
 	end
 
+	HUDController.TogglePanel = function(_, name: string): boolean
+		if isVisible(panels[name]) then
+			return HUDController:ClosePanel(name)
+		end
+		return HUDController:OpenPanel(name)
+	end
+
 	HUDController.IsPanelOpen = function(_, name: string): boolean
 		return isVisible(panels[name])
+	end
+
+	-- The in-match kit opens panels from its own button strip: a wrapper in Main.Left
+	-- named after the panel. A panel added to PANEL_NAMES gets its button wired here.
+	local main = playerGui:FindFirstChild("Main")
+	local left = main and main:FindFirstChild("Left")
+	for name in pairs(panels) do
+		local opener = left and left:FindFirstChild(name)
+		if opener then
+			connectButton(opener, function()
+				HUDController:TogglePanel(name)
+			end)
+		end
 	end
 
 	-- Every panel's Header.ButtonExit closes it: the panels are opened by their own

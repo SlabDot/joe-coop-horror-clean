@@ -11,6 +11,7 @@ local Signal = require(ReplicatedStorage.Packages.Signal)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
+local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
 local CarrySnapshot = Packet("CarrySnapshot")
 local UseItem = Packet("UseItem")
@@ -25,18 +26,23 @@ local NUMBER_KEYS: { Enum.KeyCode } = {
 }
 
 local SELECT_TWEEN = TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local LIFT_TWEEN = TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 local SELECTED_SCALE = 1.16
+local SELECTED_LIFT = 0.08
 local SELECTED_SHINE_COLOR = Color3.fromRGB(255, 214, 92)
 local SELECTED_SHINE_TRANSPARENCY = 0
+-- Same period as the decor driver's sunbursts, so a held slot drifts at the kit's pace.
+local GLINT_TWEEN = TweenInfo.new(6, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
 
 type Slot = {
 	frame: Frame,
 	icon: ImageLabel?,
+	iconHome: UDim2?,
 	amount: TextLabel?,
 	bar: Frame?,
 	filler: Frame?,
-	scale: UIScale?,
 	shine: ImageLabel?,
+	glint: Tween?,
 	shineColor: Color3,
 	shineTransparency: number,
 	selected: boolean,
@@ -105,16 +111,32 @@ local function setSelected(slot: Slot, selected: boolean)
 	end
 	slot.selected = selected
 
-	if slot.scale then
-		TweenService:Create(slot.scale, SELECT_TWEEN, {
-			Scale = if selected then SELECTED_SCALE else 1,
+	UIAnim.Hold(slot.frame, selected, SELECTED_SCALE)
+
+	local icon, home = slot.icon, slot.iconHome
+	if icon and home then
+		TweenService:Create(icon, LIFT_TWEEN, {
+			Position = if selected then home - UDim2.fromScale(0, SELECTED_LIFT) else home,
 		}):Play()
 	end
-	if slot.shine then
-		TweenService:Create(slot.shine, SELECT_TWEEN, {
+
+	local shine = slot.shine
+	if shine then
+		TweenService:Create(shine, SELECT_TWEEN, {
 			ImageColor3 = if selected then SELECTED_SHINE_COLOR else slot.shineColor,
 			ImageTransparency = if selected then SELECTED_SHINE_TRANSPARENCY else slot.shineTransparency,
 		}):Play()
+
+		if slot.glint then
+			slot.glint:Cancel()
+			slot.glint = nil
+			shine.Rotation = 0
+		end
+		if selected then
+			local glint = TweenService:Create(shine, GLINT_TWEEN, { Rotation = 360 })
+			slot.glint = glint
+			glint:Play()
+		end
 	end
 end
 
@@ -247,6 +269,8 @@ function HotbarController:Use(index: number)
 	if entry.itemId then
 		selectedItemId = entry.itemId
 		applySelection()
+		local slot = slots[index]
+		UIAnim.Pulse(slot and slot.icon)
 		UseItem:Fire({ itemId = entry.itemId })
 	end
 end
@@ -275,11 +299,12 @@ function HotbarController:Start()
 		local slot: Slot = {
 			frame = frame,
 			icon = if icon and icon:IsA("ImageLabel") then icon else nil,
+			iconHome = if icon and icon:IsA("ImageLabel") then icon.Position else nil,
 			amount = if amount and amount:IsA("TextLabel") then amount else nil,
 			bar = if bar and bar:IsA("Frame") then bar else nil,
 			filler = if filler and filler:IsA("Frame") then filler else nil,
-			scale = frame:FindFirstChildOfClass("UIScale"),
 			shine = shineLabel,
+			glint = nil,
 			shineColor = if shineLabel then shineLabel.ImageColor3 else Color3.new(1, 1, 1),
 			shineTransparency = if shineLabel then shineLabel.ImageTransparency else 0,
 			selected = false,
