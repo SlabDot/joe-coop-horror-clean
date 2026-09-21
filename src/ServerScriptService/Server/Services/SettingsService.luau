@@ -1,7 +1,7 @@
 --!strict
 --[[
 	Client setting toggles. The client fires the "ToggleSetting" packet with
-	{ setting = "Music"|"SFX"|"Screenshake"|"Heartbeat", value = boolean }. We validate the
+	{ setting = <a Shared.Config.SettingsConfig key>, value = boolean }. We validate the
 	key, then write through Loader.DataManager, which mirrors the change into
 	player.PlayerData.Settings.<key> (a BoolValue) for the client to read.
 
@@ -15,15 +15,9 @@ local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local SettingsConfig = require(ReplicatedStorage.Shared.Config.SettingsConfig)
 
 local ToggleSettingPacket = Packet("ToggleSetting", Packet.Any)
-
-local VALID_KEYS = {
-	Music = true,
-	SFX = true,
-	Screenshake = true,
-	Heartbeat = true,
-}
 
 local SettingsService = {}
 
@@ -32,7 +26,7 @@ local DataManager
 function SettingsService:SetSetting(player: Player, key: string, value: boolean?)
 	if not player or not player.Parent then return end
 	if not player:GetAttribute("DataLoaded") then return end
-	if type(key) ~= "string" or not VALID_KEYS[key] then return end
+	if type(key) ~= "string" or not SettingsConfig.Get(key) then return end
 
 	DataManager = DataManager or Loader.DataManager
 	if not DataManager then return end

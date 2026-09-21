@@ -179,8 +179,10 @@ export type Panel = {
 	         PlayerGui.<name>.Frame  { Header.ButtonExit, Content }
 	  2. HUD CENTRE (the "Swift" centre set):
 	         PlayerGui.HUD.Center.<name>  { BACKGROUND.Close, HOLDER }
+	  3. MAIN (the in-match kit):
+	         PlayerGui.Main.<name>        { Close.TextButton, ScrollingFrame }
 
-	Panels get MOVED between these two homes (Settings and DailyRewards were both
+	Panels get MOVED between these homes (Settings and DailyRewards were both
 	relocated into HUD.Center on 2026-08-24), and every consumer of this function
 	nil-guards and goes headless when it returns nil — so a move silently turned
 	those features off with only a warn to show for it. Resolving both shapes here
@@ -214,7 +216,16 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 		end
 	end
 
-	-- (3) neither yet — it may still be replicating; wait for the ScreenGui form.
+	-- (3) a plain Frame under the Main ScreenGui (the in-match kit)
+	if not frame then
+		local main = playerGui:FindFirstChild("Main") or (mayWait and playerGui:WaitForChild("Main", 5) or nil)
+		local f = main and main:FindFirstChild(name)
+		if f and f:IsA("GuiObject") then
+			gui, frame = main, f
+		end
+	end
+
+	-- (4) none yet — it may still be replicating; wait for the ScreenGui form.
 	if not frame then
 		if not mayWait then return nil end
 		gui = playerGui:WaitForChild(name, timeout or 30)
@@ -231,7 +242,7 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 		⚠️ MAKE EVERY SCROLL LIST ACTUALLY CLIP.
 
 		The imported kit ships its ScrollingFrames with ClipsDescendants = FALSE, so
-		every panel built from it inherits the fault (Store and Donations today).
+		every panel built from it inherits the fault.
 		A scroller that does not clip keeps PAINTING its cards after they
 		have scrolled out of the scroll window, so item art bleeds past the bottom of
 		the list and floats over the panel behind it. It reads like a ZIndex fault and

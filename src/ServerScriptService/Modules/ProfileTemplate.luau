@@ -1,4 +1,8 @@
 --!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local SettingsConfig = require(ReplicatedStorage.Shared.Config.SettingsConfig)
+
 -- Saved player schema. Nothing about a house or an in-progress match is saved: matches are
 -- round-based and their state dies with the round. Add keys only through the schema owner.
 
@@ -51,7 +55,7 @@ return {
 	-- Cached only; RankService recomputes the points from its sources on load.
 	RankPoints = 0,
 
-	Settings = { Music = true, SFX = true, Screenshake = true, Heartbeat = true },
+	Settings = SettingsConfig.Defaults(),
 	Tutorial = { Step = 0, Completed = false },
 
 	GamePasses = {},

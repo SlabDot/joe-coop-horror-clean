@@ -28,6 +28,7 @@ local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 
 local EffectRegistry = require(ReplicatedStorage.Shared.EffectRegistry)
+local ClientSettings = require(ReplicatedStorage.Shared.Util.ClientSettings)
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 
 require(ReplicatedStorage.Shared.PacketSync)
@@ -238,13 +239,14 @@ function EffectController:Play(effectId: string, cfOrPosition: any?, params: Par
 		local camera = Workspace.CurrentCamera
 		worldCf = camera and (camera.CFrame * CFrame.new(0, 0, -12)) or CFrame.new()
 	end
-	if effect.Burst and worldCf then
+	local visuals = ClientSettings.Get("VFX")
+	if effect.Burst and worldCf and visuals then
 		playBurst(effect.Burst, worldCf, params)
 	end
-	if effect.Confetti and worldCf then
+	if effect.Confetti and worldCf and visuals then
 		playConfetti(effect.Confetti, worldCf, params)
 	end
-	if effect.Shake and worldCf then
+	if effect.Shake and worldCf and visuals then
 		applyShake(effect.Shake, worldCf)
 	end
 end

@@ -53,6 +53,10 @@ local function isVisible(frame: Instance?): boolean
 end
 
 local function connectButton(inst: Instance?, fn: () -> ())
+	-- The in-match kit wraps its X in a Frame and keeps the GuiButton inside it.
+	if inst and not inst:IsA("GuiButton") then
+		inst = inst:FindFirstChildWhichIsA("GuiButton") or inst
+	end
 	if inst and inst:IsA("GuiButton") then
 		inst.Activated:Connect(fn)
 	elseif inst then
@@ -81,7 +85,7 @@ function HUDController:Start()
 	-- and no ButtonExit got wired, so a panel opened by anything else couldn't
 	-- be closed.
 	local PANEL_NAMES = {
-		"Settings", "Donations",
+		"Settings",
 	}
 
 	local panels: { [string]: GuiObject } = {}

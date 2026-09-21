@@ -1322,8 +1322,8 @@ function UITweenController:Start()
 		ZIndex 0 (asset 139014910721089, identical in all nine panels) with the panel's
 		own icon sitting on it at ZIndex 1. So the icon is simply the highest-ZIndex
 		ImageLabel in the header that carries an image — which skips the plate, skips
-		the `Pattern` tiling texture behind both, and skips ButtonExit/ButtonRestock/
-		ButtonGift by class, since those are ImageButtons.
+		the `Pattern` tiling texture behind both, and skips ButtonExit/ButtonRestock
+		by class, since those are ImageButtons.
 
 		The plate deliberately stays put: the icon lifting off its badge is the effect.
 	]]
@@ -1380,13 +1380,11 @@ function UITweenController:Start()
 	-- buttons get no hover/click pop. Keep the first block in step with
 	-- HUDController's PANEL_NAMES.
 	for _, n in ipairs({
-		"Settings", "Donations",
+		"Settings",
 
 		-- Not HUDController panels, but real UI the player clicks, and all of it was
-		-- getting the click sound and none of the motion. The gift picker is built at
-		-- runtime (GiftController) and the tutorial owns its own skip/next buttons —
-		-- the two an ordinary player meets in their first session.
-		"GiftPicker", "TutorialGui", "AdminPanel",
+		-- getting the click sound and none of the motion.
+		"TutorialGui", "AdminPanel",
 	}) do
 		hookGui(n)
 	end

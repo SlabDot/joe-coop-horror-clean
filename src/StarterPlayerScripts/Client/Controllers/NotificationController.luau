@@ -118,8 +118,8 @@ function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 
 		They used to live inside the HUD ScreenGui. ZIndex cannot save you there:
 		ordering between two ScreenGuis is decided by DisplayOrder, and only WITHIN one
-		does ZIndex apply. The Settings and Donations panels are their own
-		ScreenGuis at a higher DisplayOrder, so a toast fired while a shop was open —
+		does ZIndex apply. A panel that is its own ScreenGui sits at a higher
+		DisplayOrder, so a toast fired while one was open —
 		"Not enough cash!", "Coming soon!", a purchase confirmation, i.e. exactly the
 		moments a shop IS open — was painted over no matter how high its ZIndex went.
 
