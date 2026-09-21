@@ -1,5 +1,6 @@
 --!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
@@ -14,10 +15,16 @@ local HungerState = Packet("HungerState")
 local RequestHungerState = Packet("RequestHungerState")
 
 local FILL_TWEEN = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local FLASH_TWEEN = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local MOVE_TWEEN = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local FED_COLOR = Color3.fromRGB(210, 114, 0)
 local LOW_COLOR = Color3.fromRGB(178, 58, 32)
+local GAIN_COLOR = Color3.fromRGB(246, 196, 92)
 local LOW_FRACTION = 0.25
+-- The readout chases the real value instead of snapping to it, so a bite of food reads as the
+-- number climbing rather than as a jump cut.
+local COUNT_RATE = 9
+local STARVING_PULSE_GAP = 2.5
 
 local HungerController = {}
 
@@ -28,7 +35,12 @@ local valueLabel: TextLabel? = nil
 local abovePosition = UDim2.new()
 local restPosition = UDim2.new()
 local raised: boolean? = nil
+local target = 0
+local shown = 0
+local maxValue = 100
+local starvingNow = false
 local wasLow = false
+local lastStarvingPulse = 0
 local answered = false
 
 -- The authored panel holds two same-named `Number` labels: a standing hint and the readout.
@@ -62,22 +74,84 @@ local function setRaised(next: boolean, instant: boolean?)
 	TweenService:Create(bar, MOVE_TWEEN, { Position = goal }):Play()
 end
 
-local function render(hunger: number, max: number, starving: boolean)
-	local fraction = if max > 0 then math.clamp(hunger / max, 0, 1) else 0
+local function colorFor(fraction: number): Color3
+	return if starvingNow or fraction <= LOW_FRACTION then LOW_COLOR else FED_COLOR
+end
 
-	if filler then
-		TweenService:Create(filler, FILL_TWEEN, {
-			Size = UDim2.fromScale(fraction, 1),
-			BackgroundColor3 = if starving or fraction <= LOW_FRACTION then LOW_COLOR else FED_COLOR,
-		}):Play()
-	end
+local function fraction(): number
+	return if maxValue > 0 then math.clamp(shown / maxValue, 0, 1) else 0
+end
+
+local function writeLabel()
 	if valueLabel then
-		valueLabel.Text = `Hunger ({math.floor(hunger)}/{math.floor(max)})`
+		valueLabel.Text = `Hunger ({math.floor(shown + 0.5)}/{math.floor(maxValue)})`
+	end
+end
+
+local function paint(instant: boolean?)
+	if not filler then
+		return
+	end
+	local size = UDim2.fromScale(fraction(), 1)
+	local color = colorFor(fraction())
+	if instant then
+		filler.Size = size
+		filler.BackgroundColor3 = color
+		return
+	end
+	TweenService:Create(filler, FILL_TWEEN, { Size = size, BackgroundColor3 = color }):Play()
+end
+
+-- Eating is the only thing that moves this bar UP, so it gets the loudest feedback the bar has:
+-- a bright flash settling back to the fed colour, plus a pop.
+local function flashGain()
+	if filler then
+		filler.BackgroundColor3 = GAIN_COLOR
+		TweenService:Create(filler, FLASH_TWEEN, { BackgroundColor3 = colorFor(fraction()) }):Play()
+	end
+	UIAnim.Pulse(panel, 1.1)
+end
+
+local function step(delta: number)
+	if shown == target then
+		-- Starving is a state, not an event, so it gets a slow heartbeat rather than the one-shot
+		-- pulse a threshold crossing gets.
+		if starvingNow and os.clock() - lastStarvingPulse >= STARVING_PULSE_GAP then
+			lastStarvingPulse = os.clock()
+			UIAnim.Pulse(panel, 1.05)
+		end
+		return
+	end
+
+	-- Exponential chase: quick while the gap is wide, gentle as it lands, and frame-rate
+	-- independent, so a 30 fps client sees the same climb as a 144 fps one.
+	shown += (target - shown) * (1 - math.exp(-COUNT_RATE * delta))
+	if math.abs(target - shown) < 0.05 then
+		shown = target
+	end
+
+	writeLabel()
+	paint()
+end
+
+local function receive(hunger: number, max: number, starving: boolean)
+	local gained = answered and hunger > target + 0.01
+
+	target = hunger
+	maxValue = max
+	starvingNow = starving
+
+	if not answered then
+		shown = hunger
+		writeLabel()
+		paint(true)
+	elseif gained then
+		flashGain()
 	end
 
 	-- One pulse on the way into trouble, not on every tick inside it: a bar that throbs
 	-- continuously stops reading as an alert and starts reading as decoration.
-	local low = starving or fraction <= LOW_FRACTION
+	local low = starving or (if max > 0 then hunger / max else 0) <= LOW_FRACTION
 	if low and not wasLow then
 		UIAnim.Pulse(panel, if starving then 1.12 else 1.08)
 	end
@@ -120,12 +194,14 @@ function HungerController:Start()
 		if type(data) ~= "table" or type(data.hunger) ~= "number" or type(data.max) ~= "number" then
 			return
 		end
+		receive(data.hunger, data.max, data.starving == true)
 		answered = true
-		-- Shown as soon as the server answers rather than only in a round: RoundService
-		-- never puts anyone in a match yet, so the round gate hid the bar permanently.
+		-- Shown as soon as the server answers rather than only in a round: RoundService never
+		-- puts anyone in a match yet, so the round gate hid the bar permanently.
 		hunger.Visible = true
-		render(data.hunger, data.max, data.starving == true)
 	end)
+
+	RunService.RenderStepped:Connect(step)
 
 	PullRetry.Run(RequestHungerState, function()
 		return answered

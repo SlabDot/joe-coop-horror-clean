@@ -71,10 +71,6 @@ GameConfig.Stamina = {
 	SprintUnlockAt = 15,
 	-- One vault or window climb.
 	VaultCost = 15,
-	-- Below PlayerWalkSpeed, held for ExhaustedSeconds after the bar empties. The punishment
-	-- for badly managed stamina, and the moment Joe usually closes.
-	ExhaustedSpeed = 13,
-	ExhaustedSeconds = 2,
 }
 
 GameConfig.Hunger = {

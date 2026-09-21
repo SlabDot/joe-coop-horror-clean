@@ -1094,6 +1094,36 @@ function UIAnim.Pulse(obj: GuiObject?, strength: number?)
 	end)
 end
 
+local stampTokens: { [GuiObject]: number } = {}
+
+--[[
+	Land one element onto its resting scale from `from` × it — over 1 for a headline
+	that slams down, under 1 for something that grows in — after `delay` seconds.
+
+	The overshoot is the point: a result title that arrives at exactly its final size
+	reads as a label that was always there, and one that lands past it and settles
+	reads as an announcement. Sequence a screen by giving each part a later delay.
+]]
+function UIAnim.Stamp(obj: GuiObject?, from: number?, delay: number?)
+	if not (obj and obj:IsA("GuiObject")) then return end
+
+	local uiScale, base = scaleOf(obj)
+	local token = (stampTokens[obj] or 0) + 1
+	stampTokens[obj] = token
+
+	if reducedMotion then
+		uiScale.Scale = base
+		return
+	end
+
+	uiScale.Scale = base * (from or 1.5)
+	task.delay(delay or 0, function()
+		if stampTokens[obj] ~= token or not obj.Parent then return end
+		TweenService:Create(uiScale, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Scale = base }):Play()
+	end)
+end
+
 local holdTokens: { [GuiObject]: number } = {}
 
 local HOLD_SCALE = 1.16

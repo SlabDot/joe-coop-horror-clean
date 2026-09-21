@@ -1,6 +1,6 @@
 --!strict
--- Sends sprint intent. It never touches WalkSpeed: StaminaService decides whether the sprint is
--- allowed, what it costs and how fast the character actually moves.
+-- Sends sprint intent. It never touches WalkSpeed: SprintService decides whether the sprint is
+-- allowed and how fast the character actually moves. The cost is hunger, billed by HungerService.
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
