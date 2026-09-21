@@ -1,0 +1,21 @@
+--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+
+return {
+	Name = "Folding Ladder",
+	Icon = "",
+	Description = "Reaches the attic hatch and the high windows.",
+	Required = {
+		Plank = 4,
+		Scrap = 2,
+		Tape = 2,
+	},
+	Level = 2,
+	CraftSeconds = 8,
+	Use = Enums.ItemUse.Reach,
+	Target = Enums.ItemTarget.Prop,
+	Charges = 1,
+	Cooldown = 0,
+}

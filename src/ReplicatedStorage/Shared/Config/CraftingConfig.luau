@@ -1,45 +1,109 @@
 --!strict
+--[[
+	The crafting registry. Materials and recipes are one ModuleScript each, under
+	`Shared/Config/Crafting/Materials` and `Shared/Config/Crafting/Recipes`, collected here by
+	file name. The file name is the id.
 
-export type Rarity = "Common" | "Uncommon" | "Rare" | "Secret"
+	ADDING AN ITEM IS ONE FILE. Drop `Recipes/Book.luau` in and it is in the game:
+
+		--!strict
+		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+		local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+
+		return {
+			Name = "Book",
+			Icon = "rbxassetid://0",
+			Description = "Something to read.",
+			Required = { Wood = 3, Metal = 2 },
+			Level = 3,
+			CraftSeconds = 6,
+			Use = Enums.ItemUse.Reveal,
+			Target = Enums.ItemTarget.Self,
+			Charges = 1,
+			Cooldown = 0,
+		}
+
+	Nothing else changes: no list to append to, no id to keep in sync. A material file is the
+	same idea with the Material fields below.
+
+	`Level` is the recipe tier from docs/BALANCE.md §Crafting (1 is craftable in the first
+	ninety seconds, 4 is objective-critical). It is not a player level.
+
+	Both folders carry the `noload` attribute so ModuleLoader leaves them to this file — they
+	are plain data, and caching them by name would let an item shadow a real module.
+
+	`Validate()` returns every problem in the whole set; CraftingService logs them at boot.
+--]]
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 
 export type Material = {
-	id: string,
-	name: string,
-	rarity: Rarity,
-	stackSize: number,
-	model: string,
-	noise: string,
+	Name: string,
+	Icon: string,
+	Description: string,
+	Rarity: Enums.Rarity,
+	Kind: Enums.MaterialKind,
+	StackSize: number,
+	Model: string,
+	Noise: Enums.NoiseKind,
 }
 
-export type ItemUse =
-	"UnlockDoor"
-	| "DisableTrap"
-	| "Distract"
-	| "Stun"
-	| "Reach"
-	| "Reveal"
-	| "Heal"
-	| "Objective"
-
 export type Recipe = {
-	id: string,
-	name: string,
-	cost: { [string]: number },
-	craftSeconds: number,
-	use: ItemUse,
-	charges: number,
-	cooldown: number,
-	-- Recipes above this discovery tier are hidden until the player has seen one of `revealedBy`.
-	revealedBy: { string }?,
+	Name: string,
+	Icon: string,
+	Description: string,
+	Required: { [string]: number },
+	Level: number,
+	CraftSeconds: number,
+	Use: Enums.ItemUse,
+	Target: Enums.ItemTarget,
+	Charges: number,
+	Cooldown: number,
+	-- Hidden until the player has crafted one of these. Omit for a recipe known from the start.
+	RevealedBy: { string }?,
 }
 
 local CraftingConfig = {}
+
+-- Collected at require time, before anything reads them, so the registry is never half-built.
+local loadProblems: { string } = {}
+
+local function collect(folderName: string): { [string]: any }
+	local rows: { [string]: any } = {}
+
+	local root = ReplicatedStorage.Shared.Config:FindFirstChild("Crafting")
+	local folder = root and root:FindFirstChild(folderName)
+	if not folder then
+		table.insert(loadProblems, `missing folder Shared.Config.Crafting.{folderName}`)
+		return rows
+	end
+
+	for _, module in folder:GetChildren() do
+		if not module:IsA("ModuleScript") then
+			continue
+		end
+		local ok, result = pcall(require, module)
+		if not ok then
+			table.insert(loadProblems, `{folderName}.{module.Name} failed to load: {tostring(result)}`)
+			continue
+		end
+		if type(result) ~= "table" then
+			table.insert(loadProblems, `{folderName}.{module.Name} must return a table`)
+			continue
+		end
+		rows[module.Name] = result
+	end
+
+	return rows
+end
 
 -- A player carries this many material units total, and this many crafted items.
 CraftingConfig.Carry = {
 	MaterialCapacity = 12,
 	ItemCapacity = 3,
-	-- Dropping the whole stack on being downed is what makes a down cost the team something.
+	-- Dropping half the stack on being downed is what makes a down cost the team something.
 	DropFractionOnDown = 0.5,
 }
 
@@ -55,135 +119,141 @@ CraftingConfig.Spawning = {
 	},
 	-- Rare and Secret nodes are forced into rooms the room graph flags as deep, so the good
 	-- materials are never in the entry hall.
-	DeepRoomOnly = { "Rare", "Secret" },
+	DeepRoomOnly = { Enums.Rarity.Rare, Enums.Rarity.Secret },
 	-- Materials do not respawn inside a match; scarcity is what makes exploration mandatory.
 	RespawnSeconds = 0,
 	MaxRefillsPerNode = 0,
-	-- Guaranteed minimum of each rarity regardless of the weighted roll, so a round is never uncraftable.
+	-- Guaranteed minimum of each rarity regardless of the weighted roll, so a round is never
+	-- uncraftable.
 	Guaranteed = { Common = 24, Uncommon = 14, Rare = 7, Secret = 3 },
 }
 
-CraftingConfig.Materials = {
-	Scrap = { id = "Scrap", name = "Scrap Metal", rarity = "Common", stackSize = 12, model = "Scrap", noise = "Drop" },
-	Tape = { id = "Tape", name = "Duct Tape", rarity = "Common", stackSize = 8, model = "Tape", noise = "Drop" },
-	Wire = { id = "Wire", name = "Copper Wire", rarity = "Common", stackSize = 10, model = "Wire", noise = "Drop" },
-	Plank = { id = "Plank", name = "Wood Plank", rarity = "Common", stackSize = 6, model = "Plank", noise = "Drop" },
-	Battery = { id = "Battery", name = "Battery", rarity = "Uncommon", stackSize = 4, model = "Battery", noise = "Drop" },
-	Spring = { id = "Spring", name = "Spring", rarity = "Uncommon", stackSize = 6, model = "Spring", noise = "Drop" },
-	Glass = { id = "Glass", name = "Glass Shard", rarity = "Uncommon", stackSize = 6, model = "Glass", noise = "Break" },
-	Solvent = { id = "Solvent", name = "Solvent", rarity = "Uncommon", stackSize = 3, model = "Solvent", noise = "Drop" },
-	Gear = { id = "Gear", name = "Machined Gear", rarity = "Rare", stackSize = 3, model = "Gear", noise = "Drop" },
-	Circuit = { id = "Circuit", name = "Circuit Board", rarity = "Rare", stackSize = 3, model = "Circuit", noise = "Drop" },
-	Fuse = { id = "Fuse", name = "Industrial Fuse", rarity = "Rare", stackSize = 2, model = "Fuse", noise = "Drop" },
-	KeyBlank = { id = "KeyBlank", name = "Key Blank", rarity = "Secret", stackSize = 1, model = "KeyBlank", noise = "Drop" },
-} :: { [string]: Material }
+CraftingConfig.Materials = collect("Materials") :: { [string]: Material }
+CraftingConfig.Recipes = collect("Recipes") :: { [string]: Recipe }
 
--- Crafting happens anywhere, with no station: a workbench would pull the whole team into one room.
--- craftSeconds is time spent not watching for Joe, and a craft cancelled early refunds its materials. Every craft raises a "Craft" noise (JoeConfig.Hearing.Craft).
-CraftingConfig.Recipes = {
-	{
-		id = "Crowbar",
-		name = "Crowbar",
-		cost = { Scrap = 3, Tape = 1 },
-		craftSeconds = 4,
-		use = "UnlockDoor",
-		charges = 3,
-		cooldown = 2,
-	},
-	{
-		id = "Lockpick",
-		name = "Lockpick",
-		cost = { Wire = 2, Spring = 1 },
-		craftSeconds = 5,
-		use = "UnlockDoor",
-		charges = 1,
-		cooldown = 0,
-	},
-	{
-		id = "Ladder",
-		name = "Folding Ladder",
-		cost = { Plank = 4, Scrap = 2, Tape = 2 },
-		craftSeconds = 8,
-		use = "Reach",
-		charges = 1,
-		cooldown = 0,
-	},
-	{
-		id = "NoiseMaker",
-		name = "Noise Maker",
-		cost = { Scrap = 2, Battery = 1, Wire = 1 },
-		craftSeconds = 5,
-		use = "Distract",
-		charges = 2,
-		cooldown = 45,
-	},
-	{
-		id = "SmokeCan",
-		name = "Smoke Can",
-		cost = { Solvent = 1, Tape = 2, Scrap = 1 },
-		craftSeconds = 6,
-		use = "Distract",
-		charges = 1,
-		cooldown = 45,
-	},
-	{
-		id = "Taser",
-		name = "Improvised Taser",
-		cost = { Battery = 2, Wire = 3, Circuit = 1 },
-		craftSeconds = 10,
-		use = "Stun",
-		charges = 1,
-		cooldown = 30,
-		revealedBy = { "NoiseMaker" },
-	},
-	{
-		id = "Cutters",
-		name = "Wire Cutters",
-		cost = { Scrap = 2, Spring = 2, Gear = 1 },
-		craftSeconds = 7,
-		use = "DisableTrap",
-		charges = 4,
-		cooldown = 1,
-	},
-	{
-		id = "Medkit",
-		name = "Field Medkit",
-		cost = { Tape = 3, Solvent = 1, Glass = 1 },
-		craftSeconds = 7,
-		use = "Heal",
-		charges = 1,
-		cooldown = 0,
-	},
-	{
-		id = "Tracker",
-		name = "Signal Tracker",
-		cost = { Circuit = 1, Battery = 1, Wire = 2 },
-		craftSeconds = 9,
-		use = "Reveal",
-		charges = 1,
-		cooldown = 60,
-		revealedBy = { "Taser" },
-	},
-	{
-		id = "FuseCoupler",
-		name = "Fuse Coupler",
-		cost = { Fuse = 1, Gear = 1, Wire = 2 },
-		craftSeconds = 12,
-		use = "Objective",
-		charges = 1,
-		cooldown = 0,
-		revealedBy = { "Cutters" },
-	},
-	{
-		id = "MasterKey",
-		name = "Master Key",
-		cost = { KeyBlank = 1, Gear = 2, Fuse = 1 },
-		craftSeconds = 15,
-		use = "UnlockDoor",
-		charges = 99,
-		cooldown = 0,
-		revealedBy = { "FuseCoupler" },
-	},
-} :: { Recipe }
+function CraftingConfig.GetMaterial(materialId: string): Material?
+	return CraftingConfig.Materials[materialId]
+end
+
+function CraftingConfig.GetRecipe(recipeId: string): Recipe?
+	return CraftingConfig.Recipes[recipeId]
+end
+
+function CraftingConfig.MaterialsOfRarity(rarity: Enums.Rarity, kind: Enums.MaterialKind?): { string }
+	local ids = {}
+	for id, material in CraftingConfig.Materials do
+		if material.Rarity == rarity and (kind == nil or material.Kind == kind) then
+			table.insert(ids, id)
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+
+-- Recipe ids in a stable display order: by Level, then alphabetically.
+function CraftingConfig.RecipeIds(): { string }
+	local ids = {}
+	for id in CraftingConfig.Recipes do
+		table.insert(ids, id)
+	end
+	table.sort(ids, function(a, b)
+		local ra, rb = CraftingConfig.Recipes[a], CraftingConfig.Recipes[b]
+		if ra.Level ~= rb.Level then
+			return ra.Level < rb.Level
+		end
+		return a < b
+	end)
+	return ids
+end
+
+local MATERIAL_FIELDS = { "Name", "Icon", "Description", "Rarity", "Kind", "StackSize", "Model", "Noise" }
+local RECIPE_FIELDS =
+	{ "Name", "Icon", "Description", "Required", "Level", "CraftSeconds", "Use", "Target", "Charges", "Cooldown" }
+
+local function missingFields(row: any, fields: { string }, label: string, problems: { string })
+	for _, field in fields do
+		if row[field] == nil then
+			table.insert(problems, `{label} is missing required field {field}`)
+		end
+	end
+end
+
+-- Every problem code can detect: a file that failed to load, a missing field, a bad enum
+-- value, a cost naming a material that does not exist, or a reveal that can never happen.
+function CraftingConfig.Validate(): { string }
+	local problems: { string } = table.clone(loadProblems)
+
+	if not next(CraftingConfig.Materials) then
+		table.insert(problems, "no material modules found")
+	end
+	if not next(CraftingConfig.Recipes) then
+		table.insert(problems, "no recipe modules found")
+	end
+
+	for id, material in CraftingConfig.Materials do
+		missingFields(material, MATERIAL_FIELDS, `material '{id}'`, problems)
+
+		local rarityProblem = Enums.Problem(Enums.Rarity, material.Rarity, `material '{id}' Rarity`)
+		if rarityProblem then
+			table.insert(problems, rarityProblem)
+		end
+		local kindProblem = Enums.Problem(Enums.MaterialKind, material.Kind, `material '{id}' Kind`)
+		if kindProblem then
+			table.insert(problems, kindProblem)
+		end
+		local noiseProblem = Enums.Problem(Enums.NoiseKind, material.Noise, `material '{id}' Noise`)
+		if noiseProblem then
+			table.insert(problems, noiseProblem)
+		end
+		if type(material.StackSize) == "number" and material.StackSize < 1 then
+			table.insert(problems, `material '{id}' has StackSize {material.StackSize}`)
+		end
+	end
+
+	for id, recipe in CraftingConfig.Recipes do
+		missingFields(recipe, RECIPE_FIELDS, `recipe '{id}'`, problems)
+
+		local useProblem = Enums.Problem(Enums.ItemUse, recipe.Use, `recipe '{id}' Use`)
+		if useProblem then
+			table.insert(problems, useProblem)
+		end
+		local targetProblem = Enums.Problem(Enums.ItemTarget, recipe.Target, `recipe '{id}' Target`)
+		if targetProblem then
+			table.insert(problems, targetProblem)
+		end
+
+		if type(recipe.Required) ~= "table" or not next(recipe.Required) then
+			table.insert(problems, `recipe '{id}' has no Required materials`)
+		else
+			for materialId, amount in recipe.Required do
+				if not CraftingConfig.Materials[materialId] then
+					table.insert(problems, `recipe '{id}' requires unknown material '{materialId}'`)
+				elseif amount < 1 then
+					table.insert(problems, `recipe '{id}' requires {amount} of '{materialId}'`)
+				elseif amount > CraftingConfig.Carry.MaterialCapacity then
+					table.insert(
+						problems,
+						`recipe '{id}' requires {amount} '{materialId}', over the carry capacity of {CraftingConfig.Carry.MaterialCapacity}`
+					)
+				end
+			end
+		end
+
+		if type(recipe.Charges) == "number" and recipe.Charges < 1 then
+			table.insert(problems, `recipe '{id}' has Charges {recipe.Charges}`)
+		end
+
+		local revealedBy: { string } = recipe.RevealedBy or {}
+		for _, requiredId in revealedBy do
+			if not CraftingConfig.Recipes[requiredId] then
+				table.insert(problems, `recipe '{id}' is revealed by unknown recipe '{requiredId}'`)
+			elseif requiredId == id then
+				table.insert(problems, `recipe '{id}' reveals itself and can never be crafted`)
+			end
+		end
+	end
+
+	return problems
+end
 
 return CraftingConfig

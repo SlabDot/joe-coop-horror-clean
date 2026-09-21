@@ -8,6 +8,7 @@ require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local PacketGuard = require(ServerScriptService.Modules.PacketGuard)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
+local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
@@ -20,9 +21,8 @@ local CraftItem = Packet("CraftItem")
 local CraftResult = Packet("CraftResult")
 local RecipeDiscovered = Packet("RecipeDiscovered")
 
-local CRAFT_NOISE: any = "Craft"
-
 type ActiveCraft = {
+	recipeId: string,
 	recipe: CraftingConfig.Recipe,
 	timer: TimerKit.Timer,
 	position: Vector3,
@@ -31,17 +31,17 @@ type ActiveCraft = {
 local CraftingService = {}
 
 local log = Log.new("CraftingService")
-local recipesById: { [string]: CraftingConfig.Recipe } = {}
 local crafting: { [Player]: ActiveCraft } = {}
 
 local function reject(player: Player, recipeId: string, reason: string)
 	CraftResult:FireClient(player, { recipeId = recipeId, ok = false, reason = reason })
 end
 
--- A recipe with no `revealedBy` is known from the start; the rest stay hidden until the
--- player has crafted one of the recipes that reveals them. Discovery is per account.
+-- A recipe with no RevealedBy is known from the start; the rest stay hidden until the player
+-- has crafted one of the recipes that reveals them. Discovery is per account, not per round.
 local function isDiscovered(player: Player, recipe: CraftingConfig.Recipe): boolean
-	if not recipe.revealedBy or #recipe.revealedBy == 0 then
+	local revealedBy = recipe.RevealedBy
+	if not revealedBy or #revealedBy == 0 then
 		return true
 	end
 	if not PlayerProfile.IsLoaded(player) then
@@ -49,7 +49,7 @@ local function isDiscovered(player: Player, recipe: CraftingConfig.Recipe): bool
 	end
 
 	local DataManager = Loader.DataManager
-	for _, requiredId in recipe.revealedBy do
+	for _, requiredId in revealedBy do
 		if DataManager:GetValue(player, `DiscoveredRecipes.{requiredId}`) == true then
 			return true
 		end
@@ -70,9 +70,9 @@ local function markDiscovered(player: Player, recipeId: string)
 
 	-- Crafting X is what reveals everything gated behind X, so tell the client about each one
 	-- it can now see rather than making it re-derive the graph.
-	for _, recipe in CraftingConfig.Recipes do
-		if recipe.revealedBy and table.find(recipe.revealedBy, recipeId) then
-			RecipeDiscovered:FireClient(player, { recipeId = recipe.id })
+	for id, recipe in CraftingConfig.Recipes do
+		if recipe.RevealedBy and table.find(recipe.RevealedBy, recipeId) then
+			RecipeDiscovered:FireClient(player, { recipeId = id })
 		end
 	end
 end
@@ -82,26 +82,31 @@ local function snapshotFor(player: Player): { [string]: any }
 	local active = crafting[player]
 	local rows = {}
 
-	for _, recipe in CraftingConfig.Recipes do
+	for _, recipeId in CraftingConfig.RecipeIds() do
+		local recipe = CraftingConfig.Recipes[recipeId]
 		if not isDiscovered(player, recipe) then
 			continue
 		end
 		table.insert(rows, {
-			id = recipe.id,
-			name = recipe.name,
-			cost = recipe.cost,
-			craftSeconds = recipe.craftSeconds,
-			charges = recipe.charges,
-			craftable = InventoryService:HasMaterials(player, recipe.cost)
+			id = recipeId,
+			name = recipe.Name,
+			icon = recipe.Icon,
+			description = recipe.Description,
+			level = recipe.Level,
+			required = recipe.Required,
+			craftSeconds = recipe.CraftSeconds,
+			charges = recipe.Charges,
+			use = recipe.Use,
+			craftable = InventoryService:HasMaterials(player, recipe.Required)
 				and InventoryService:HasItemSpace(player),
-			missing = InventoryService:MissingFor(player, recipe.cost),
+			missing = InventoryService:MissingFor(player, recipe.Required),
 		})
 	end
 
 	return {
 		recipes = rows,
 		active = if active
-			then { recipeId = active.recipe.id, startedAt = active.timer.startedAt, duration = active.timer.duration }
+			then { recipeId = active.recipeId, startedAt = active.timer.startedAt, duration = active.timer.duration }
 			else nil,
 	}
 end
@@ -113,9 +118,9 @@ local function push(player: Player)
 end
 
 local function raiseCraftNoise(player: Player, position: Vector3)
-	local profile = JoeConfig.Hearing.Craft
+	local profile = JoeConfig.Hearing[Enums.NoiseKind.Craft]
 	if profile then
-		GameEvents.NoiseEmitted:Fire(player, CRAFT_NOISE, position, profile.loudness)
+		GameEvents.NoiseEmitted:Fire(player, Enums.NoiseKind.Craft :: any, position, profile.loudness)
 	end
 end
 
@@ -128,9 +133,9 @@ function CraftingService:Cancel(player: Player, reason: string)
 	end
 
 	crafting[player] = nil
-	Loader.InventoryService:RefundMaterials(player, active.recipe.cost)
+	Loader.InventoryService:RefundMaterials(player, active.recipe.Required)
 	if player.Parent then
-		reject(player, active.recipe.id, reason)
+		reject(player, active.recipeId, reason)
 		push(player)
 	end
 end
@@ -147,22 +152,22 @@ function CraftingService:_complete(player: Player)
 	crafting[player] = nil
 
 	local InventoryService = Loader.InventoryService
-	if not InventoryService:AddItem(player, active.recipe.id, active.recipe.charges) then
+	if not InventoryService:AddItem(player, active.recipeId, active.recipe.Charges) then
 		-- The player filled their item slots while the craft was running; the materials go
 		-- back rather than vanishing with the item.
-		InventoryService:RefundMaterials(player, active.recipe.cost)
-		reject(player, active.recipe.id, "NoItemSpace")
+		InventoryService:RefundMaterials(player, active.recipe.Required)
+		reject(player, active.recipeId, "NoItemSpace")
 		push(player)
 		return
 	end
 
-	markDiscovered(player, active.recipe.id)
-	CraftResult:FireClient(player, { recipeId = active.recipe.id, ok = true })
+	markDiscovered(player, active.recipeId)
+	CraftResult:FireClient(player, { recipeId = active.recipeId, ok = true })
 	push(player)
 
 	raiseCraftNoise(player, active.position)
-	GameEvents.ObjectCrafted:Fire(player, active.recipe.id)
-	log:Debug("%s crafted %s", player.Name, active.recipe.id)
+	GameEvents.ObjectCrafted:Fire(player, active.recipeId)
+	log:Debug("%s crafted %s", player.Name, active.recipeId)
 end
 
 function CraftingService:Begin(player: Player, recipeId: string): boolean
@@ -176,7 +181,7 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 		return false
 	end
 
-	local recipe = recipesById[recipeId]
+	local recipe = CraftingConfig.GetRecipe(recipeId)
 	if not recipe then
 		reject(player, recipeId, "UnknownRecipe")
 		return false
@@ -191,7 +196,7 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 		reject(player, recipeId, "NoItemSpace")
 		return false
 	end
-	if not InventoryService:SpendMaterials(player, recipe.cost) then
+	if not InventoryService:SpendMaterials(player, recipe.Required) then
 		reject(player, recipeId, "MissingMaterials")
 		return false
 	end
@@ -201,8 +206,9 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 	local position = if root and root:IsA("BasePart") then root.Position else Vector3.zero
 
 	crafting[player] = {
+		recipeId = recipeId,
 		recipe = recipe,
-		timer = TimerKit.Start(recipe.craftSeconds),
+		timer = TimerKit.Start(recipe.CraftSeconds),
 		position = position,
 	}
 	push(player)
@@ -222,30 +228,11 @@ function CraftingService:_tick()
 	end
 end
 
-function CraftingService:Init()
-	for _, recipe in CraftingConfig.Recipes do
-		if recipesById[recipe.id] then
-			log:Warn("duplicate recipe id '%s' in CraftingConfig", recipe.id)
-			continue
-		end
-		recipesById[recipe.id] = recipe
-	end
-end
+function CraftingService:Init() end
 
 function CraftingService:Start()
-	for _, recipe in CraftingConfig.Recipes do
-		for materialId in recipe.cost do
-			if not CraftingConfig.Materials[materialId] then
-				log:Warn("recipe '%s' costs unknown material '%s'", recipe.id, materialId)
-			end
-		end
-		if recipe.revealedBy then
-			for _, requiredId in recipe.revealedBy do
-				if not recipesById[requiredId] then
-					log:Warn("recipe '%s' is revealed by unknown recipe '%s'", recipe.id, requiredId)
-				end
-			end
-		end
+	for _, problem in CraftingConfig.Validate() do
+		log:Warn("CraftingConfig: %s", problem)
 	end
 
 	PacketGuard.connect(RequestCrafting, "RequestCrafting", 1, function(player)

@@ -88,7 +88,7 @@ function InventoryService:RoomFor(player: Player, materialId: string): number
 	if not material then
 		return 0
 	end
-	local stackRoom = math.max(0, material.stackSize - self:MaterialCount(player, materialId))
+	local stackRoom = math.max(0, material.StackSize - self:MaterialCount(player, materialId))
 	return math.min(stackRoom, self:FreeMaterialSpace(player))
 end
 

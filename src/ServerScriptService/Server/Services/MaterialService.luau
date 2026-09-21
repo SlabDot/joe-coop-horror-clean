@@ -39,17 +39,6 @@ local log = Log.new("MaterialService")
 local nodes: { [string]: Node } = {}
 local warnedModel: { [string]: boolean } = {}
 
-local function materialsOfRarity(rarity: string): { string }
-	local ids = {}
-	for id, material in CraftingConfig.Materials do
-		if material.rarity == rarity then
-			table.insert(ids, id)
-		end
-	end
-	table.sort(ids)
-	return ids
-end
-
 -- A node is "deep" when its room is more than one hop from the entry hall; Rare and Secret
 -- materials are forced into those rooms so the good loot is never in the first room.
 local function isDeepRoom(roomId: string?): boolean
@@ -75,22 +64,22 @@ local function roomIdOf(part: BasePart): string?
 end
 
 local function assetFor(materialId: string): Model?
-	local material = CraftingConfig.Materials[materialId]
+	local material = CraftingConfig.GetMaterial(materialId)
 	if not material then
 		return nil
 	end
 
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
 	local folder = assets and assets:FindFirstChild(ASSET_FOLDER)
-	local template = folder and folder:FindFirstChild(material.model)
+	local template = folder and folder:FindFirstChild(material.Model)
 	if template and template:IsA("Model") then
 		return template
 	end
 
-	if not warnedModel[material.model] then
-		warnedModel[material.model] = true
+	if not warnedModel[material.Model] then
+		warnedModel[material.Model] = true
 		log:Warn("no model '%s' in ReplicatedStorage.Assets.%s; '%s' spawns without a visual",
-			material.model, ASSET_FOLDER, materialId)
+			material.Model, ASSET_FOLDER, materialId)
 	end
 	return nil
 end
@@ -194,7 +183,7 @@ function MaterialService:Populate()
 
 	for rarity, guaranteed in CraftingConfig.Spawning.Guaranteed do
 		local group = byRarity[rarity]
-		local ids = materialsOfRarity(rarity)
+		local ids = CraftingConfig.MaterialsOfRarity(rarity :: any)
 		if not group or #ids == 0 then
 			log:Warn("no %s spawn points in the house", rarity)
 			continue
@@ -264,11 +253,11 @@ function MaterialService:Start()
 		broadcast()
 
 		local material = CraftingConfig.Materials[node.materialId]
-		local profile = JoeConfig.Hearing[material.noise]
+		local profile = JoeConfig.Hearing[material.Noise]
 		if profile then
-			GameEvents.NoiseEmitted:Fire(player, material.noise :: any, node.part.Position, profile.loudness)
+			GameEvents.NoiseEmitted:Fire(player, material.Noise :: any, node.part.Position, profile.loudness)
 		end
-		GameEvents.MaterialCollected:Fire(player, node.materialId, material.rarity :: any)
+		GameEvents.MaterialCollected:Fire(player, node.materialId, material.Rarity :: any)
 	end)
 
 	GameEvents.RoundStarted:Connect(function()
