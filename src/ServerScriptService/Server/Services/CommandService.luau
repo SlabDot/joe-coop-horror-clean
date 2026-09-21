@@ -10,6 +10,8 @@
 		/currency <n>               add n currency
 		/setcurrency <n>            set currency to exactly n
 		/resettutorial              wipe tutorial progress & replay it from step 1
+		/results [kind] [secs]      fake an end-of-round screen at yourself: caught (default),
+		                            escaped, team, timeup, or "off" to close it early
 		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
 		                            No args = you; a name = that player; "all confirm"
 		                            = everyone in the server. Alias: /wipe
@@ -29,11 +31,15 @@ local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
+local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 
 local NotifyPacket = Packet("Notify", Packet.Any)
 -- Commands arrive over a packet because this game uses TextChatService, where
 -- Player.Chatted does not fire server-side. A client controller relays "/" chat.
 local AdminCommandPacket = Packet("AdminCommand", Packet.Any)
+local RoundStatePacket = Packet("RoundState")
+local RoundResultPacket = Packet("RoundResult")
 
 local ADMINS = GameConfig.Admins or {}
 
@@ -66,7 +72,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /results [kind], /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -194,6 +200,63 @@ handlers["reset"] = doReset
 -- Same command, the other word for it. Muscle memory says "wipe" at least as often
 -- as "reset", and a dev command you cannot remember the name of is a dead command.
 handlers["wipe"] = doReset
+
+--[[
+	/results — drive the end-of-round screen without playing a round out.
+
+	The screen is fed by RoundResult plus the Ending phase of RoundState, so this sends
+	that pair to the CALLER only. A real round's next broadcast overwrites whatever this
+	left behind, which is why it is safe to fire mid-match.
+]]
+local RESULT_KINDS: { [string]: { outcome: string, status: string } } = {
+	caught = { outcome = "Caught", status = "Caught" },
+	escaped = { outcome = "Escaped", status = "Escaped" },
+	team = { outcome = "Escaped", status = "Caught" },
+	timeup = { outcome = "TimeUp", status = "Alive" },
+}
+
+local function sendPhase(player: Player, phase: string, duration: number)
+	RoundStatePacket:FireClient(player, {
+		phase = phase,
+		startedAt = TimerKit.Now(),
+		duration = duration,
+		matchId = -1,
+		players = {},
+	})
+end
+
+handlers["results"] = function(player, args)
+	local kind = (args[1] or "caught"):lower()
+	if kind == "off" then
+		sendPhase(player, "Lobby", 0)
+		reply(player, "Results screen closed", "success")
+		return
+	end
+
+	local result = RESULT_KINDS[kind]
+	if not result then
+		reply(player, "Usage: /results [caught|escaped|team|timeup|off] [seconds]", "error")
+		return
+	end
+
+	local seconds = tonumber(args[2]) or RoundConfig.Phases.Ending
+	seconds = math.clamp(seconds, 1, 300)
+
+	sendPhase(player, "Ending", seconds)
+	RoundResultPacket:FireClient(player, {
+		outcome = result.outcome,
+		status = result.status,
+		matchId = -1,
+		secondsLeft = 0,
+	})
+	reply(player, ("Results: %s for %ds"):format(kind, seconds), "success")
+
+	task.delay(seconds + 0.5, function()
+		if player.Parent then
+			sendPhase(player, "Lobby", 0)
+		end
+	end)
+end
 
 handlers["resettutorial"] = function(player)
 	local TS = Loader.TutorialService
