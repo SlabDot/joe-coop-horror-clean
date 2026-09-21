@@ -124,4 +124,8 @@ Packet("RequestHideState", Packet.Any) -- client -> server {}
 Packet("HungerState", Packet.Any) -- server -> client { hunger, max, starving, canSprint, inRound }
 Packet("RequestHungerState", Packet.Any) -- client -> server {}
 
+Packet("StaminaState", Packet.Any) -- server -> client { stamina, max, sprinting, exhausted, canSprint }
+Packet("SprintIntent", Packet.Any) -- client -> server { sprinting }
+Packet("RequestStaminaState", Packet.Any) -- client -> server {}
+
 return {}

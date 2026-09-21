@@ -82,10 +82,9 @@ local function applyStarving(player: Player)
 	end
 	starving[player] = nowStarving
 
-	local humanoid = humanoidOf(player)
-	if humanoid then
-		local base = GameConfig.Movement.PlayerWalkSpeed
-		humanoid.WalkSpeed = if nowStarving then base * settings.StarvingWalkSpeedMultiplier else base
+	local SprintService = Loader.SprintService
+	if SprintService then
+		SprintService:Refresh(player)
 	end
 	log:Debug("%s is %s", player.Name, if nowStarving then "starving" else "no longer starving")
 end
@@ -131,9 +130,9 @@ function HungerService:Reset(player: Player)
 	hunger[player] = config().StartAt
 	if starving[player] then
 		starving[player] = false
-		local humanoid = humanoidOf(player)
-		if humanoid then
-			humanoid.WalkSpeed = GameConfig.Movement.PlayerWalkSpeed
+		local SprintService = Loader.SprintService
+		if SprintService then
+			SprintService:Refresh(player)
 		end
 	end
 	push(player, true)
@@ -145,8 +144,8 @@ function HungerService:ResetAll()
 	end
 end
 
--- Drain scales with how fast the character is actually moving rather than a sprint flag, so a
--- sprint system raising WalkSpeed makes players hungrier without this service knowing about it.
+-- Drain scales with how fast the character is actually moving rather than a sprint flag, so
+-- SprintService raising WalkSpeed makes players hungrier without this service knowing about it.
 function HungerService:_multiplierFor(humanoid: Humanoid): number
 	local settings = config()
 	local root = humanoid.RootPart
@@ -188,17 +187,8 @@ function HungerService:Start()
 		push(player, true)
 	end)
 
-	-- A fresh character comes back at the stock WalkSpeed, so a starving player who respawns
-	-- has to have the penalty put back on.
 	Players.PlayerAdded:Connect(function(player)
-		player.CharacterAdded:Connect(function(character)
-			local humanoid = character:WaitForChild("Humanoid", 10)
-			if not humanoid or not humanoid:IsA("Humanoid") then
-				return
-			end
-			if starving[player] then
-				humanoid.WalkSpeed = GameConfig.Movement.PlayerWalkSpeed * config().StarvingWalkSpeedMultiplier
-			end
+		player.CharacterAdded:Connect(function()
 			push(player, true)
 		end)
 	end)

@@ -520,6 +520,9 @@ function Controller.HandleTVEvent(self: any, generation: number): string?
 end
 
 function Controller.HandleCarEvent(self: any, generation: number): string?
+	if not Config.CarEventEnabled then
+		return self:IsActive("carEvent", generation) and "idle" or nil
+	end
 	local succeeded, failure = xpcall(function()
 		CarEvent.Run(self.context, function()
 			return self:IsActive("carEvent", generation)

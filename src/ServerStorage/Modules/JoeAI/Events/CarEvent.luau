@@ -346,6 +346,18 @@ local function playDoorSounds(isActive: () -> boolean, closeDelay: number)
 	end)
 end
 
+-- The garage door lives with the interior room folders, not in the car event folder, and is
+-- named for a human rather than for this lookup. Resolve it by search so a re-parent or a
+-- rename does not take the whole event down with it.
+local function resolveGarageHinge(data: Instance): BasePart
+	local door = data:FindFirstChild("garage_door")
+		or workspace:FindFirstChild("garage_door", true)
+		or workspace:FindFirstChild("Garage Door", true)
+	local hinge = door and door:FindFirstChild("HINGE")
+	assert(hinge and hinge:IsA("BasePart"), "Joe garage hinge missing")
+	return hinge
+end
+
 -- // Public Methods
 
 function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
@@ -361,7 +373,7 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 	local exitPoint = car.exit_point
 	local pathFolder = data.path
 	local stagePoint = data.stage2point
-	local garageHinge = data.garage_door.HINGE
+	local garageHinge = resolveGarageHinge(data)
 	assert(car:IsA("Model"), "Joe car model missing")
 	assert(carPart:IsA("BasePart"), "Joe car main part missing")
 	assert(simulationPart:IsA("BasePart"), "Joe car simulation part missing")
