@@ -77,6 +77,12 @@ function Maps.PowerPlant(): Instance?
 	return resolve("PowerPlant")
 end
 
+-- The dressed interior the house props live in. Not in REQUIRED_PATHS: WORLD.md describes the
+-- house by floor, and the prop shell is authored separately from it.
+function Maps.Interior(): Instance?
+	return resolve("Interior")
+end
+
 function Maps.Floors(): Instance?
 	return resolve("House/Floors")
 end

@@ -265,6 +265,18 @@ function CraftedItemService:Start()
 		return true
 	end)
 
+	-- A full player is rejected rather than fed nothing, so the charge is never burnt for zero.
+	self:DefineUse(Enums.ItemUse.Eat, function(player, context)
+		local HungerService = Loader.HungerService
+		if not HungerService then
+			return notImplemented("HungerService")(player, context)
+		end
+		if HungerService:Feed(player, context.recipe.Nutrition or 0) <= 0 then
+			return false, "NotHungry"
+		end
+		return true
+	end)
+
 	-- Reveal is display-only: the client draws it from the state the server already sends.
 	self:DefineUse(Enums.ItemUse.Reveal, function()
 		return true

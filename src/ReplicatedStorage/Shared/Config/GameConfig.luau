@@ -73,6 +73,31 @@ GameConfig.Stamina = {
 	VaultCost = 15,
 }
 
+GameConfig.Hunger = {
+	-- The authored StarterGui.Main.Hunger copy reads "Hunger (0/100)"; changing Max means
+	-- retouching that label in Studio.
+	Max = 100,
+	StartAt = 100,
+	-- Empties a full bar in about five minutes of walking, two of sprinting.
+	DrainPerSecond = 0.33,
+	-- Drain is scaled by how fast the character is actually moving, so a future sprint system
+	-- makes players hungrier without this service knowing about it.
+	SprintMultiplier = 2.5,
+	IdleMultiplier = 0.5,
+	-- At zero a player cannot sprint and walks at this fraction of PlayerWalkSpeed.
+	StarvingWalkSpeedMultiplier = 0.6,
+	-- Hunger needed before sprinting unlocks again after hitting zero.
+	SprintUnlockAt = 10,
+	TickSeconds = 0.5,
+	Food = {
+		-- Food props are authored in the house; a round arms this many of them at random, so
+		-- the same pantry is not a guaranteed meal every match.
+		MaxPickups = 24,
+		PickupHoldSeconds = 0.4,
+		PromptDistance = 10,
+	},
+}
+
 GameConfig.Interaction = {
 	-- Max studs between a player and a prop for any interact/sabotage/pickup intent to count.
 	Reach = 12,

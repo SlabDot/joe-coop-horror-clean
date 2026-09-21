@@ -16,6 +16,7 @@ export type ItemUse =
 	| "Reveal"
 	| "Heal"
 	| "Objective"
+	| "Eat"
 export type NoiseKind = "Footstep" | "Sprint" | "Door" | "Drop" | "Throw" | "Break" | "Craft" | "Scripted"
 export type ItemTarget = "Self" | "Door" | "Prop" | "Joe" | "Player" | "None"
 
@@ -45,6 +46,7 @@ Enums.ItemUse = table.freeze({
 	Reveal = "Reveal" :: ItemUse,
 	Heal = "Heal" :: ItemUse,
 	Objective = "Objective" :: ItemUse,
+	Eat = "Eat" :: ItemUse,
 })
 
 Enums.NoiseKind = table.freeze({

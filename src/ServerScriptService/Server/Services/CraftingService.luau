@@ -21,11 +21,14 @@ local CraftItem = Packet("CraftItem")
 local CraftResult = Packet("CraftResult")
 local RecipeDiscovered = Packet("RecipeDiscovered")
 
+type CarriedItem = { itemId: string, charges: number }
+
 type ActiveCraft = {
 	recipeId: string,
 	recipe: CraftingConfig.Recipe,
 	timer: TimerKit.Timer,
 	position: Vector3,
+	spentItems: { CarriedItem },
 }
 
 local CraftingService = {}
@@ -82,7 +85,7 @@ local function snapshotFor(player: Player): { [string]: any }
 	local active = crafting[player]
 	local rows = {}
 
-	for _, recipeId in CraftingConfig.RecipeIds() do
+	for _, recipeId in CraftingConfig.CraftableIds() do
 		local recipe = CraftingConfig.Recipes[recipeId]
 		if not isDiscovered(player, recipe) then
 			continue
@@ -94,12 +97,15 @@ local function snapshotFor(player: Player): { [string]: any }
 			description = recipe.Description,
 			level = recipe.Level,
 			required = recipe.Required,
+			requiredItems = recipe.RequiredItems,
 			craftSeconds = recipe.CraftSeconds,
 			charges = recipe.Charges,
 			use = recipe.Use,
 			craftable = InventoryService:HasMaterials(player, recipe.Required)
+				and InventoryService:HasItems(player, recipe.RequiredItems or {})
 				and InventoryService:HasItemSpace(player),
 			missing = InventoryService:MissingFor(player, recipe.Required),
+			missingItems = InventoryService:MissingItemsFor(player, recipe.RequiredItems or {}),
 		})
 	end
 
@@ -134,6 +140,7 @@ function CraftingService:Cancel(player: Player, reason: string)
 
 	crafting[player] = nil
 	Loader.InventoryService:RefundMaterials(player, active.recipe.Required)
+	Loader.InventoryService:RestoreItems(player, active.spentItems)
 	if player.Parent then
 		reject(player, active.recipeId, reason)
 		push(player)
@@ -153,9 +160,10 @@ function CraftingService:_complete(player: Player)
 
 	local InventoryService = Loader.InventoryService
 	if not InventoryService:AddItem(player, active.recipeId, active.recipe.Charges) then
-		-- The player filled their item slots while the craft was running; the materials go
-		-- back rather than vanishing with the item.
+		-- The player filled their item slots while the craft was running; the cost goes back
+		-- rather than vanishing with the item.
 		InventoryService:RefundMaterials(player, active.recipe.Required)
+		InventoryService:RestoreItems(player, active.spentItems)
 		reject(player, active.recipeId, "NoItemSpace")
 		push(player)
 		return
@@ -191,13 +199,31 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 		return false
 	end
 
+	local requiredItems = recipe.RequiredItems or {}
+	local itemsSpent = 0
+	for _, amount in requiredItems do
+		itemsSpent += amount
+	end
+
 	local InventoryService = Loader.InventoryService
-	if not InventoryService:HasItemSpace(player) then
+	-- A recipe that eats carried items frees its own slots, so the space check runs against
+	-- what the pack will hold once the cost is paid.
+	if InventoryService:ItemCount(player) - itemsSpent >= CraftingConfig.Carry.ItemCapacity then
 		reject(player, recipeId, "NoItemSpace")
+		return false
+	end
+	if not InventoryService:HasItems(player, requiredItems) then
+		reject(player, recipeId, "MissingItems")
 		return false
 	end
 	if not InventoryService:SpendMaterials(player, recipe.Required) then
 		reject(player, recipeId, "MissingMaterials")
+		return false
+	end
+	local spentItems = InventoryService:SpendItems(player, requiredItems)
+	if not spentItems then
+		InventoryService:RefundMaterials(player, recipe.Required)
+		reject(player, recipeId, "MissingItems")
 		return false
 	end
 
@@ -210,6 +236,7 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 		recipe = recipe,
 		timer = TimerKit.Start(recipe.CraftSeconds),
 		position = position,
+		spentItems = spentItems,
 	}
 	push(player)
 	raiseCraftNoise(player, position)

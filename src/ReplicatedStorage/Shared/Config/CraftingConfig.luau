@@ -63,6 +63,13 @@ export type Recipe = {
 	Cooldown: number,
 	-- Hidden until the player has crafted one of these. Omit for a recipe known from the start.
 	RevealedBy: { string }?,
+	-- Carried items this recipe consumes alongside Required materials, by item id.
+	RequiredItems: { [string]: number }?,
+	-- Hunger restored per charge. Required for Use = Eat and ignored for everything else.
+	Nutrition: number?,
+	-- True for an item picked up in the house rather than crafted. A found row needs no
+	-- Required and never appears in the craft menu.
+	Found: boolean?,
 }
 
 local CraftingConfig = {}
@@ -166,6 +173,17 @@ function CraftingConfig.RecipeIds(): { string }
 	return ids
 end
 
+-- Recipes the craft menu offers: everything that is not simply found in the house.
+function CraftingConfig.CraftableIds(): { string }
+	local ids = {}
+	for _, id in CraftingConfig.RecipeIds() do
+		if not CraftingConfig.Recipes[id].Found then
+			table.insert(ids, id)
+		end
+	end
+	return ids
+end
+
 local MATERIAL_FIELDS = { "Name", "Icon", "Description", "Rarity", "Kind", "StackSize", "Model", "Noise" }
 local RECIPE_FIELDS =
 	{ "Name", "Icon", "Description", "Required", "Level", "CraftSeconds", "Use", "Target", "Charges", "Cooldown" }
@@ -222,8 +240,11 @@ function CraftingConfig.Validate(): { string }
 			table.insert(problems, targetProblem)
 		end
 
-		if type(recipe.Required) ~= "table" or not next(recipe.Required) then
-			table.insert(problems, `recipe '{id}' has no Required materials`)
+		local requiredItems: { [string]: number } = recipe.RequiredItems or {}
+		if type(recipe.Required) ~= "table" then
+			table.insert(problems, `recipe '{id}' has no Required table`)
+		elseif not next(recipe.Required) and not next(requiredItems) and not recipe.Found then
+			table.insert(problems, `recipe '{id}' has no Required materials and no RequiredItems`)
 		else
 			for materialId, amount in recipe.Required do
 				if not CraftingConfig.Materials[materialId] then
@@ -237,6 +258,25 @@ function CraftingConfig.Validate(): { string }
 					)
 				end
 			end
+		end
+
+		for itemId, amount in requiredItems do
+			if not CraftingConfig.Recipes[itemId] then
+				table.insert(problems, `recipe '{id}' requires unknown item '{itemId}'`)
+			elseif itemId == id then
+				table.insert(problems, `recipe '{id}' requires itself`)
+			elseif amount < 1 then
+				table.insert(problems, `recipe '{id}' requires {amount} of item '{itemId}'`)
+			elseif amount > CraftingConfig.Carry.ItemCapacity then
+				table.insert(
+					problems,
+					`recipe '{id}' requires {amount} '{itemId}', over the item capacity of {CraftingConfig.Carry.ItemCapacity}`
+				)
+			end
+		end
+
+		if recipe.Use == Enums.ItemUse.Eat and not (type(recipe.Nutrition) == "number" and recipe.Nutrition > 0) then
+			table.insert(problems, `recipe '{id}' is eaten but has Nutrition {tostring(recipe.Nutrition)}`)
 		end
 
 		if type(recipe.Charges) == "number" and recipe.Charges < 1 then
