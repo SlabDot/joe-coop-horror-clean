@@ -24,9 +24,11 @@ type Recipe = {
 	description: string,
 	level: number,
 	required: { [string]: number },
+	requiredItems: { [string]: number }?,
 	craftSeconds: number,
 	craftable: boolean,
 	missing: { [string]: number },
+	missingItems: { [string]: number }?,
 }
 
 local CraftingController = {}
@@ -42,13 +44,27 @@ local recipes: { Recipe } = {}
 local selectedId: string? = nil
 local active: { recipeId: string, timer: TimerKit.Timer }? = nil
 
-local function requirementRows(required: { [string]: number }): { HudKit.Row }
+-- A recipe can cost materials, carried items (food), or both, and the panel shows one list.
+local function requirementRows(recipe: Recipe?): { HudKit.Row }
 	local rows: { HudKit.Row } = {}
-	for _, materialId in HudKit.SortedKeys(required) do
+	if not recipe then
+		return rows
+	end
+
+	for _, materialId in HudKit.SortedKeys(recipe.required) do
 		local material = CraftingConfig.GetMaterial(materialId)
 		table.insert(rows, {
 			icon = if material then material.Icon else "",
-			text = tostring(required[materialId]),
+			text = tostring(recipe.required[materialId]),
+		})
+	end
+
+	local requiredItems = recipe.requiredItems or {}
+	for _, itemId in HudKit.SortedKeys(requiredItems) do
+		local item = CraftingConfig.GetRecipe(itemId)
+		table.insert(rows, {
+			icon = if item then item.Icon else "",
+			text = tostring(requiredItems[itemId]),
 		})
 	end
 	return rows
@@ -78,7 +94,7 @@ local function renderSidePanel()
 		side:FindFirstChild("Materials"),
 		rowTemplate,
 		ROW_NAME,
-		if recipe then requirementRows(recipe.required) else {}
+		requirementRows(recipe)
 	)
 
 	if craftLabel and not active then
@@ -99,7 +115,7 @@ local function renderCards()
 		card.LayoutOrder = order
 		HudKit.SetIcon(card, "Icon", recipe.icon)
 		HudKit.SetLabel(card, "TextLabel", recipe.name)
-		HudKit.FillRows(card:FindFirstChild("Materials"), rowTemplate, ROW_NAME, requirementRows(recipe.required))
+		HudKit.FillRows(card:FindFirstChild("Materials"), rowTemplate, ROW_NAME, requirementRows(recipe))
 
 		local id = recipe.id
 		HudKit.Button(card, function()

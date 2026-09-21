@@ -23,6 +23,7 @@ local NUMBER_KEYS: { Enum.KeyCode } = {
 }
 
 type Slot = {
+	frame: Frame,
 	icon: ImageLabel?,
 	amount: TextLabel?,
 	bar: Frame?,
@@ -42,38 +43,56 @@ local HotbarController = {}
 
 local log = Log.new("HotbarController")
 local slots: { Slot } = {}
+local selectedIndex: number? = nil
 local crafted: { { itemId: string, charges: number } } = {}
 local entries: { Entry } = {}
+
+local function assetModel(folderName: string, childName: string): Instance?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local folder = assets and assets:FindFirstChild(folderName)
+	return folder and folder:FindFirstChild(childName)
+end
+
+local function previewSource(entry: Entry): Instance?
+	local tool = entry.tool
+	if tool then
+		return tool:FindFirstChild("Handle") or tool
+	end
+	return if entry.itemId then assetModel("Items", entry.itemId) else nil
+end
 
 local function clearSlot(slot: Slot)
 	if slot.icon then
 		slot.icon.Image = ""
+		HudKit.ClearViewport(slot.icon)
 	end
 	if slot.amount then
 		slot.amount.Visible = false
 	end
+	HudKit.SetName(slot.frame, "")
 	if slot.bar then
 		slot.bar.Visible = false
 	end
 end
 
+-- Icon art may not exist yet, so an iconless item falls back to a 3D preview.
 local function fillSlot(slot: Slot, entry: Entry)
 	if slot.icon then
 		slot.icon.Image = entry.icon
-	end
-	-- Icons are content that may not exist yet, so a slot with no image falls back to the
-	-- name rather than rendering as an empty square.
-	if slot.amount then
-		if entry.charges > 1 then
-			slot.amount.Visible = true
-			slot.amount.Text = `x{entry.charges}`
-		elseif entry.icon == "" then
-			slot.amount.Visible = true
-			slot.amount.Text = entry.name
+		if entry.icon == "" then
+			HudKit.ShowViewport(slot.icon, previewSource(entry))
 		else
-			slot.amount.Visible = false
+			HudKit.ClearViewport(slot.icon)
 		end
 	end
+
+	if slot.amount then
+		slot.amount.Visible = entry.charges > 1
+		if entry.charges > 1 then
+			slot.amount.Text = `x{entry.charges}`
+		end
+	end
+	HudKit.SetName(slot.frame, entry.name, slot.amount)
 	if slot.bar then
 		slot.bar.Visible = entry.maxCharges > 1
 	end
@@ -136,6 +155,17 @@ local function rebuild()
 		})
 	end
 
+	local player = Players.LocalPlayer
+	local character = player and player.Character
+
+	selectedIndex = nil
+	for index, entry in entries do
+		if entry.tool and entry.tool.Parent == character then
+			selectedIndex = index
+			break
+		end
+	end
+
 	for index, slot in slots do
 		local entry = entries[index]
 		if entry then
@@ -143,6 +173,7 @@ local function rebuild()
 		else
 			clearSlot(slot)
 		end
+		HudKit.SetSelected(slot.frame, entry ~= nil and index == selectedIndex)
 	end
 end
 
@@ -169,6 +200,10 @@ function HotbarController:Use(index: number)
 	end
 
 	if entry.itemId then
+		selectedIndex = index
+		for slotIndex, slot in slots do
+			HudKit.SetSelected(slot.frame, entries[slotIndex] ~= nil and slotIndex == index)
+		end
 		UseItem:Fire({ itemId = entry.itemId })
 	end
 end
@@ -193,6 +228,7 @@ function HotbarController:Start()
 		local bar = frame:FindFirstChild("Bar")
 		local filler = bar and bar:FindFirstChild("Filler")
 		local slot: Slot = {
+			frame = frame,
 			icon = if icon and icon:IsA("ImageLabel") then icon else nil,
 			amount = if amount and amount:IsA("TextLabel") then amount else nil,
 			bar = if bar and bar:IsA("Frame") then bar else nil,

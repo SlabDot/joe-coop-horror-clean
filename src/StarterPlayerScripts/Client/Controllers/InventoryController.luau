@@ -19,6 +19,12 @@ local list: ScrollingFrame? = nil
 local slotTemplate: Frame? = nil
 local emptyLabel: TextLabel? = nil
 
+local function materialModel(material: CraftingConfig.Material?): Instance?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local folder = assets and assets:FindFirstChild("Materials")
+	return if material and folder then folder:FindFirstChild(material.Model) else nil
+end
+
 local function render(materials: { [string]: number })
 	local scroller, template = list, slotTemplate
 	if not scroller or not template then
@@ -33,8 +39,15 @@ local function render(materials: { [string]: number })
 		slot.Name = SLOT_NAME
 		slot.LayoutOrder = order
 		slot.Visible = true
-		HudKit.SetIcon(slot, "Icon", if material then material.Icon else "")
+		local icon = slot:FindFirstChild("Icon")
+		local iconId = if material then material.Icon else ""
+		HudKit.SetIcon(slot, "Icon", iconId)
+		if iconId == "" and icon and icon:IsA("GuiObject") then
+			HudKit.ShowViewport(icon, materialModel(material))
+		end
 		HudKit.SetLabel(slot, "Amount", `x{materials[materialId]}`)
+		local amount = slot:FindFirstChild("Amount")
+		HudKit.SetName(slot, if material then material.Name else materialId, if amount and amount:IsA("TextLabel") then amount else nil)
 		slot.Parent = scroller
 	end
 
