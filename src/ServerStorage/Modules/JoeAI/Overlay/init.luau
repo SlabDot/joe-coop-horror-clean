@@ -45,6 +45,7 @@ local ERROR_COLOR = Color3.fromRGB(255, 90, 90)
 -- // Variables
 
 local layers: {Layer} = {}
+local reported: {[string]: boolean} = {}
 
 -- // Local Methods
 
@@ -192,7 +193,13 @@ function Overlay.Collect(controller: any): {[string]: any}
 		table.insert(names, {name = layer.name, color = layer.color})
 		local ok, failure = (pcall :: any)(layer.draw, controller, frame)
 		if not ok then
-			frame:Text("layer failed: " .. tostring(failure), ERROR_COLOR)
+			local message = tostring(failure)
+			frame:Text("layer failed: " .. message, ERROR_COLOR)
+			-- Collect runs several times a second, so each distinct failure is printed once.
+			if not reported[message] then
+				reported[message] = true
+				warn(string.format("[JoeAI.Overlay] %s layer failed: %s", layer.name, message))
+			end
 		end
 	end
 	return {

@@ -197,6 +197,7 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		routeNetwork = routeNetwork,
 		difficulty = difficulty,
 		profile = profile,
+		blackboard = {},
 		serverLagging = function()
 			return self:ServerLagging()
 		end,

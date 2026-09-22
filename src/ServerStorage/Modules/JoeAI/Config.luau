@@ -291,6 +291,7 @@ local Config = table.freeze({
 	DebugPath = false,
 	DebugStrategy = false,
 	OverlayEventCount = 8,
+	OverlayTickSeconds = 0.2,
 	CarEventEnabled = false,
 	ForceInitialCarEvent = false,
 })

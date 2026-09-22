@@ -231,7 +231,7 @@ local layers: {Layer} = {
 		order = 40,
 		draw = function(controller: any, frame: any)
 			local perception = controller.perception
-			local blackboard = controller.blackboard
+			local blackboard = controller.context.blackboard
 			frame:Ring("joe", Config.CatchRange, RED, "catch")
 
 			local target = perception:GetTargetPlayer()
@@ -317,13 +317,13 @@ local layers: {Layer} = {
 		color = PURPLE,
 		order = 70,
 		draw = function(controller: any, frame: any)
-			local current = controller.blackboard.activity
+			local current = controller.currentActivity
 			if current then
 				frame:Text(string.format(
-					"%s at %s  %ss left",
-					current.kind,
-					current.spot.Name,
-					round(math.max(current.endsAt - os.clock(), 0))
+					"%s %s via %s",
+					tostring(current.state),
+					tostring(current.phase),
+					if current.spot then current.spot.Name else tostring(current.destinationSource)
 				))
 			end
 			local spots = ActivitySpot.GetSpots()
