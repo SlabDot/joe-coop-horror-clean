@@ -130,4 +130,6 @@ Packet("RequestStaminaState", Packet.Any) -- client -> server {}
 
 Packet("LeaveMatch", Packet.Any) -- client -> server {} quit the round early, back to the lobby
 
+Packet("JoeDebug", Packet.Any) -- server -> admin client { enabled, notice?, rig?, joe?, layers?, items? }, see JoeDebugService
+
 return {}

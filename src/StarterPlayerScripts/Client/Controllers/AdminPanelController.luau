@@ -73,6 +73,9 @@ local ITEMS = {
 	{ kind = "cmd", text = "👁  Spectate (fake caught)", cmd = "/spectate",     color = ORANGE },
 	{ kind = "cmd", text = "👁  Spectate Off",           cmd = "/spectate off", color = ORANGE },
 
+	{ kind = "header", text = "JOE AI" },
+	{ kind = "cmd", text = "🧠  Joe Debug Overlay (F7)", cmd = "/joedebug", color = PURPLE },
+
 	{ kind = "header", text = "DANGER" },
 	{ kind = "cmd", text = "♻  RESET DATA (kick)", cmd = "/reset", color = RED, confirm = true },
 }

@@ -20,9 +20,17 @@ ImagesConfig.Ui = {
 	Currency = url(99795059662384),
 	-- The client's built-in Robux glyph, so it always matches the purchase prompt.
 	Robux = "rbxasset://textures/ui/common/robux.png",
-	-- No art uploaded yet: the crafting opener falls back to its label until there is.
-	Crafting = "",
 } :: { [string]: string }
+
+-- Crafting art keyed by what it DEPICTS, not by recipe: every wooden thing points at one id, so
+-- a re-upload is still one line however many planks, ladders and crates end up using it.
+ImagesConfig.Crafting = {
+	Wood = url(119027498434020),
+} :: { [string]: string }
+
+function ImagesConfig.Craft(name: string): string
+	return ImagesConfig.Crafting[name] or ""
+end
 
 function ImagesConfig.Icon(name: string): string
 	return ImagesConfig.Ui[name] or ""

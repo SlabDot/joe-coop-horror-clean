@@ -13,6 +13,7 @@ export type JoeState =
 	| "tvEvent"
 	| "carEvent"
 	| "dormant"
+	| "activity"
 
 export type JoeEmotion = "normal" | "angry" | "tired" | "shocked"
 
@@ -33,7 +34,7 @@ export type JoeCue = {
 
 export type JoeEventState = {
 	id: number,
-	eventType: "TV" | "CAR",
+	eventType: "TV" | "CAR" | "ACTIVITY",
 	phase: string,
 	startedAt: number,
 	duration: number?,

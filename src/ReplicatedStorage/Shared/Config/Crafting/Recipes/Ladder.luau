@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Folding Ladder",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Wood"),
 	Description = "Reaches the attic hatch and the high windows.",
 	Required = {
 		Plank = 4,

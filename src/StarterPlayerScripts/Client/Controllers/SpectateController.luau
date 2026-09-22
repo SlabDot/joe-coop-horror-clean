@@ -136,12 +136,9 @@ function SpectateController:Start()
 	refreshChrome = UIAnim.Chrome(spectate, function()
 		return spectating
 	end)
-	for _, child in spectate:GetChildren() do
-		if child:IsA("TextLabel") then
-			nameLabel = child
-			break
-		end
-	end
+
+	local plate = spectate:FindFirstChild("Watching")
+	nameLabel = if plate then plate:FindFirstChildWhichIsA("TextLabel") else nil
 
 	HudKit.Button(spectate:FindFirstChild("Next"), function()
 		self:Cycle(1)

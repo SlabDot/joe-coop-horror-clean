@@ -479,6 +479,9 @@ local function chaseVisible(
 			destination = projectToReachableGround(context, targetPosition)
 		end
 		local approach = getChaseApproach(context, destination)
+		context.blackboard.chaseGoal = destination
+		context.blackboard.occluded = targetVelocity == nil
+		context.blackboard.searchPoints = nil
 		cachedAt = now
 		cachedTargetPosition = targetPosition
 		cachedApproach = approach
@@ -625,6 +628,12 @@ local function searchHidden(
 	end
 
 	local queue = buildSearchQueue(context)
+	local searchPoints: {Vector3} = {}
+	for _, searchPoint in queue do
+		table.insert(searchPoints, searchPoint.position)
+	end
+	context.blackboard.chaseGoal = nil
+	context.blackboard.searchPoints = searchPoints
 	local targetPlayer: Player? = context.perception:GetTargetPlayer()
 	Diagnostics.Record("searchBegin", {
 		targetUserId = targetPlayer and targetPlayer.UserId or nil,
@@ -636,12 +645,13 @@ local function searchHidden(
 		return "lost"
 	end
 
-	for _, searchPoint in queue do
+	for searchIndex, searchPoint in queue do
 		if os.clock() >= deadline
 			or pathFailures >= maximumPathFailures
 		then
 			break
 		end
+		context.blackboard.searchIndex = searchIndex
 
 		local token = context.navigation:NewToken()
 		local arrived, result = context.navigation:FollowPath(

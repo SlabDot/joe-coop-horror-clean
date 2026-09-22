@@ -156,6 +156,21 @@ local Config = table.freeze({
 	-- retain their own explicit timings and are not affected by these values.
 	AmbientDwellMinimum = 0,
 	AmbientDwellMaximum = 0,
+	-- Parts tagged JoeActivity are places Joe stops at during his routine. Each routine pick
+	-- rolls this chance to visit one instead of the next patrol leg.
+	ActivitySpotChance = 0.3,
+	ActivitySpotMaxDistance = 180,
+	ActivitySpotCooldown = 60,
+	ActivitySeatApproachDistance = 2.5,
+	ActivityAbandonChancePerSecond = 0.03,
+	ActivityLookAroundAngle = 70,
+	ActivityLookAroundInterval = 2.2,
+	ActivityDurations = table.freeze({
+		Seated = table.freeze({Minimum = 10, Maximum = 22}),
+		Inspect = table.freeze({Minimum = 4, Maximum = 9}),
+		LookAround = table.freeze({Minimum = 4, Maximum = 8}),
+		Stand = table.freeze({Minimum = 6, Maximum = 14}),
+	}),
 	AgentParameters = agentParameters,
 	WaypointArrivalRadius = 2,
 	WaypointVerticalTolerance = 4,

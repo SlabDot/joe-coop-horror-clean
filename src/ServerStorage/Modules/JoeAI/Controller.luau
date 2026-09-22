@@ -25,6 +25,7 @@ local Replication = require(script.Parent.Replication)
 local RouteNetwork = require(script.Parent.RouteNetwork)
 local Strategy = require(script.Parent.Strategy)
 local Types = require(script.Parent.Types)
+local ActivitySpot = require(script.Parent.Events.ActivitySpot)
 local CarEvent = require(script.Parent.Events.CarEvent)
 local TVEvent = require(script.Parent.Events.TVEvent)
 local General = require(ServerStorage.Modules.General)
@@ -45,6 +46,7 @@ local VALID_STATES: {[string]: boolean} = table.freeze({
 	tvEvent = true,
 	carEvent = true,
 	dormant = true,
+	activity = true,
 }) :: {[string]: boolean}
 
 local DETECTION_BLOCKED_STATES: {[string]: boolean} = table.freeze({
@@ -173,6 +175,7 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		heartbeatConnection = nil,
 		noiseConnection = nil,
 		currentActivity = nil,
+		activitySpot = nil,
 		initialCarPending = forceInitialCarEvent,
 		caughtTarget = nil,
 		caughtHandler = nil,
@@ -412,6 +415,7 @@ function Controller.HandleRoaming(self: any, generation: number): string?
 		self.initialCarPending = false
 	end
 	if choice.state ~= "roaming" then
+		self.activitySpot = choice.spot
 		return choice.state
 	end
 	preserveRoamingMomentum(self)
@@ -603,6 +607,24 @@ function Controller.HandleTVEvent(self: any, generation: number): string?
 	return self:IsActive("tvEvent", generation) and "idle" or nil
 end
 
+function Controller.HandleActivity(self: any, generation: number): string?
+	local spot = self.activitySpot
+	self.activitySpot = nil
+	if not spot then
+		return self:IsActive("activity", generation) and "roaming" or nil
+	end
+	local succeeded, failure = xpcall(ActivitySpot.Run, debug.traceback, self.context, spot, function()
+		return self:IsActive("activity", generation)
+	end)
+	if not self.destroyed then
+		restoreAfterEvent(self)
+	end
+	if not succeeded then
+		error(failure, 0)
+	end
+	return self:IsActive("activity", generation) and "roaming" or nil
+end
+
 function Controller.HandleCarEvent(self: any, generation: number): string?
 	if not Config.CarEventEnabled then
 		return self:IsActive("carEvent", generation) and "idle" or nil
@@ -630,6 +652,7 @@ function Controller.RunStateLoop(self: any)
 		chasing = Controller.HandleChasing,
 		jumpscare = Controller.HandleJumpscare,
 		dormant = Controller.HandleDormant,
+		activity = Controller.HandleActivity,
 		tvEvent = Controller.HandleTVEvent,
 		carEvent = Controller.HandleCarEvent,
 	} :: {[string]: (self: any, generation: number) -> string?}
@@ -738,7 +761,7 @@ function Controller.Start(self: any)
 				and os.clock() - self.lastLostAt < Config.ChaseReacquireGraceDuration
 			self:SetState(reacquired and "chasing" or "shocked", "confirmedSight")
 		elseif not target
-			and (self.state == "idle" or self.state == "roaming")
+			and (self.state == "idle" or self.state == "roaming" or self.state == "activity")
 			and self.perception:GetInvestigationCue()
 		then
 			self:SetState("investigating", "acceptedCue")
@@ -768,7 +791,7 @@ function Controller.Destroy(self: any)
 		self.noiseConnection:Disconnect()
 		self.noiseConnection = nil
 	end
-	if self.state == "tvEvent" or self.state == "carEvent" then
+	if self.state == "tvEvent" or self.state == "carEvent" or self.state == "activity" then
 		restoreAfterEvent(self)
 	end
 

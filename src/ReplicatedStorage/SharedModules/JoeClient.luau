@@ -77,6 +77,7 @@ local STATE_TRACKS: { [string]: string } = table.freeze({
 	jumpscare = "Jumpscare",
 	tvEvent = "SofaSitIdle",
 	carEvent = "CarIdle",
+	activity = "Idle",
 })
 
 -- // Variables
@@ -334,6 +335,8 @@ local function updateStateTrack(horizontalSpeed: number)
 		and (currentEventPhase == "entering" or currentEventPhase == "exiting")
 	then
 		return
+	elseif currentEventType == "ACTIVITY" then
+		return
 	end
 
 	local desired = STATE_TRACKS[currentState] or "Idle"
@@ -469,6 +472,23 @@ local function handleEvent(eventState: EventState?)
 			end
 		else
 			setTelevisionEnabled(false)
+		end
+	elseif eventState.eventType == "ACTIVITY" then
+		activeCarTimeline = nil
+		local data = (eventState :: any).data
+		local enterName = type(data) == "table" and type(data.enter) == "string" and data.enter or nil
+		local loopName = type(data) == "table" and type(data.loop) == "string" and data.loop or "Idle"
+		local enterTrack = enterName and tracks[enterName]
+		if eventState.phase == "entering" and enterTrack then
+			playTrack(enterName, 0.1)
+		elseif eventState.phase == "active" then
+			local name = if tracks[loopName] then loopName else "Idle"
+			tracks[name].Looped = true
+			playTrack(name, 0.2)
+		elseif eventState.phase == "exiting" and enterTrack then
+			playTrack(enterName, 0.1)
+			enterTrack.TimePosition = enterTrack.Length
+			enterTrack:AdjustSpeed(-1)
 		end
 	elseif eventState.eventType == "CAR" then
 		setTelevisionEnabled(false)

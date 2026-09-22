@@ -265,6 +265,7 @@ function Presentation.Update(self: Presentation, deltaTime: number, state: strin
 		or state == "jumpscare"
 		or state == "idle"
 		or state == "tvEvent"
+		or state == "activity"
 		or self.carAnimationLocked
 
 	if not blocksMovementPresentation then

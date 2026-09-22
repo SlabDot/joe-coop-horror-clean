@@ -14,6 +14,10 @@ local diagnosticsFolder = ServerStorage.Assets.JoeAIDiagnostics
 
 local MAX_EVENTS = 512
 
+-- // Variables
+
+local observers: {(string, {[string]: any}?) -> ()} = {}
+
 -- // Local Methods
 
 local function sanitize(value: any): any
@@ -76,7 +80,16 @@ function Diagnostics.Reset()
 	diagnosticsFolder:SetAttribute("Sequence", 0)
 end
 
+-- Observers see every event even while the StringValue log is off, which is what the live
+-- debug overlay reads from.
+function Diagnostics.Observe(observer: (string, {[string]: any}?) -> ())
+	table.insert(observers, observer)
+end
+
 function Diagnostics.Record(eventName: string, data: {[string]: any}?)
+	for _, observer in observers do
+		observer(eventName, data)
+	end
 	if not Diagnostics.IsEnabled() then
 		return
 	end

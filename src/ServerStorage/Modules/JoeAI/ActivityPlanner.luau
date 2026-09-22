@@ -7,6 +7,7 @@ local Workspace = game:GetService("Workspace")
 
 -- // Imports
 
+local ActivitySpot = require(script.Parent.Events.ActivitySpot)
 local Config = require(script.Parent.Config)
 local Diagnostics = require(script.Parent.Diagnostics)
 local Types = require(script.Parent.Types)
@@ -113,6 +114,7 @@ function ActivityPlanner.new(
 		lastNodeIds = {},
 		lastUsed = {},
 		failedUntilByNode = {},
+		spotUsedAt = setmetatable({}, {__mode = "k"}),
 		random = configuredSeed and Random.new(configuredSeed + 101) or Random.new(),
 	}, ActivityPlanner)
 end
@@ -788,6 +790,72 @@ function ActivityPlanner.SelectEvent(self: any, intent: StrategicIntent?): Activ
 	return nil
 end
 
+function ActivityPlanner.SelectSpot(self: any, intent: StrategicIntent?): ActivityChoice?
+	if self.random:NextNumber() >= Config.ActivitySpotChance then
+		return nil
+	end
+	local now = os.clock()
+	local candidates: {{spot: BasePart, weight: number}} = {}
+	local totalWeight = 0
+	for _, spot in ActivitySpot.GetSpots() do
+		local usedAt = self.spotUsedAt[spot]
+		if usedAt and now - usedAt < Config.ActivitySpotCooldown then
+			continue
+		end
+		local weight = ActivitySpot.Weight(spot)
+		if weight <= 0 or (spot.Position - self.rootPart.Position).Magnitude > Config.ActivitySpotMaxDistance then
+			continue
+		end
+		totalWeight += weight
+		table.insert(candidates, {spot = spot, weight = weight})
+	end
+
+	for _ = 1, math.min(3, #candidates) do
+		local roll = self.random:NextNumber() * totalWeight
+		local index = #candidates
+		for candidateIndex, candidate in candidates do
+			roll -= candidate.weight
+			if roll <= 0 then
+				index = candidateIndex
+				break
+			end
+		end
+		local candidate = table.remove(candidates, index) :: {spot: BasePart, weight: number}
+		totalWeight -= candidate.weight
+		local spot = candidate.spot
+		self.spotUsedAt[spot] = now
+
+		local position = ActivitySpot.ApproachPosition(spot)
+		local waypoints, _, result = getPathResult(self, position)
+		if result == "cancelled" then
+			return nil
+		end
+		if waypoints and self.strategy:ValidateFixedRoute(position, waypoints) then
+			Diagnostics.Record("activitySelected", {
+				groupId = intent and intent.groupId or 0,
+				phase = "ambient",
+				position = position,
+				destinationSource = "eventPoint",
+				state = "activity",
+			})
+			return {
+				key = "spot:" .. spot:GetFullName(),
+				state = "activity",
+				position = position,
+				groupId = intent and intent.groupId or 0,
+				duration = 0,
+				phase = "ambient",
+				appliesPressure = false,
+				cancelOnGroupChange = false,
+				destinationSource = "eventPoint",
+				preparedWaypoints = waypoints,
+				spot = spot,
+			}
+		end
+	end
+	return nil
+end
+
 function ActivityPlanner.GetPlanChoice(self: any, plan: PressurePlan, attempt: number?): ActivityChoice?
 	if self.destroyed or self.currentPlan ~= plan or (attempt or 0) >= 8 then
 		return nil
@@ -967,11 +1035,20 @@ function ActivityPlanner.Select(self: any): ActivityChoice?
 	if self.currentPlan then
 		return self:GetPlanChoice(self.currentPlan)
 	end
+	local intent: StrategicIntent? = self.strategy:GetCurrentIntent()
+	-- Checked before resuming a patrol plan so a visit can land between any two legs; the
+	-- interrupted plan is kept and picks up where it left off.
+	local spotChoice = self:SelectSpot(intent)
+	if self.destroyed or self.generation ~= generation then
+		return nil
+	end
+	if spotChoice then
+		return spotChoice
+	end
 	if self.ambientPlan then
 		return self:GetAmbientChoice(self.ambientPlan)
 	end
 
-	local intent: StrategicIntent? = self.strategy:GetCurrentIntent()
 	if intent and intent.pressureEligible then
 		local pressurePlan = self:BuildPressurePlan(intent)
 		if self.destroyed or self.generation ~= generation then

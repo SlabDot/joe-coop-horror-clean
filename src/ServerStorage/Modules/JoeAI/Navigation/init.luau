@@ -102,6 +102,11 @@ function Navigation:Capture(plan)
 	self:DrawDebugPath(plan.waypoints)
 end
 
+function Navigation:GetDebugRoute()
+	local plan = self._follower.plan
+	return plan and plan.waypoints, self._follower.index
+end
+
 function Navigation:GetLastRouteMetrics()
 	return self._lastRouteMetrics and table.clone(self._lastRouteMetrics)
 end

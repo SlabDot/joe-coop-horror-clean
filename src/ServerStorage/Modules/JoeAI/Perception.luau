@@ -25,6 +25,7 @@ type SightRecord = {
 	cueIssued: boolean,
 	confirmed: boolean,
 	lastVisiblePosition: Vector3?,
+	lastFraction: number?,
 }
 
 type PlayerRegistry = {
@@ -238,6 +239,7 @@ function Perception.UpdateSightRecord(
 	)
 	local fraction = totalCount > 0 and visibleCount / totalCount or 0
 	local previousConfidence = record.confidence
+	record.lastFraction = fraction
 
 	if fraction > 0 then
 		local flatVelocity = Vector3.new(snapshot.velocity.X, 0, snapshot.velocity.Z)
@@ -433,6 +435,10 @@ function Perception.GetTarget(self: any): TargetSnapshot?
 	-- Validate and return the same current snapshot; sight memory is updated by scans.
 	current.velocity = self.smoothedVelocity
 	return current
+end
+
+function Perception.GetSightRecord(self: any, player: Player): SightRecord?
+	return self.sightRecords[player]
 end
 
 function Perception.GetTargetPlayer(self: any): Player?

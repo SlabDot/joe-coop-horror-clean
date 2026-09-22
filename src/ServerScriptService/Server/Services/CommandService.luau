@@ -14,6 +14,8 @@
 		                            escaped, team, timeup, or "off" to close it early
 		/spectate [off]             fake being caught mid-round, so the spectate camera and its
 		                            strip come up over the other players in the server
+		/joedebug [on|off]          toggle Joe's debug overlay (also F7). Hidden in a live server
+		                            while you are alive in a round
 		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
 		                            No args = you; a name = that player; "all confirm"
 		                            = everyone in the server. Alias: /wipe
@@ -74,7 +76,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /results [kind], /spectate [off], /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /results [kind], /spectate [off], /joedebug [on|off], /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -280,6 +282,14 @@ handlers["spectate"] = function(player, args)
 	reply(player, ("Spectating %d player(s) — /spectate off to stop"):format(#players - 1), "success")
 end
 
+handlers["joedebug"] = function(player, args)
+	local JoeDebugService = Loader.JoeDebugService
+	local mode = (args[1] or ""):lower()
+	local enabled = if mode == "on" then true elseif mode == "off" then false else not JoeDebugService:IsViewing(player)
+	JoeDebugService:SetEnabled(player, enabled)
+	reply(player, if enabled then "Joe debug on" else "Joe debug off", "success")
+end
+
 handlers["resettutorial"] = function(player)
 	local TS = Loader.TutorialService
 	if TS and typeof(TS.ResetForPlayer) == "function" then
@@ -309,6 +319,10 @@ local function onChat(player: Player, message: string)
 		local ok, err = pcall(handler, player, args)
 		if not ok then reply(player, "Command error: " .. tostring(err), "error") end
 	end
+end
+
+function CommandService:IsAdmin(player: Player): boolean
+	return isAdmin(player)
 end
 
 function CommandService:Init()

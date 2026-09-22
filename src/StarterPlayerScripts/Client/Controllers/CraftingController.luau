@@ -8,7 +8,6 @@ require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
-local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local PullRetry = require(ReplicatedStorage.Shared.Util.PullRetry)
 local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
@@ -81,40 +80,6 @@ local function requirementRows(recipe: Recipe): { HudKit.Row }
 		})
 	end
 	return rows
-end
-
---[[
-	Put a Crafting button in the Main.Left strip when the place file has not authored one.
-
-	It is a CLONE of the button beside it, so it matches the kit exactly rather than being a
-	hand-built approximation, and it bows out the moment a real one is authored — at which point
-	this can go. HUDController wires whatever lands in the strip by name, including this.
-]]
-local function ensureOpener()
-	local main = HudKit.Main()
-	local left = main and main:FindFirstChild("Left")
-	if not left or left:FindFirstChild(PANEL_NAME) then
-		return
-	end
-
-	local source = left:FindFirstChild("Inventory") or left:FindFirstChildWhichIsA("Frame")
-	if not source or not source:IsA("Frame") then
-		return
-	end
-
-	local order = 0
-	for _, child in left:GetChildren() do
-		if child:IsA("GuiObject") then
-			order = math.max(order, child.LayoutOrder)
-		end
-	end
-
-	local button = source:Clone()
-	button.Name = PANEL_NAME
-	button.LayoutOrder = order + 1
-	HudKit.SetIcon(button, "Icon", ImagesConfig.Icon("Crafting"))
-	HudKit.SetLabel(button, "Title", "Crafting")
-	button.Parent = left
 end
 
 local function findRecipe(recipeId: string): Recipe?
@@ -269,8 +234,6 @@ function CraftingController:Start()
 		log:Warn("no '%s' card template in Main.Crafting.ScrollingFrame; controller idle", CARD_NAME)
 		return
 	end
-
-	ensureOpener()
 
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed or input.KeyCode ~= TOGGLE_KEY then
