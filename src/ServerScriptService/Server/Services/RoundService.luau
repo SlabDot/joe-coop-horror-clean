@@ -345,7 +345,8 @@ function RoundService:Start()
 	local function bindPlayer(player: Player)
 		player:SetAttribute(LOBBY_READY_ATTRIBUTE, false)
 		player.CharacterAdded:Connect(function()
-			if not matchPlayers[player] then
+			local entry = matchPlayers[player]
+			if not entry or entry.status ~= "Alive" then
 				task.defer(sendToLobby, player)
 			end
 		end)

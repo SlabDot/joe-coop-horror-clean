@@ -557,7 +557,7 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 
 		while isActive() do
 			if not hasOnFootThreat() then
-				context.perception:ConsumeInvestigationCue()
+				context.perception:ClearCues()
 				restoreOnFootState()
 				return "clear"
 			end
@@ -572,12 +572,12 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 			if result == "caught" and target then
 				Jumpscare.Run(context, target, isActive)
 				context.perception:ForgetTarget()
-				context.perception:ConsumeInvestigationCue()
+				context.perception:ClearCues()
 				restoreOnFootState()
 				return isActive() and "killed" or "cancelled"
 			end
 
-			if result == "lost" then
+			if result == "lost" or result == "unreachable" then
 				context.perception:ForgetTarget()
 				restoreOnFootState()
 				return "lost"
@@ -585,7 +585,7 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 
 			if result == "investigate" then
 				context.perception:ForgetTarget()
-				context.perception:ConsumeInvestigationCue()
+				context.perception:ClearCues()
 				restoreOnFootState()
 				return "investigated"
 			end
@@ -640,7 +640,7 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 			end
 
 			if (context.rootPart.Position - getExitCFrame().Position).Magnitude <= Config.CarReturnArrivalRadius then
-				context.perception:ConsumeInvestigationCue()
+				context.perception:ClearCues()
 				return true
 			end
 
@@ -661,7 +661,7 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 			if arrived
 				or (context.rootPart.Position - getExitCFrame().Position).Magnitude <= Config.CarReturnArrivalRadius
 			then
-				context.perception:ConsumeInvestigationCue()
+				context.perception:ClearCues()
 				return true
 			end
 			attempts += 1

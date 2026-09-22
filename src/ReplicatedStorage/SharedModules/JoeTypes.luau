@@ -12,6 +12,7 @@ export type JoeState =
 	| "jumpscare"
 	| "tvEvent"
 	| "carEvent"
+	| "dormant"
 
 export type JoeEmotion = "normal" | "angry" | "tired" | "shocked"
 

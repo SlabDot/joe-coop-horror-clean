@@ -44,9 +44,11 @@ local VALID_STATES: {[string]: boolean} = table.freeze({
 	jumpscare = true,
 	tvEvent = true,
 	carEvent = true,
+	dormant = true,
 }) :: {[string]: boolean}
 
 local DETECTION_BLOCKED_STATES: {[string]: boolean} = table.freeze({
+	dormant = true,
 	shocked = true,
 	chasing = true,
 	jumpscare = true,
@@ -95,6 +97,11 @@ local function restoreAfterEvent(self: any)
 	self.rig:SetAttribute("CarPhase", nil)
 	Replication.SetEvent(nil, nil)
 	setServerOwnership(self.rig)
+end
+
+local function rootCFrameOnSpawn(self: any, spawnPart: BasePart): CFrame
+	local standHeight = spawnPart.Size.Y * 0.5 + self.humanoid.HipHeight + self.rootPart.Size.Y * 0.5
+	return spawnPart.CFrame + Vector3.new(0, standHeight, 0)
 end
 
 -- // Public Methods
@@ -168,6 +175,11 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		currentActivity = nil,
 		initialCarPending = forceInitialCarEvent,
 		caughtTarget = nil,
+		caughtHandler = nil,
+		pendingSpawn = nil,
+		wakeRequested = false,
+		lastLostPlayer = nil,
+		lastLostAt = -math.huge,
 	}, Controller)
 
 	self.context = {
@@ -185,9 +197,45 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		serverLagging = function()
 			return self:ServerLagging()
 		end,
+		onCaught = function(player: Player)
+			local handler = self.caughtHandler
+			if handler then
+				handler(player)
+			end
+		end,
 	}
 
 	return self
+end
+
+function Controller.SetTargetFilter(self: any, filter: ((Player) -> boolean)?)
+	self.registry:SetFilter(filter)
+end
+
+function Controller.SetCaughtHandler(self: any, handler: ((Player) -> ())?)
+	self.caughtHandler = handler
+end
+
+function Controller.Sleep(self: any)
+	if self.destroyed then
+		return
+	end
+	self.wakeRequested = false
+	if self.state ~= "dormant" then
+		self:SetState("dormant", "sleep")
+	end
+end
+
+-- Always passes through dormant, so a wake mid-chase still drops the target and resets Joe.
+function Controller.Wake(self: any, spawnPart: BasePart?)
+	if self.destroyed then
+		return
+	end
+	self.pendingSpawn = spawnPart
+	self.wakeRequested = true
+	if self.state ~= "dormant" then
+		self:SetState("dormant", "wake")
+	end
 end
 
 function Controller.ServerLagging(self: any): boolean
@@ -470,12 +518,18 @@ function Controller.HandleChasing(self: any, generation: number): string?
 		self.perception:ForgetTarget()
 		return "investigating"
 	end
-	if result == "lost" then
+	if result == "lost" or result == "unreachable" then
 		local player = self.perception:GetTargetPlayer()
 		local intent = player and self.strategy:GetIntentForPlayer(player) or nil
 		if intent and player then
 			self.strategy:RecordPressure(intent.groupId, intent.sectorId, {player.UserId})
 			self.activityPlanner:RequestDisengage(intent)
+		end
+		if player and result == "unreachable" then
+			self.registry:Ignore(player, Config.ChaseUnreachableIgnoreDuration)
+		elseif player then
+			self.lastLostPlayer = player
+			self.lastLostAt = os.clock()
 		end
 		self.perception:ForgetTarget()
 		return "roaming"
@@ -497,11 +551,41 @@ function Controller.HandleJumpscare(self: any, generation: number): string?
 		return self:IsActive("jumpscare", generation) and "idle" or nil
 	end
 
-	Jumpscare.Run(self.context, target, function()
+	local succeeded, failure = xpcall(Jumpscare.Run, debug.traceback, self.context, target, function()
 		return self:IsActive("jumpscare", generation)
 	end)
 	self.perception:ForgetTarget()
+	if not succeeded then
+		error(failure, 0)
+	end
 	return self:IsActive("jumpscare", generation) and "idle" or nil
+end
+
+function Controller.HandleDormant(self: any, generation: number): string?
+	restoreAfterEvent(self)
+	self.caughtTarget = nil
+	self.lastLostPlayer = nil
+	self.perception:ForgetTarget()
+	self.perception:ClearCues()
+	self.humanoid:MoveTo(self.rootPart.Position)
+	self.presentation:SetEmotion("normal")
+	self.presentation:Play("Idle")
+
+	while self:IsActive("dormant", generation) do
+		local spawnPart = self.pendingSpawn
+		if spawnPart then
+			self.pendingSpawn = nil
+			local rootCFrame = rootCFrameOnSpawn(self, spawnPart)
+			self.rig:PivotTo(rootCFrame * self.rootPart.CFrame:ToObjectSpace(self.rig:GetPivot()))
+			self.humanoid:MoveTo(rootCFrame.Position)
+		end
+		if self.wakeRequested then
+			self.wakeRequested = false
+			return "idle"
+		end
+		task.wait(0.1)
+	end
+	return nil
 end
 
 function Controller.HandleTVEvent(self: any, generation: number): string?
@@ -545,6 +629,7 @@ function Controller.RunStateLoop(self: any)
 		shocked = Controller.HandleShocked,
 		chasing = Controller.HandleChasing,
 		jumpscare = Controller.HandleJumpscare,
+		dormant = Controller.HandleDormant,
 		tvEvent = Controller.HandleTVEvent,
 		carEvent = Controller.HandleCarEvent,
 	} :: {[string]: (self: any, generation: number) -> string?}
@@ -592,6 +677,9 @@ function Controller.Start(self: any)
 		forcedInitialCar = self.initialCarPending,
 	})
 	self.noiseConnection = Awareness.Connect(function(cue)
+		if self.state == "dormant" or not self.registry:IsEligible(cue.player) then
+			return
+		end
 		if self.perception:HearNoise(cue) then
 			self.strategy:RecordHeard(cue.player)
 		end
@@ -606,6 +694,11 @@ function Controller.Start(self: any)
 		end
 		self.heartbeatDelta = deltaTime
 		Replication.Tick(deltaTime)
+		if self.state == "dormant" then
+			self.presentation:Update(deltaTime, self.state)
+			self.doorController:Update(deltaTime)
+			return
+		end
 		local intent = self.strategy:Update(deltaTime, self.rootPart.Position)
 		if self.state == "roaming"
 			and self.currentActivity
@@ -639,9 +732,11 @@ function Controller.Start(self: any)
 		self.doorController:Update(deltaTime)
 
 		if self.initialCarPending then
-			self.perception:ConsumeInvestigationCue()
+			self.perception:ClearCues()
 		elseif target and not DETECTION_BLOCKED_STATES[self.state] then
-			self:SetState("shocked", "confirmedSight")
+			local reacquired = target.player == self.lastLostPlayer
+				and os.clock() - self.lastLostAt < Config.ChaseReacquireGraceDuration
+			self:SetState(reacquired and "chasing" or "shocked", "confirmedSight")
 		elseif not target
 			and (self.state == "idle" or self.state == "roaming")
 			and self.perception:GetInvestigationCue()

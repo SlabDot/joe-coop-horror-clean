@@ -68,6 +68,7 @@ function Television.Start()
 	prompt.RequiresLineOfSight = true
 	prompt.Parent = screen
 	Television.SetEnabled(screen, false)
+	local television = screen.Parent or screen
 	prompt.Triggered:Connect(function(player)
 		local now = os.clock()
 		if now - lastToggle < Config.TelevisionInterval or player.Parent ~= Players then

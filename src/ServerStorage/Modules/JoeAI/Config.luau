@@ -235,6 +235,13 @@ local Config = table.freeze({
 	ChaseOcclusionMaximumPredictionDistance = 12,
 	ChaseMaximumPathAge = 1.1,
 	ChaseNoPathRetryDelay = 0.05,
+	-- A player Joe can see but not path to (on a roof, behind a fence) would otherwise hold him
+	-- in a chase forever. He gives up after this long and ignores that player for the cooldown.
+	ChaseUnreachableGiveUpDuration = 6,
+	ChaseUnreachableIgnoreDuration = 10,
+	-- Re-sighting the player Joe just lost skips the shocked beat, which otherwise hands the
+	-- player a free 1.5 s head start every time they break line of sight.
+	ChaseReacquireGraceDuration = 6,
 	ChasePredictionTime = 0.4,
 	ChaseMaxPredictionDistance = 6,
 	SearchRouteDistance = 18,

@@ -256,8 +256,8 @@ handlers["results"] = function(player, args)
 	end)
 end
 
--- Nothing fires GameEvents.PlayerCaught yet (that is Joe's lane), so the only way into the
--- spectate flow is to tell one client it is dead while everyone else is alive.
+-- Previews the spectate flow without a round or a catch: tells one client it is dead while
+-- everyone else is alive.
 handlers["spectate"] = function(player, args)
 	if (args[1] or ""):lower() == "off" then
 		sendPhase(player, "Lobby", 0)

@@ -20,6 +20,8 @@ ImagesConfig.Ui = {
 	Currency = url(99795059662384),
 	-- The client's built-in Robux glyph, so it always matches the purchase prompt.
 	Robux = "rbxasset://textures/ui/common/robux.png",
+	-- No art uploaded yet: the crafting opener falls back to its label until there is.
+	Crafting = "",
 } :: { [string]: string }
 
 function ImagesConfig.Icon(name: string): string

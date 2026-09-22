@@ -723,6 +723,7 @@ function Pursuit.Run(
 	Replication.Cue("angry")
 
 	local consecutiveChaseFailures = 0
+	local unreachableSince: number? = nil
 	while isActive() do
 		local visibleResult, caughtTarget = chaseVisible(context, isActive)
 		if visibleResult == "caught" then
@@ -738,7 +739,13 @@ function Pursuit.Run(
 			consecutiveChaseFailures += 1
 			-- Stay in this pursuit while the same target is visible. Returning
 			-- to roaming replayed the red-head/angry cycle at tight obstacles.
-			if context.perception:GetTarget() then
+			local visibleTarget = context.perception:GetTarget()
+			if visibleTarget then
+				local stuckSince = unreachableSince or os.clock()
+				unreachableSince = stuckSince
+				if os.clock() - stuckSince >= Config.ChaseUnreachableGiveUpDuration then
+					return "unreachable", visibleTarget
+				end
 				local baseDelay = math.max(
 					0.05,
 					finiteNonNegative(Config.ChaseNoPathRetryDelay, 0.1)
@@ -768,6 +775,7 @@ function Pursuit.Run(
 			end
 		else
 			consecutiveChaseFailures = 0
+			unreachableSince = nil
 		end
 
 		local searchResult = searchHidden(context, isActive, searchDurationOverride)

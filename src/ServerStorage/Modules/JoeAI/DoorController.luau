@@ -83,7 +83,9 @@ function DoorController.Update(self: DoorController, deltaTime: number)
 			and math.abs(localPosition.Y) <= halfSize.Y
 			and math.abs(localPosition.Z) <= halfSize.Z
 		local range = Config.DoorInteractionRange + (if data.inside then Config.AgentParameters.AgentRadius else 0)
-		local isNearby = (data.hitbox.Position - self.rootPart.Position).Magnitude <= range
+		local offset = data.hitbox.Position - self.rootPart.Position
+		local sameFloor = math.abs(offset.Y) <= halfSize.Y + Config.AgentParameters.AgentHeight
+		local isNearby = sameFloor and offset.Magnitude <= range
 		local shouldHold = isInside or isNearby
 
 		if shouldHold ~= data.inside then

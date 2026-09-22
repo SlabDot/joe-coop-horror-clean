@@ -3,9 +3,9 @@
 
 -- // Types
 
-export type State = "idle" | "roaming" | "investigating" | "shocked" | "chasing" | "jumpscare" | "tvEvent" | "carEvent"
+export type State = "idle" | "roaming" | "investigating" | "shocked" | "chasing" | "jumpscare" | "tvEvent" | "carEvent" | "dormant"
 export type Difficulty = "Easy" | "Medium" | "Hard"
-export type PursuitResult = "caught" | "lost" | "investigate" | "cancelled"
+export type PursuitResult = "caught" | "lost" | "unreachable" | "investigate" | "cancelled"
 export type NavigationResult = "arrived" | "cancelled" | "noPath" | "stuck"
 export type Evidence = "none" | "heard" | "seen"
 
@@ -130,6 +130,9 @@ export type ActivityChoice = {
 
 export type PlayerRegistry = {
 	Start: (self: PlayerRegistry) -> (),
+	SetFilter: (self: PlayerRegistry, filter: ((Player) -> boolean)?) -> (),
+	Ignore: (self: PlayerRegistry, player: Player, seconds: number) -> (),
+	IsEligible: (self: PlayerRegistry, player: Player) -> boolean,
 	GetPlayers: (self: PlayerRegistry) -> {Player},
 	GetSnapshot: (self: PlayerRegistry, player: Player) -> TargetSnapshot?,
 	GetSnapshots: (self: PlayerRegistry) -> {TargetSnapshot},

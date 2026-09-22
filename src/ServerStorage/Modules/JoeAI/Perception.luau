@@ -488,6 +488,10 @@ function Perception.HearNoise(self: any, cue: NoiseCue): boolean
 	if (cue.position - self.rootPart.Position).Magnitude > self.profile.HearingRange * cue.strength then
 		return false
 	end
+	local current = self:GetNoiseCue()
+	if current and current.strength > cue.strength then
+		return false
+	end
 
 	local angle = math.random() * math.pi * 2
 	local radius = math.random() * Config.NoisePositionUncertainty
@@ -542,11 +546,17 @@ end
 
 function Perception.ConsumeInvestigationCue(self: any): InvestigationCue?
 	local cue = self:GetInvestigationCue()
-	if cue then
+	if cue == self.visualCue then
 		self.visualCue = nil
+	elseif cue == self.noiseCue then
 		self.noiseCue = nil
 	end
 	return cue
+end
+
+function Perception.ClearCues(self: any)
+	self.visualCue = nil
+	self.noiseCue = nil
 end
 
 function Perception.SetVisionExclusions(self: any, exclusions: {Instance})

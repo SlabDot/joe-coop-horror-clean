@@ -249,7 +249,7 @@ function CraftedItemService:Start()
 
 	self:DefineUse(Enums.ItemUse.Stun, function(player, context)
 		local JoeService = Loader.JoeService
-		if not JoeService then
+		if not JoeService or typeof(JoeService.Stun) ~= "function" then
 			return notImplemented("JoeService")(player, context)
 		end
 		JoeService:Stun(player, context.position)

@@ -196,17 +196,29 @@ function HUDController:Start()
 		end
 	end
 
-	-- The in-match kit opens panels from its own button strip: a wrapper in Main.Left
-	-- named after the panel. A panel added to PANEL_NAMES gets its button wired here.
+	-- The in-match kit opens panels from its own button strip: a wrapper in Main.Left named
+	-- after the panel. A panel added to PANEL_NAMES gets its button wired here.
 	local main = playerGui:FindFirstChild("Main")
 	local left = main and main:FindFirstChild("Left")
-	for name in pairs(panels) do
-		local opener = left and left:FindFirstChild(name)
-		if opener then
-			connectButton(opener, function()
-				HUDController:TogglePanel(name)
-			end)
+
+	local function wireOpener(opener: Instance)
+		if not panels[opener.Name] or opener:GetAttribute("OpenerWired") then
+			return
 		end
+		opener:SetAttribute("OpenerWired", true)
+		local name = opener.Name
+		connectButton(opener, function()
+			HUDController:TogglePanel(name)
+		end)
+	end
+
+	if left then
+		for _, child in ipairs(left:GetChildren()) do
+			wireOpener(child)
+		end
+		-- A wrapper can arrive after this Start — CraftingController clones one when the strip
+		-- is missing it — and an opener that binds late beats one that never binds.
+		left.ChildAdded:Connect(wireOpener)
 	end
 
 	-- Every panel's Header.ButtonExit closes it: the panels are opened by their own

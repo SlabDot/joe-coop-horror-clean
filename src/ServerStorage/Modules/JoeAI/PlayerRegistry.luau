@@ -17,12 +17,17 @@ type TargetSnapshot = Types.TargetSnapshot
 type PlayerRegistry = {
 	players: {Player},
 	playerSet: {[Player]: boolean},
+	filter: ((Player) -> boolean)?,
+	ignoredUntil: {[Player]: number},
 	playerAddedConnection: RBXScriptConnection?,
 	playerRemovingConnection: RBXScriptConnection?,
 	started: boolean,
 	AddPlayer: (self: PlayerRegistry, player: Player) -> (),
 	RemovePlayer: (self: PlayerRegistry, player: Player) -> (),
 	Start: (self: PlayerRegistry) -> (),
+	SetFilter: (self: PlayerRegistry, filter: ((Player) -> boolean)?) -> (),
+	Ignore: (self: PlayerRegistry, player: Player, seconds: number) -> (),
+	IsEligible: (self: PlayerRegistry, player: Player) -> boolean,
 	GetPlayers: (self: PlayerRegistry) -> {Player},
 	GetSnapshot: (self: PlayerRegistry, player: Player) -> TargetSnapshot?,
 	GetSnapshots: (self: PlayerRegistry) -> {TargetSnapshot},
@@ -40,6 +45,8 @@ function PlayerRegistry.new(): PlayerRegistry
 	return setmetatable({
 		players = {},
 		playerSet = {},
+		filter = nil,
+		ignoredUntil = {},
 		playerAddedConnection = nil,
 		playerRemovingConnection = nil,
 		started = false,
@@ -61,6 +68,7 @@ function PlayerRegistry.RemovePlayer(self: PlayerRegistry, player: Player)
 	end
 
 	self.playerSet[player] = nil
+	self.ignoredUntil[player] = nil
 	local index = table.find(self.players, player)
 	if index then
 		table.remove(self.players, index)
@@ -85,12 +93,44 @@ function PlayerRegistry.Start(self: PlayerRegistry)
 	end
 end
 
+function PlayerRegistry.SetFilter(self: PlayerRegistry, filter: ((Player) -> boolean)?)
+	self.filter = filter
+end
+
+function PlayerRegistry.Ignore(self: PlayerRegistry, player: Player, seconds: number)
+	self.ignoredUntil[player] = os.clock() + seconds
+end
+
+function PlayerRegistry.IsEligible(self: PlayerRegistry, player: Player): boolean
+	if not self.playerSet[player] or player.Parent ~= Players then
+		return false
+	end
+	local ignoredUntil = self.ignoredUntil[player]
+	if ignoredUntil then
+		if os.clock() < ignoredUntil then
+			return false
+		end
+		self.ignoredUntil[player] = nil
+	end
+	local filter = self.filter
+	return filter == nil or filter(player)
+end
+
 function PlayerRegistry.GetPlayers(self: PlayerRegistry): {Player}
-	return self.players
+	if not self.filter and next(self.ignoredUntil) == nil then
+		return self.players
+	end
+	local eligible: {Player} = {}
+	for _, player in self.players do
+		if self:IsEligible(player) then
+			table.insert(eligible, player)
+		end
+	end
+	return eligible
 end
 
 function PlayerRegistry.GetSnapshot(self: PlayerRegistry, player: Player): TargetSnapshot?
-	if not self.playerSet[player] or player.Parent ~= Players then
+	if not self:IsEligible(player) then
 		return nil
 	end
 
@@ -143,6 +183,8 @@ function PlayerRegistry.Destroy(self: PlayerRegistry)
 
 	table.clear(self.players)
 	table.clear(self.playerSet)
+	table.clear(self.ignoredUntil)
+	self.filter = nil
 	self.started = false
 end
 

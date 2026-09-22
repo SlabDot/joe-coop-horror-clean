@@ -151,6 +151,9 @@ function Jumpscare.Run(context, target, isActive)
 		local duration = (track.Length > 0 and track.Length or 2) / 0.75 + 0.5
 		local finished = waitWhileActive(duration, targetIsCurrent)
 		if finished and targetIsCurrent() then
+			if context.onCaught then
+				context.onCaught(player)
+			end
 			targetHumanoid.Health = 0
 		end
 		return finished

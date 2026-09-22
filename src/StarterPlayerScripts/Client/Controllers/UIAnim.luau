@@ -1121,7 +1121,9 @@ function UIAnim.Pulse(obj: GuiObject?, strength: number?)
 	end)
 end
 
-local stampTokens: { [GuiObject]: number } = {}
+-- Weak keys on both: these run on list items (a crafting card, a hotbar slot) that are
+-- destroyed and re-cloned on every rebuild, and a strong key would pin every dead clone.
+local stampTokens: { [GuiObject]: number } = setmetatable({}, { __mode = "k" }) :: any
 
 --[[
 	Land one element onto its resting scale from `from` × it — over 1 for a headline
@@ -1151,7 +1153,7 @@ function UIAnim.Stamp(obj: GuiObject?, from: number?, delay: number?)
 	end)
 end
 
-local holdTokens: { [GuiObject]: number } = {}
+local holdTokens: { [GuiObject]: number } = setmetatable({}, { __mode = "k" }) :: any
 
 local HOLD_SCALE = 1.16
 local HOLD_BREATHE = 1.035

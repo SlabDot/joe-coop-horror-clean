@@ -2,6 +2,7 @@
 
 -- // Roblox Services
 
+local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -381,9 +382,12 @@ end
 
 local function setTelevisionEnabled(enabled: boolean)
 	televisionEnabled = enabled
-	local current: Instance? = Workspace
-	for _, name in { "House", "EventSpecials", "TV", "Television", "SCREEN" } do
-		current = current and current:FindFirstChild(name)
+	local current: Instance? = nil
+	for _, tagged in CollectionService:GetTagged("JoeTelevision") do
+		if tagged:IsA("BasePart") and tagged:IsDescendantOf(Workspace) then
+			current = tagged
+			break
+		end
 	end
 	if not current then
 		lastTelevision = nil
@@ -458,6 +462,11 @@ local function handleEvent(eventState: EventState?)
 		elseif eventState.phase == "exiting" then
 			setTelevisionEnabled(false)
 			playTrack("SofaSitStart", 0.1)
+			local standUp = tracks.SofaSitStart
+			if standUp then
+				standUp.TimePosition = standUp.Length
+				standUp:AdjustSpeed(-1)
+			end
 		else
 			setTelevisionEnabled(false)
 		end
