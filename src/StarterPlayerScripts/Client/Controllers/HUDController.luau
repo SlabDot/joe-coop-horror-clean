@@ -3,8 +3,9 @@
 	Owns popup panel open/close — the SINGLE owner of panel visibility, so
 	no two controllers can fight over the same frame.
 
-	Each popup is its own ScreenGui with a uniform shell (see UIKit.Panel):
-	    <Panel>.Frame.Header.ButtonExit + <Panel>.Frame.Content
+	A popup is either its own ScreenGui with the kit shell (<Panel>.Frame.Header.ButtonExit +
+	<Panel>.Frame.Content) or a Frame under the in-match Main ScreenGui. UIKit.Panel resolves
+	both, so this file does not care which a place authored.
 
 	* Opening one panel closes every other.
 	* Every panel's Header.ButtonExit closes it, so a panel its own controller opened
@@ -29,6 +30,8 @@ local Sfx = require(ReplicatedStorage.Shared.Util.Sfx)
 local player = Players.LocalPlayer
 
 local HUDController = {}
+
+local locked = false
 
 local function rfind(root: Instance?, name: string): Instance?
 	if not root then return nil end
@@ -75,17 +78,16 @@ function HUDController:Start()
 
 	playerGui:WaitForChild("HUD", 30)
 
-	-- Every popup in this kit is its OWN ScreenGui with a uniform shell:
-	--     <Panel>.Frame.Header.ButtonExit  +  <Panel>.Frame.Content
-	-- Panels live in EITHER home: their own ScreenGui, or a Frame under
-	-- HUD.Center (the "Swift" centre set). UIKit.Panel resolves both — see there.
-	--
-	-- We WAIT for each one: they replicate with StarterGui and can land after
-	-- this Start on a slow join. A one-shot FindFirstChild then resolved to nil
-	-- and no ButtonExit got wired, so a panel opened by anything else couldn't
-	-- be closed.
+	-- We WAIT for each one: they replicate with StarterGui and can land after this Start on a
+	-- slow join. A one-shot FindFirstChild then resolved to nil and no ButtonExit got wired,
+	-- so a panel opened by anything else couldn't be closed.
+	-- Registering a panel here is what makes it exclusive: opening any of them closes the rest.
+	-- HUD chrome does not belong here — the hotbar, the hunger bar and the spectate strip are
+	-- worn for a whole round, not opened, so their own controllers own them.
 	local PANEL_NAMES = {
 		"Settings",
+		"Inventory",
+		"Crafting",
 	}
 
 	local panels: { [string]: GuiObject } = {}
@@ -148,6 +150,9 @@ function HUDController:Start()
 	-- controller that wants its panel shown asks by name and gets the exclusive
 	-- open (and the sfx/pop) for free.
 	HUDController.OpenPanel = function(_, name: string)
+		if locked then
+			return false
+		end
 		local frame = panels[name]
 		if not frame then
 			warn(("[HUDController] OpenPanel('%s') — no such panel"):format(name))
@@ -180,6 +185,15 @@ function HUDController:Start()
 
 	HUDController.IsPanelOpen = function(_, name: string): boolean
 		return isVisible(panels[name])
+	end
+
+	-- Held by whatever is modal — the end-of-round screen — so a button press behind it
+	-- cannot open a panel underneath the thing covering the screen.
+	HUDController.SetPanelsLocked = function(_, isLocked: boolean)
+		locked = isLocked
+		if isLocked then
+			openOnly(nil)
+		end
 	end
 
 	-- The in-match kit opens panels from its own button strip: a wrapper in Main.Left

@@ -16,6 +16,7 @@ local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 local RoundState = Packet("RoundState")
 local RequestRoundState = Packet("RequestRoundState")
 local RoundResult = Packet("RoundResult")
+local LeaveMatch = Packet("LeaveMatch")
 
 local TICK_SECONDS = 0.25
 local SPAWN_LIFT = 3
@@ -124,6 +125,23 @@ local function setStatus(player: Player, status: PlayerStatus)
 	end
 	entry.status = status
 	broadcastState()
+end
+
+-- Quitting is the same shape as disconnecting: a quitter stops counting toward the end
+-- conditions, so a team that all quits resolves the round instead of running over an empty house.
+function RoundService:Leave(player: Player): boolean
+	if not matchPlayers[player] then
+		return false
+	end
+	if phase ~= "Countdown" and phase ~= "Active" then
+		return false
+	end
+
+	matchPlayers[player] = nil
+	sendToLobby(player)
+	broadcastState()
+	log:Info("%s left match %d", player.Name, matchId)
+	return true
 end
 
 function RoundService:GetPhase(): RoundConfig.Phase
@@ -310,6 +328,10 @@ function RoundService:Start()
 			matchId = matchId,
 			players = statusList(),
 		})
+	end)
+
+	LeaveMatch.OnServerEvent:Connect(function(player)
+		self:Leave(player)
 	end)
 
 	GameEvents.PlayerEscaped:Connect(function(player)

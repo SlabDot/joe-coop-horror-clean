@@ -3,6 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
@@ -116,6 +117,10 @@ function RespawnController:Show(outcome: string?, status: string?)
 		return
 	end
 
+	-- Modal: whatever the player had open goes away first (closing after the card opened
+	-- would drop the backdrop out from under it), and nothing can be opened behind it.
+	Loader.HUDController:SetPanelsLocked(true)
+
 	frame.BackgroundTransparency = 1
 	frame.Visible = true
 	TweenService:Create(frame, BACKDROP_IN, { BackgroundTransparency = backdropAlpha }):Play()
@@ -136,6 +141,7 @@ function RespawnController:Hide()
 	if not frame or not frame.Visible then
 		return
 	end
+	Loader.HUDController:SetPanelsLocked(false)
 	TweenService:Create(frame, BACKDROP_OUT, { BackgroundTransparency = 1 }):Play()
 	if card then
 		UIAnim.Close(card, function()

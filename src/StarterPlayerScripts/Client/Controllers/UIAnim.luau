@@ -472,6 +472,24 @@ function UIAnim.AnyPanelOpen(): boolean
 	return anyPanelOpen
 end
 
+--[[
+	Bind one piece of HUD chrome — the hunger bar, the spectate strip, the leave button — to
+	`shouldShow`, and stand it down for as long as any menu is up. Returns the refresh to call
+	whenever the controller's own half of that condition changes.
+]]
+function UIAnim.Chrome(obj: GuiObject?, shouldShow: () -> boolean): () -> ()
+	local function refresh()
+		if not (obj and obj.Parent) then return end
+		if shouldShow() and not anyPanelOpen then
+			UIAnim.Show(obj)
+		else
+			UIAnim.Hide(obj)
+		end
+	end
+	UIAnim.OnPanelsOpenChanged(refresh)
+	return refresh
+end
+
 local function screenOrder(frame: GuiObject): number?
 	local node: Instance? = frame
 	while node do
@@ -606,7 +624,16 @@ end
 local function cascadeTarget(frame: GuiObject): Instance?
 	if frame:GetAttribute("UIAnimNoStagger") == true then return nil end
 	local content = frame:FindFirstChild("Content") or frame:FindFirstChild("HOLDER")
-	if not content then return nil end
+	if not content then
+		-- The in-match kit has no Content shell: its rows sit in a ScrollingFrame hung
+		-- straight off the panel.
+		for _, child in ipairs(frame:GetChildren()) do
+			if child:IsA("ScrollingFrame") and child.Visible then
+				return child
+			end
+		end
+		return nil
+	end
 	for _, child in ipairs(content:GetChildren()) do
 		if child:IsA("ScrollingFrame") and child.Visible then
 			return child

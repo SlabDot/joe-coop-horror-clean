@@ -128,4 +128,6 @@ Packet("StaminaState", Packet.Any) -- server -> client { stamina, max, sprinting
 Packet("SprintIntent", Packet.Any) -- client -> server { sprinting }
 Packet("RequestStaminaState", Packet.Any) -- client -> server {}
 
+Packet("LeaveMatch", Packet.Any) -- client -> server {} quit the round early, back to the lobby
+
 return {}

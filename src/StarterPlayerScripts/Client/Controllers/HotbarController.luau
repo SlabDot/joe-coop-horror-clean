@@ -67,6 +67,7 @@ local crafted: { { itemId: string, charges: number } } = {}
 local entries: { Entry } = {}
 local selectedItemId: string? = nil
 local lastCount = -1
+local strip: Frame? = nil
 
 local function clearSlot(slot: Slot)
 	if slot.icon then
@@ -242,6 +243,19 @@ function HotbarController:HasItems(): boolean
 	return #entries > 0
 end
 
+-- The dead cannot use what they were carrying: SpectateController tucks the strip away rather
+-- than leaving five live buttons under a spectator camera.
+function HotbarController:SetHidden(hidden: boolean)
+	if not strip then
+		return
+	end
+	if hidden then
+		UIAnim.Hide(strip)
+	else
+		UIAnim.Show(strip)
+	end
+end
+
 function HotbarController:Use(index: number)
 	local entry = entries[index]
 	if not entry then
@@ -283,6 +297,7 @@ function HotbarController:Start()
 		log:Warn("Main.Hotbar not found; controller idle")
 		return
 	end
+	strip = hotbar
 
 	for index = 1, SLOT_COUNT do
 		local frame = hotbar:FindFirstChild(tostring(index))

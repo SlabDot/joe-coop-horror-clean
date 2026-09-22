@@ -12,6 +12,8 @@
 		/resettutorial              wipe tutorial progress & replay it from step 1
 		/results [kind] [secs]      fake an end-of-round screen at yourself: caught (default),
 		                            escaped, team, timeup, or "off" to close it early
+		/spectate [off]             fake being caught mid-round, so the spectate camera and its
+		                            strip come up over the other players in the server
 		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
 		                            No args = you; a name = that player; "all confirm"
 		                            = everyone in the server. Alias: /wipe
@@ -72,7 +74,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /results [kind], /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /results [kind], /spectate [off], /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -201,13 +203,9 @@ handlers["reset"] = doReset
 -- as "reset", and a dev command you cannot remember the name of is a dead command.
 handlers["wipe"] = doReset
 
---[[
-	/results — drive the end-of-round screen without playing a round out.
-
-	The screen is fed by RoundResult plus the Ending phase of RoundState, so this sends
-	that pair to the CALLER only. A real round's next broadcast overwrites whatever this
-	left behind, which is why it is safe to fire mid-match.
-]]
+-- The end-of-round screen is fed by RoundResult plus the Ending phase of RoundState, so this
+-- sends that pair to the CALLER only. A real round's next broadcast overwrites it, which is
+-- what makes both of these safe to fire mid-match.
 local RESULT_KINDS: { [string]: { outcome: string, status: string } } = {
 	caught = { outcome = "Caught", status = "Caught" },
 	escaped = { outcome = "Escaped", status = "Escaped" },
@@ -215,13 +213,13 @@ local RESULT_KINDS: { [string]: { outcome: string, status: string } } = {
 	timeup = { outcome = "TimeUp", status = "Alive" },
 }
 
-local function sendPhase(player: Player, phase: string, duration: number)
+local function sendPhase(player: Player, phase: string, duration: number, players: { any }?)
 	RoundStatePacket:FireClient(player, {
 		phase = phase,
 		startedAt = TimerKit.Now(),
 		duration = duration,
 		matchId = -1,
-		players = {},
+		players = players or {},
 	})
 end
 
@@ -256,6 +254,30 @@ handlers["results"] = function(player, args)
 			sendPhase(player, "Lobby", 0)
 		end
 	end)
+end
+
+-- Nothing fires GameEvents.PlayerCaught yet (that is Joe's lane), so the only way into the
+-- spectate flow is to tell one client it is dead while everyone else is alive.
+handlers["spectate"] = function(player, args)
+	if (args[1] or ""):lower() == "off" then
+		sendPhase(player, "Lobby", 0)
+		reply(player, "Spectate off", "success")
+		return
+	end
+
+	local players = { { userId = player.UserId, status = "Caught" } }
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			table.insert(players, { userId = other.UserId, status = "Alive" })
+		end
+	end
+	if #players < 2 then
+		reply(player, "Nobody else in this server to spectate", "error")
+		return
+	end
+
+	sendPhase(player, "Active", RoundConfig.Phases.Active, players)
+	reply(player, ("Spectating %d player(s) — /spectate off to stop"):format(#players - 1), "success")
 end
 
 handlers["resettutorial"] = function(player)

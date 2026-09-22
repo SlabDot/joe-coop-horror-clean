@@ -9,7 +9,7 @@
 	Toggle: the on-screen "🛠 ADMIN" button, or the RightShift key.
 
 	Commands used (defined in CommandService): /currency, /skipdaily, /resetdaily,
-	/resettutorial, /results, /reset.
+	/resettutorial, /results, /spectate, /reset.
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -70,6 +70,8 @@ local ITEMS = {
 	{ kind = "cmd", text = "🏃  Results: You Escaped",  cmd = "/results escaped", color = PURPLE },
 	{ kind = "cmd", text = "😢  Results: Team Escaped", cmd = "/results team",    color = PURPLE },
 	{ kind = "cmd", text = "⏱  Results: Out Of Time",  cmd = "/results timeup",  color = PURPLE },
+	{ kind = "cmd", text = "👁  Spectate (fake caught)", cmd = "/spectate",     color = ORANGE },
+	{ kind = "cmd", text = "👁  Spectate Off",           cmd = "/spectate off", color = ORANGE },
 
 	{ kind = "header", text = "DANGER" },
 	{ kind = "cmd", text = "♻  RESET DATA (kick)", cmd = "/reset", color = RED, confirm = true },

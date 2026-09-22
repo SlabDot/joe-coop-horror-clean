@@ -2,6 +2,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
@@ -16,6 +17,7 @@ local CraftResult = Packet("CraftResult")
 
 local CARD_NAME = "Next"
 local ROW_NAME = "Material"
+local PANEL_NAME = "Crafting"
 
 type Recipe = {
 	id: string,
@@ -32,7 +34,6 @@ type Recipe = {
 local CraftingController = {}
 
 local log = Log.new("CraftingController")
-local panel: Frame? = nil
 local list: ScrollingFrame? = nil
 local cardTemplate: Frame? = nil
 local rowTemplate: Frame? = nil
@@ -111,13 +112,17 @@ local function renderCards()
 	end
 end
 
+-- HUDController owns panel visibility; see InventoryController for the same delegation.
 function CraftingController:IsOpen(): boolean
-	return HudKit.IsOpen(panel)
+	return Loader.HUDController:IsPanelOpen(PANEL_NAME)
 end
 
 function CraftingController:SetOpen(open: boolean)
-	HudKit.SetOpen(panel, open)
-	if open then
+	if not open then
+		Loader.HUDController:ClosePanel(PANEL_NAME)
+		return
+	end
+	if Loader.HUDController:OpenPanel(PANEL_NAME) then
 		RequestCrafting:Fire({})
 	end
 end
@@ -140,7 +145,6 @@ function CraftingController:Start()
 		log:Warn("Main.Crafting not found; controller idle")
 		return
 	end
-	panel = crafting
 
 	local scroller = crafting:FindFirstChild("ScrollingFrame")
 	if not scroller or not scroller:IsA("ScrollingFrame") then
@@ -171,10 +175,6 @@ function CraftingController:Start()
 		log:Warn("no '%s' card template in Main.Crafting.ScrollingFrame; controller idle", CARD_NAME)
 		return
 	end
-
-	HudKit.Button(crafting:FindFirstChild("Close"), function()
-		self:SetOpen(false)
-	end)
 
 	CraftSnapshot.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" or type(data.recipes) ~= "table" then

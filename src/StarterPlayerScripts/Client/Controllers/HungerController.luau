@@ -42,6 +42,7 @@ local starvingNow = false
 local wasLow = false
 local lastStarvingPulse = 0
 local answered = false
+local refreshChrome: () -> () = function() end
 
 -- The authored panel holds two same-named `Number` labels: a standing hint and the readout.
 -- The readout is the one whose authored text names the bar.
@@ -181,6 +182,9 @@ function HungerController:Start()
 	restPosition = if hotbar then UDim2.new(hunger.Position.X, hotbar.Position.Y) else hunger.Position
 
 	hunger.Visible = false
+	refreshChrome = UIAnim.Chrome(hunger, function()
+		return answered
+	end)
 
 	local Hotbar = Loader.HotbarController
 	if Hotbar then
@@ -198,7 +202,7 @@ function HungerController:Start()
 		answered = true
 		-- Shown as soon as the server answers rather than only in a round: RoundService never
 		-- puts anyone in a match yet, so the round gate hid the bar permanently.
-		hunger.Visible = true
+		refreshChrome()
 	end)
 
 	RunService.RenderStepped:Connect(step)

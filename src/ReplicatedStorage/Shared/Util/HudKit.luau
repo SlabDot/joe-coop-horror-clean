@@ -36,16 +36,6 @@ function HudKit.Panel(name: string): Frame?
 	return if frame and frame:IsA("Frame") then frame else nil
 end
 
-function HudKit.SetOpen(panel: Frame?, open: boolean)
-	if panel then
-		panel.Visible = open
-	end
-end
-
-function HudKit.IsOpen(panel: Frame?): boolean
-	return panel ~= nil and panel.Visible
-end
-
 -- The authored wrappers hold their GuiButton as a child rather than being one.
 function HudKit.Button(frame: Instance?, onClick: () -> ()): RBXScriptConnection?
 	local button = frame and frame:FindFirstChildWhichIsA("GuiButton")

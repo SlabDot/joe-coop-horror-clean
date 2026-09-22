@@ -1,6 +1,7 @@
 --!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
@@ -10,11 +11,11 @@ local Log = require(ReplicatedStorage.Shared.Util.Log)
 local CarrySnapshot = Packet("CarrySnapshot")
 
 local SLOT_NAME = "Slot"
+local PANEL_NAME = "Inventory"
 
 local InventoryController = {}
 
 local log = Log.new("InventoryController")
-local panel: Frame? = nil
 local list: ScrollingFrame? = nil
 local slotTemplate: Frame? = nil
 local emptyLabel: TextLabel? = nil
@@ -43,16 +44,22 @@ local function render(materials: { [string]: number })
 	end
 end
 
+-- HUDController owns panel visibility: it holds the exclusivity rule, the motion and the
+-- Close/opener wiring for every panel. This controller only fills the one it is handed.
 function InventoryController:IsOpen(): boolean
-	return HudKit.IsOpen(panel)
+	return Loader.HUDController:IsPanelOpen(PANEL_NAME)
 end
 
 function InventoryController:SetOpen(open: boolean)
-	HudKit.SetOpen(panel, open)
+	if open then
+		Loader.HUDController:OpenPanel(PANEL_NAME)
+	else
+		Loader.HUDController:ClosePanel(PANEL_NAME)
+	end
 end
 
 function InventoryController:Toggle()
-	self:SetOpen(not self:IsOpen())
+	Loader.HUDController:TogglePanel(PANEL_NAME)
 end
 
 function InventoryController:Init() end
@@ -63,7 +70,6 @@ function InventoryController:Start()
 		log:Warn("Main.Inventory not found; controller idle")
 		return
 	end
-	panel = inventory
 
 	local scroller = inventory:FindFirstChild("ScrollingFrame")
 	if not scroller or not scroller:IsA("ScrollingFrame") then
@@ -83,16 +89,6 @@ function InventoryController:Start()
 		empty.Visible = true
 		emptyLabel = empty
 	end
-
-	HudKit.Button(inventory:FindFirstChild("Close"), function()
-		self:SetOpen(false)
-	end)
-
-	local main = HudKit.Main()
-	local left = main and main:FindFirstChild("Left")
-	HudKit.Button(left and left:FindFirstChild("Inventory"), function()
-		self:Toggle()
-	end)
 
 	CarrySnapshot.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" or type(data.materials) ~= "table" then
