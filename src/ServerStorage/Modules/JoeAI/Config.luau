@@ -290,6 +290,7 @@ local Config = table.freeze({
 	DoorInteractionRange = 15,
 	DebugPath = false,
 	DebugStrategy = false,
+	OverlayEventCount = 8,
 	CarEventEnabled = false,
 	ForceInitialCarEvent = false,
 })
