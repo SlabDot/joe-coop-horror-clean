@@ -95,6 +95,19 @@ GameConfig.Hunger = {
 		MaxPickups = 24,
 		PickupHoldSeconds = 0.4,
 		PromptDistance = 10,
+		-- On top of the authored props, a round places this many meals from
+		-- ReplicatedStorage.Assets.Food on random JoeFoodSpawn points.
+		SpawnCount = 10,
+		SpawnWeights = {
+			Fries = 6,
+			CoffeeCake = 5,
+			StrawberryPie = 4,
+			SpicySoup = 4,
+			BreakfastWaffle = 4,
+			CornWrap = 3,
+			LoadedDog = 2,
+			VeggieBurger = 2,
+		},
 	},
 }
 

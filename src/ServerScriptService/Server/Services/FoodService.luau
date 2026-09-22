@@ -1,6 +1,7 @@
 --!strict
--- Food the players find in the house. The props are authored in the place file, not spawned:
--- any Model named after a `Found` recipe is a pickup, and a round arms a random subset of them.
+-- Food the players find in the house. Any authored Model named after a `Found` recipe is a
+-- pickup and a round arms a random subset of them; on top of that, meals from
+-- ReplicatedStorage.Assets.Food are spawned on random JoeFoodSpawn points.
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -15,6 +16,9 @@ local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
 
 local PROMPT_NAME = "FoodPrompt"
+local SPAWN_TAG = "JoeFoodSpawn"
+local ASSET_FOLDER = "Food"
+local SPAWNED_FOLDER = "Food"
 -- Slack on the prompt's own distance for the server's reach check, so a player at the very
 -- edge is not rejected over a frame of movement between the trigger and the position read.
 local REACH_SLACK = 4
@@ -25,6 +29,7 @@ type Pickup = {
 	part: BasePart,
 	parent: Instance,
 	prompt: ProximityPrompt,
+	spawned: boolean,
 }
 
 local FoodService = {}
@@ -32,6 +37,15 @@ local FoodService = {}
 local log = Log.new("FoodService")
 local pickups: { [ProximityPrompt]: Pickup } = {}
 local taken: { Pickup } = {}
+local spawnedModels: { Model } = {}
+local warnedAsset: { [string]: boolean } = {}
+
+local function shuffle<T>(list: { T })
+	for index = #list, 2, -1 do
+		local swap = math.random(index)
+		list[index], list[swap] = list[swap], list[index]
+	end
+end
 
 local function foodIds(): { [string]: boolean }
 	local ids: { [string]: boolean } = {}
@@ -98,9 +112,14 @@ local function clearPickups()
 		pickup.model.Parent = pickup.parent
 	end
 	table.clear(taken)
+
+	for _, model in spawnedModels do
+		model:Destroy()
+	end
+	table.clear(spawnedModels)
 end
 
-local function arm(itemId: string, model: Model): boolean
+local function arm(itemId: string, model: Model, spawned: boolean): boolean
 	local part = anchorPart(model)
 	if not part then
 		return false
@@ -122,23 +141,102 @@ local function arm(itemId: string, model: Model): boolean
 		part = part,
 		parent = model.Parent :: Instance,
 		prompt = prompt,
+		spawned = spawned,
 	}
 	return true
+end
+
+local function spawnedFolder(): Folder
+	local props = Maps.MatchProps()
+	local existing = props:FindFirstChild(SPAWNED_FOLDER)
+	if existing and existing:IsA("Folder") then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = SPAWNED_FOLDER
+	folder.Parent = props
+	return folder
+end
+
+local function assetFor(itemId: string): Model?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local folder = assets and assets:FindFirstChild(ASSET_FOLDER)
+	local template = folder and folder:FindFirstChild(itemId)
+	if template and template:IsA("Model") then
+		return template
+	end
+	if not warnedAsset[itemId] then
+		warnedAsset[itemId] = true
+		log:Warn("no model '%s' in ReplicatedStorage.Assets.%s", itemId, ASSET_FOLDER)
+	end
+	return nil
+end
+
+local function rollMeal(): string?
+	local total = 0
+	for itemId, weight in GameConfig.Hunger.Food.SpawnWeights do
+		if CraftingConfig.GetRecipe(itemId) then
+			total += weight
+		end
+	end
+	if total <= 0 then
+		return nil
+	end
+
+	local roll = math.random() * total
+	for itemId, weight in GameConfig.Hunger.Food.SpawnWeights do
+		if not CraftingConfig.GetRecipe(itemId) then
+			continue
+		end
+		roll -= weight
+		if roll <= 0 then
+			return itemId
+		end
+	end
+	return nil
+end
+
+local function spawnMeals(): number
+	local points = Maps.TaggedParts(SPAWN_TAG)
+	if #points == 0 then
+		log:Warn("no %s points in the map; no meals spawn this round", SPAWN_TAG)
+		return 0
+	end
+	shuffle(points)
+
+	local folder = spawnedFolder()
+	local spawned = 0
+	for index = 1, math.min(GameConfig.Hunger.Food.SpawnCount, #points) do
+		local itemId = rollMeal()
+		local template = itemId and assetFor(itemId)
+		if not itemId or not template then
+			continue
+		end
+
+		local point = points[index]
+		local surface = point.CFrame * CFrame.new(0, -point.Size.Y / 2, 0)
+		local model = template:Clone()
+		model:PivotTo(surface * CFrame.Angles(0, math.random() * math.pi * 2, 0))
+		model.Parent = folder
+		table.insert(spawnedModels, model)
+
+		if arm(itemId, model, true) then
+			spawned += 1
+		end
+	end
+	return spawned
 end
 
 function FoodService:Populate()
 	clearPickups()
 
 	local candidates = findFoodModels()
+	local spawned = spawnMeals()
 	if #candidates == 0 then
-		log:Warn("no food props under %s; nothing to eat this round", searchRoot():GetFullName())
+		log:Warn("no food props under %s; only spawned meals this round", searchRoot():GetFullName())
 		return
 	end
-
-	for index = #candidates, 2, -1 do
-		local swap = math.random(index)
-		candidates[index], candidates[swap] = candidates[swap], candidates[index]
-	end
+	shuffle(candidates)
 
 	local armed = 0
 	local budget = GameConfig.Hunger.Food.MaxPickups
@@ -146,12 +244,12 @@ function FoodService:Populate()
 		if armed >= budget then
 			break
 		end
-		if arm(candidate.itemId, candidate.model) then
+		if arm(candidate.itemId, candidate.model, false) then
 			armed += 1
 		end
 	end
 
-	log:Info("armed %d of %d food props", armed, #candidates)
+	log:Info("armed %d of %d food props and spawned %d meals", armed, #candidates, spawned)
 end
 
 function FoodService:Take(player: Player, prompt: ProximityPrompt): boolean
@@ -187,10 +285,13 @@ function FoodService:Take(player: Player, prompt: ProximityPrompt): boolean
 
 	pickups[prompt] = nil
 	prompt:Destroy()
-	-- The prop is authored in the place file, so it is parked rather than destroyed and put
-	-- back when the round ends.
-	pickup.model.Parent = nil
-	table.insert(taken, pickup)
+	if pickup.spawned then
+		pickup.model:Destroy()
+	else
+		-- An authored prop is parked rather than destroyed and put back when the round ends.
+		pickup.model.Parent = nil
+		table.insert(taken, pickup)
+	end
 
 	local profile = JoeConfig.Hearing[Enums.NoiseKind.Drop]
 	if profile then
