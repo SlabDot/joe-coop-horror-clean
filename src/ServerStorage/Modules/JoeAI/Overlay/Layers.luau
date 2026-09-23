@@ -255,6 +255,9 @@ local layers: {Layer} = {
 			if blackboard.chaseGoal then
 				frame:Point(blackboard.chaseGoal, ORANGE, if blackboard.occluded then "predicted" else "goal")
 			end
+			if blackboard.trailPosition then
+				frame:Point(blackboard.trailPosition, ORANGE, "trail")
+			end
 			if blackboard.searchPoints then
 				frame:Path(blackboard.searchPoints, ORANGE, blackboard.searchIndex)
 				frame:Text(string.format(

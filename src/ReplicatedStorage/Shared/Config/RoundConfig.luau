@@ -2,6 +2,15 @@
 
 export type Phase = "Lobby" | "Countdown" | "Active" | "Ending"
 
+export type DifficultyId = "Easy" | "Normal" | "Hard"
+
+export type Difficulty = {
+	id: DifficultyId,
+	name: string,
+	healthAfterCatch: { number },
+	graceSeconds: number,
+}
+
 export type Objective = {
 	id: string,
 	name: string,
@@ -52,6 +61,35 @@ RoundConfig.HouseScaling = {
 	[2] = { objectivesRequired = 3, materialNodeMultiplier = 0.85, joeSpeedMultiplier = 0.96 },
 	[3] = { objectivesRequired = 4, materialNodeMultiplier = 1.0, joeSpeedMultiplier = 1.0 },
 	[4] = { objectivesRequired = 5, materialNodeMultiplier = 1.15, joeSpeedMultiplier = 1.04 },
+}
+
+-- How forgiving Joe's grab is. `healthAfterCatch[n]` is the fraction of max health a player is
+-- left on after their nth catch, so its length is how many catches they survive; the next one
+-- ends their round. An empty list means the first grab is final. `graceSeconds` is how long Joe
+-- stops treating them as a target after a survivable catch, measured from the teleport.
+RoundConfig.Difficulty = {
+	Default = "Normal" :: DifficultyId,
+	Order = { "Easy", "Normal", "Hard" } :: { DifficultyId },
+	Tiers = {
+		Easy = {
+			id = "Easy",
+			name = "Easy",
+			healthAfterCatch = { 0.75, 0.5, 0.25 },
+			graceSeconds = 15,
+		},
+		Normal = {
+			id = "Normal",
+			name = "Normal",
+			healthAfterCatch = { 0.6, 0.3 },
+			graceSeconds = 10,
+		},
+		Hard = {
+			id = "Hard",
+			name = "Hard",
+			healthAfterCatch = {},
+			graceSeconds = 0,
+		},
+	} :: { [DifficultyId]: Difficulty },
 }
 
 -- A round ends the moment any of these is true; they are checked in this order.

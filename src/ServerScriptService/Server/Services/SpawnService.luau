@@ -2,7 +2,10 @@
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 
 local HOUSE_TELEPORT_TAG = "JoeHouseTeleport"
@@ -16,6 +19,7 @@ local TELEPORT_COOLDOWN = 1
 local SPAWN_CLEARANCE = 4
 local SPAWN_LIFT = 3
 local STREAM_TIMEOUT = 5
+local AUTO_START_TIMEOUT = 30
 
 local SpawnService = {}
 
@@ -87,6 +91,45 @@ function SpawnService:SendToHouse(player: Player): boolean
 	return true
 end
 
+-- The pad starts a round at once for the player and anyone already queued, skipping the countdown
+-- so the press visibly does something. Outside the lobby phase it falls back to a plain teleport.
+local function enterHouse(player: Player)
+	local RoundService = Loader.RoundService
+	if RoundService:IsInRound(player) or not RoundService:CanStart() then
+		SpawnService:SendToHouse(player)
+		return
+	end
+
+	local MatchmakingService = Loader.MatchmakingService
+	local party = { player }
+	for _, other in Players:GetPlayers() do
+		if other ~= player and MatchmakingService:IsQueued(other) then
+			table.insert(party, other)
+		end
+	end
+
+	if RoundService:StartRound(party, nil, 0) then
+		log:Info("%s started a round from the house pad with %d player(s)", player.Name, #party)
+	else
+		log:Warn("round failed to start from the house pad; teleporting %s instead", player.Name)
+		SpawnService:SendToHouse(player)
+	end
+end
+
+local function autoStart(player: Player)
+	local deadline = os.clock() + AUTO_START_TIMEOUT
+	while player.Parent and os.clock() < deadline do
+		local character = player.Character
+		if character and character:FindFirstChild("HumanoidRootPart") and Loader.RoundService:CanStart() then
+			if not Loader.RoundService:IsInRound(player) then
+				enterHouse(player)
+			end
+			return
+		end
+		task.wait(0.5)
+	end
+end
+
 local function bindPad(instance: Instance)
 	if not instance:IsA("BasePart") or instance:FindFirstChild("EnterHousePrompt") then
 		return
@@ -95,8 +138,8 @@ local function bindPad(instance: Instance)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "EnterHousePrompt"
-	prompt.ActionText = "Enter house"
-	prompt.ObjectText = "Test teleport"
+	prompt.ActionText = "Start round"
+	prompt.ObjectText = "House"
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = PROMPT_DISTANCE
 	prompt.RequiresLineOfSight = false
@@ -119,7 +162,7 @@ local function bindPad(instance: Instance)
 		end
 
 		lastTeleport[player] = now
-		SpawnService:SendToHouse(player)
+		enterHouse(player)
 	end)
 end
 
@@ -139,6 +182,15 @@ function SpawnService:Start()
 	Players.PlayerRemoving:Connect(function(player)
 		lastTeleport[player] = nil
 	end)
+
+	if RunService:IsStudio() and GameConfig.Debug.AutoStartRound then
+		Players.PlayerAdded:Connect(function(player)
+			task.spawn(autoStart, player)
+		end)
+		for _, player in Players:GetPlayers() do
+			task.spawn(autoStart, player)
+		end
+	end
 end
 
 return SpawnService

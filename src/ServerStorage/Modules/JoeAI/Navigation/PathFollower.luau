@@ -103,9 +103,29 @@ function Follower:Clear(stop)
 	self.flightActive = false
 	self.landingReached = nil
 	self.liftUntil = nil
-	if stop and self.root.Parent then
-		self.humanoid:Move(Vector3.zero, false)
+	if stop then
+		self.heading = nil
+		if self.root.Parent then
+			self.humanoid:Move(Vector3.zero, false)
+		end
 	end
+end
+
+-- Eases the move direction toward the new heading instead of snapping at every waypoint and
+-- repath. Sharp turns and jumps take the new heading at once: easing those would carry Joe
+-- wide into a door frame or off a ledge.
+function Follower:SmoothHeading(movement, dt, walking)
+	local previous = self.heading
+	if not walking or self.flightActive or movement.Magnitude < 0.01 or not previous
+		or previous:Dot(movement) < Config.PathTurnSmoothingMinimumDot then
+		self.heading = if movement.Magnitude > 0.01 then movement else nil
+		return movement
+	end
+	local alpha = 1 - math.exp(-Config.PathTurnResponse * dt)
+	local blended = previous:Lerp(movement, alpha)
+	local heading = if blended.Magnitude > 0.01 then blended.Unit else movement
+	self.heading = heading
+	return heading
 end
 
 function Follower:RefreshBlocked()
@@ -204,6 +224,12 @@ function Follower:Update(dt, lagging, progress, owns)
 		local distance = offset.Magnitude
 		local following = points[self.index + 1]
 		local radius = if following then 0.75 else 1.25
+		if following and point.Action == Enum.PathWaypointAction.Walk
+			and following.Action == Enum.PathWaypointAction.Walk then
+			-- Cutting toward the next point early is what keeps corners from looking robotic;
+			-- the WalkBetween check below still refuses any cut that would clip a wall.
+			radius = Config.PathWaypointPassRadius
+		end
 		local takeoff = plan.isVault
 			and following
 			and following.Action == Enum.PathWaypointAction.Jump
@@ -308,6 +334,7 @@ function Follower:Update(dt, lagging, progress, owns)
 		local fraction =
 			math.min(1, distance / math.max(self.humanoid.WalkSpeed * math.max(dt, 1 / 120), 0.1))
 		local jumpScale = (self.flightActive and plan.jumpScale) or 1
+		movement = self:SmoothHeading(movement, dt, point.Action == Enum.PathWaypointAction.Walk)
 		self.humanoid:Move(movement * fraction * jumpScale, false)
 		if not self:Locked() then
 			if now - self.lastProgress > 1.1 then

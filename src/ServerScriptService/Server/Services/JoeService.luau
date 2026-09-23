@@ -19,6 +19,9 @@ local function targetable(player: Player): boolean
 	if not Loader.RoundService:IsInRound(player) then
 		return false
 	end
+	if Loader.CatchService:IsInGrace(player) then
+		return false
+	end
 	local HidingService = Loader.HidingService
 	return not (HidingService and HidingService:IsConcealed(player))
 end
@@ -31,8 +34,9 @@ local function spawnPart(): BasePart?
 	return part
 end
 
-local function onCaught(player: Player)
-	GameEvents.PlayerCaught:Fire(player, Loader.RoundService:SecondsRemaining())
+-- True means this grab ends the player's round, which is what tells the jumpscare to finish them.
+local function onCaught(player: Player): boolean
+	return Loader.CatchService:RegisterCatch(player)
 end
 
 local function bind(joeModel: Model, bound: any)

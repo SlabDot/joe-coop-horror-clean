@@ -22,6 +22,8 @@ local TICK_SECONDS = 0.25
 local SPAWN_LIFT = 3
 local STREAM_TIMEOUT = 5
 local LOBBY_READY_ATTRIBUTE = "LobbyReady"
+local DEFAULT_DIFFICULTY =
+	RoundConfig.Difficulty.Tiers[RoundConfig.Difficulty.Default] :: RoundConfig.Difficulty
 
 export type PlayerStatus = "Alive" | "Escaped" | "Caught" | "Left"
 
@@ -29,6 +31,7 @@ type MatchPlayer = {
 	player: Player,
 	status: PlayerStatus,
 	joinedAt: number,
+	seat: number,
 }
 
 local RoundService = {}
@@ -39,6 +42,7 @@ local phaseTimer: TimerKit.Timer = TimerKit.Start(0)
 local matchId = 0
 local matchPlayers: { [Player]: MatchPlayer } = {}
 local lobbyCooldown: TimerKit.Timer? = nil
+local difficulty: RoundConfig.DifficultyId = RoundConfig.Difficulty.Default
 
 local function statusList(): { { userId: number, status: PlayerStatus } }
 	local list: { { userId: number, status: PlayerStatus } } = {}
@@ -144,6 +148,27 @@ function RoundService:Leave(player: Player): boolean
 	return true
 end
 
+function RoundService:GetDifficulty(): RoundConfig.Difficulty
+	return RoundConfig.Difficulty.Tiers[difficulty] or DEFAULT_DIFFICULTY
+end
+
+-- Seats the player back at their own house spawn, which is how a survivable catch puts them
+-- outside again without giving them a different corner of the yard each time.
+function RoundService:SendToEntrance(player: Player): boolean
+	local entry = matchPlayers[player]
+	if not entry or phase ~= "Active" then
+		return false
+	end
+	local spawns = Loader.HouseService:PlayerSpawns()
+	local spawn = spawns[entry.seat] or spawns[1]
+	if not spawn then
+		log:Warn("no house player spawn; %s was not moved to the entrance", player.Name)
+		return false
+	end
+	seatAt(player, spawn.CFrame)
+	return true
+end
+
 function RoundService:GetPhase(): RoundConfig.Phase
 	return phase
 end
@@ -184,7 +209,11 @@ function RoundService:CanStart(): boolean
 	return true
 end
 
-function RoundService:StartRound(party: { Player }): boolean
+function RoundService:StartRound(
+	party: { Player },
+	difficultyId: RoundConfig.DifficultyId?,
+	countdownSeconds: number?
+): boolean
 	if not self:CanStart() then
 		return false
 	end
@@ -200,26 +229,44 @@ function RoundService:StartRound(party: { Player }): boolean
 	end
 
 	matchId += 1
+	difficulty = if difficultyId and RoundConfig.Difficulty.Tiers[difficultyId]
+		then difficultyId
+		else RoundConfig.Difficulty.Default
 	table.clear(matchPlayers)
+	local seat = 0
 	for _, player in party do
 		if player.Parent then
-			matchPlayers[player] = { player = player, status = "Alive", joinedAt = TimerKit.Now() }
+			seat += 1
+			matchPlayers[player] =
+				{ player = player, status = "Alive", joinedAt = TimerKit.Now(), seat = seat }
 		end
 	end
 
 	Loader.MatchmakingService:SetOpen(false)
-	setPhase("Countdown", RoundConfig.Phases.Countdown)
+	setPhase("Countdown", math.max(0, countdownSeconds or RoundConfig.Phases.Countdown))
 	return true
+end
+
+-- Everyone left before the house opened. Nothing was played, so there is no result screen and
+-- no lobby cooldown to sit through.
+function RoundService:_cancelCountdown()
+	table.clear(matchPlayers)
+	local HouseService = Loader.HouseService
+	if HouseService then
+		HouseService:Teardown()
+	end
+	lobbyCooldown = TimerKit.Start(0)
+	setPhase("Lobby", 0)
+	Loader.MatchmakingService:SetOpen(true)
+	log:Info("match %d cancelled: everyone left during the countdown", matchId)
 end
 
 function RoundService:_beginActive()
 	local HouseService = Loader.HouseService
 	local spawns = HouseService:PlayerSpawns()
 
-	local seat = 0
 	for player, entry in matchPlayers do
-		seat += 1
-		local spawn = spawns[seat] or spawns[1]
+		local spawn = spawns[entry.seat] or spawns[1]
 		if spawn then
 			seatAt(player, spawn.CFrame)
 		end
@@ -298,7 +345,9 @@ end
 
 function RoundService:_tick()
 	if phase == "Countdown" then
-		if TimerKit.IsDone(phaseTimer) then
+		if next(matchPlayers) == nil then
+			self:_cancelCountdown()
+		elseif TimerKit.IsDone(phaseTimer) then
 			self:_beginActive()
 		end
 		return

@@ -201,11 +201,12 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		serverLagging = function()
 			return self:ServerLagging()
 		end,
-		onCaught = function(player: Player)
+		onCaught = function(player: Player): boolean
 			local handler = self.caughtHandler
-			if handler then
-				handler(player)
+			if not handler then
+				return true
 			end
+			return handler(player) ~= false
 		end,
 	}
 
@@ -216,7 +217,7 @@ function Controller.SetTargetFilter(self: any, filter: ((Player) -> boolean)?)
 	self.registry:SetFilter(filter)
 end
 
-function Controller.SetCaughtHandler(self: any, handler: ((Player) -> ())?)
+function Controller.SetCaughtHandler(self: any, handler: ((Player) -> boolean?)?)
 	self.caughtHandler = handler
 end
 

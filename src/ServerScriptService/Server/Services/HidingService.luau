@@ -325,6 +325,10 @@ function HidingService:Start()
 		self:Leave(player, "Caught")
 	end)
 
+	GameEvents.PlayerGrabbed:Connect(function(player)
+		self:Leave(player, "Caught")
+	end)
+
 	HideEnter.OnServerEvent:Connect(function(player: Player, data: any)
 		if type(data) ~= "table" or type(data.uid) ~= "string" then
 			return

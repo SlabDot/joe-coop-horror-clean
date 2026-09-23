@@ -219,6 +219,12 @@ local Config = table.freeze({
 	PathLowSpeedThreshold = 1.5,
 	PathJumpGraceDuration = 0.8,
 	PathWaypointTimeoutMinimum = 2.5,
+	-- Studs from a mid-route waypoint at which Joe starts heading for the next one.
+	PathWaypointPassRadius = 2,
+	-- How fast the move direction eases toward a new heading (1/s). Turns sharper than the
+	-- minimum dot (about 70 degrees) are taken at once.
+	PathTurnResponse = 14,
+	PathTurnSmoothingMinimumDot = 0.35,
 	PathRecomputeDelay = 0.05,
 	PathMaximumRetryDelay = 0.8,
 	-- While following any route the next few studs of corridor are volume-probed
@@ -245,7 +251,10 @@ local Config = table.freeze({
 	ChaseObstacleConfirmationDuration = 0.12,
 	-- Losing sight behind a wall, pillar or door keeps the chase alive: Joe runs
 	-- to where the player is predicted to be for this long before searching.
-	ChaseOcclusionMemoryDuration = 1.4,
+	ChaseOcclusionMemoryDuration = 2,
+	-- For this long after losing sight Joe follows where the player actually went rather than a
+	-- straight-line guess, which ends at the wall they turned behind. Hidden players are excluded.
+	ChaseTrailDuration = 1.2,
 	ChaseOcclusionPredictionTime = 0.8,
 	ChaseOcclusionMaximumPredictionDistance = 12,
 	ChaseMaximumPathAge = 1.1,
