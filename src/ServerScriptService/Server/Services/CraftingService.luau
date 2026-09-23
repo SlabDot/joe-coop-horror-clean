@@ -277,6 +277,10 @@ function CraftingService:Start()
 		self:Cancel(player, "Caught")
 	end)
 
+	GameEvents.PlayerGrabbed:Connect(function(player)
+		self:Cancel(player, "Caught")
+	end)
+
 	GameEvents.PlayerDowned:Connect(function(player)
 		self:Cancel(player, "Downed")
 	end)

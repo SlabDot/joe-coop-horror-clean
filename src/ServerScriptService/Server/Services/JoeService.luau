@@ -11,9 +11,19 @@ local JoeService = {}
 
 local log = Log.new("JoeService")
 local controller: any = nil
+local model: Model? = nil
 
-local function inRound(player: Player): boolean
-	return Loader.RoundService:IsInRound(player)
+-- Joe's eligible targets: in the round, and not hidden from him. A player he watched climb into
+-- a spot is not concealed, so he keeps coming.
+local function targetable(player: Player): boolean
+	if not Loader.RoundService:IsInRound(player) then
+		return false
+	end
+	if Loader.CatchService:IsInGrace(player) then
+		return false
+	end
+	local HidingService = Loader.HidingService
+	return not (HidingService and HidingService:IsConcealed(player))
 end
 
 local function spawnPart(): BasePart?
@@ -24,19 +34,30 @@ local function spawnPart(): BasePart?
 	return part
 end
 
-local function onCaught(player: Player)
-	GameEvents.PlayerCaught:Fire(player, Loader.RoundService:SecondsRemaining())
+-- True means this grab ends the player's round, which is what tells the jumpscare to finish them.
+local function onCaught(player: Player): boolean
+	return Loader.CatchService:RegisterCatch(player)
 end
 
-local function bind(_model: Model, bound: any)
+local function bind(joeModel: Model, bound: any)
 	controller = bound
-	bound:SetTargetFilter(inRound)
+	model = joeModel
+	bound:SetTargetFilter(targetable)
 	bound:SetCaughtHandler(onCaught)
 	if Loader.RoundService:GetPhase() == "Active" then
 		bound:Wake(spawnPart())
 	else
 		bound:Sleep()
 	end
+end
+
+function JoeService:Model(): Model?
+	return model
+end
+
+-- Whether Joe is actively after someone, which is what decides if he saw a player hide.
+function JoeService:IsHunting(): boolean
+	return controller ~= nil and controller.state == "chasing"
 end
 
 function JoeService:Init() end

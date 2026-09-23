@@ -14,6 +14,7 @@
 		                            escaped, team, timeup, or "off" to close it early
 		/spectate [off]             fake being caught mid-round, so the spectate camera and its
 		                            strip come up over the other players in the server
+		/hide [off]                 climb into the nearest hiding spot without being in a round
 		/joedebug [on|off]          toggle Joe's debug overlay (also F7). Hidden in a live server
 		                            while you are alive in a round
 		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
@@ -288,6 +289,40 @@ handlers["joedebug"] = function(player, args)
 	local enabled = if mode == "on" then true elseif mode == "off" then false else not JoeDebugService:IsViewing(player)
 	JoeDebugService:SetEnabled(player, enabled)
 	reply(player, if enabled then "Joe debug on" else "Joe debug off", "success")
+end
+
+-- Hiding is a round mechanic, and a round needs a house and a party; this reaches the same
+-- service without one. Reach still applies: stand at the locker.
+local HIDE_SEARCH_STUDS = 30
+
+handlers["hide"] = function(player, args)
+	local Hiding = Loader.HidingService
+	if not Hiding then
+		reply(player, "HidingService unavailable", "error")
+		return
+	end
+	if (args[1] or ""):lower() == "off" then
+		reply(player, if Hiding:Leave(player, "Command") then "Out" else "You are not hiding", "info")
+		return
+	end
+
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not (root and root:IsA("BasePart")) then
+		reply(player, "No character", "error")
+		return
+	end
+
+	local spotId = Hiding:NearestSpot(root.Position, HIDE_SEARCH_STUDS)
+	if not spotId then
+		reply(player, "No hiding spot within " .. HIDE_SEARCH_STUDS .. " studs", "error")
+		return
+	end
+	if Hiding:Enter(player, spotId, true) then
+		reply(player, "Hidden in " .. spotId .. " — E to leave, Q to peek", "success")
+	else
+		reply(player, "Could not enter " .. spotId .. " (full, on cooldown, or out of reach)", "error")
+	end
 end
 
 handlers["resettutorial"] = function(player)

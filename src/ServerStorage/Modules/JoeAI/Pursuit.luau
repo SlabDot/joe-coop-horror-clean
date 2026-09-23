@@ -242,9 +242,28 @@ local function hasOcclusionMemory(context: any): boolean
 		and os.clock() - lastSeenAt <= finiteNonNegative(Config.ChaseOcclusionMemoryDuration, 0)
 end
 
+-- The real position, read through the registry so a concealed player never leaks, is tracked
+-- for ChaseTrailDuration after sight is lost; after that Joe commits to the last trail point.
+local function getTrailPosition(context: any): Vector3?
+	local blackboard = context.blackboard
+	local player: Player? = context.perception:GetTargetPlayer()
+	local elapsed = os.clock() - context.perception:GetLastSeenAt()
+	if player and elapsed <= finiteNonNegative(Config.ChaseTrailDuration, 0) then
+		local snapshot: TargetSnapshot? = context.perception:GetSnapshot(player)
+		if snapshot and isFiniteVector3(snapshot.position) then
+			blackboard.trailPosition = projectToReachableGround(context, snapshot.position)
+		end
+	end
+	return blackboard.trailPosition
+end
+
 local function getOccludedPrediction(context: any): Vector3?
 	if not hasOcclusionMemory(context) then
 		return nil
+	end
+	local trail = getTrailPosition(context)
+	if trail then
+		return trail
 	end
 	local lastSeenPosition: Vector3 = context.perception:GetLastSeenPosition()
 	if not isFiniteVector3(lastSeenPosition) then
@@ -365,6 +384,10 @@ local function buildSearchQueue(context: any): {SearchPoint}
 	local queue: {SearchPoint} = {}
 	local visited: {[string]: number} = {}
 	addSearchPoint(queue, visited, lastSeenPosition, nil, 0, candidateLimit)
+	local trail: Vector3? = context.blackboard.trailPosition
+	if trail and isFiniteVector3(trail) then
+		addSearchPoint(queue, visited, trail, nil, -3, candidateLimit)
+	end
 
 	local velocity: Vector3 = context.perception:GetLastSeenVelocity()
 	local flatVelocity = isFiniteVector3(velocity) and horizontal(velocity) or Vector3.zero
@@ -439,6 +462,7 @@ local function chaseVisible(
 	local cachedApproach: Vector3? = nil
 	local cachedDestination: Vector3? = nil
 	local smoothedVelocity = Vector3.zero
+	context.blackboard.trailPosition = nil
 	local velocityInitialized = false
 	local lastVelocitySampleAt = os.clock()
 
@@ -494,6 +518,7 @@ local function chaseVisible(
 	local function resolveGoals(): (Vector3?, Vector3?)
 		local current: TargetSnapshot? = context.perception:GetTarget()
 		if current then
+			context.blackboard.trailPosition = nil
 			if occludedSince then
 				Diagnostics.Record("chaseReacquired", {
 					occludedFor = os.clock() - occludedSince,

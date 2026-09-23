@@ -151,10 +151,11 @@ function Jumpscare.Run(context, target, isActive)
 		local duration = (track.Length > 0 and track.Length or 2) / 0.75 + 0.5
 		local finished = waitWhileActive(duration, targetIsCurrent)
 		if finished and targetIsCurrent() then
-			if context.onCaught then
-				context.onCaught(player)
+			-- The handler owns the verdict: on the lower difficulties a grab wounds the player
+			-- and moves them instead of ending their round.
+			if not context.onCaught or context.onCaught(player) ~= false then
+				targetHumanoid.Health = 0
 			end
-			targetHumanoid.Health = 0
 		end
 		return finished
 	end, debug.traceback)

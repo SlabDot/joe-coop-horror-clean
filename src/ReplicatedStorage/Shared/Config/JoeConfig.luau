@@ -192,6 +192,17 @@ JoeConfig.Locomotion = {
 	WaypointReached = 3,
 }
 
+JoeConfig.Hiding = {
+	-- Studs from the spot, with line of sight, for Joe to have SEEN a player climb in. A seen
+	-- entry leaves them targetable, so he walks over and opens it.
+	SeenRadius = 45,
+	-- Leaning out to look trades cover for information.
+	PeekExposes = true,
+	-- Seconds before the same player may enter a spot again, so it cannot be flicked on and off
+	-- in front of him.
+	ReEnterCooldown = 1.5,
+}
+
 JoeConfig.Interaction = {
 	-- Seconds Joe spends opening a door before he can walk through it.
 	DoorOpenSeconds = 0.8,

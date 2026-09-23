@@ -149,6 +149,8 @@ GameConfig.Debug = {
 	-- Players get effectively unlimited Currency and spends are free. Keep off for live.
 	UnlimitedMoney = false,
 	Sound = false,
+	-- Studio only: joining a playtest drops you straight into a round, no pad or queue needed.
+	AutoStartRound = true,
 }
 
 GameConfig.Leaderboards = {

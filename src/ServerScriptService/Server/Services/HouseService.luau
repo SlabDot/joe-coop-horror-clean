@@ -1,5 +1,6 @@
 --!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
@@ -166,8 +167,8 @@ function HouseService:JoeSpawn(): BasePart?
 	return best[math.random(#best)]
 end
 
--- Every reason this house cannot host a round. An empty list is the only thing that lets
--- RoundService leave Countdown.
+-- Every reason this house cannot host a round. Outside Studio, an empty list is the only thing
+-- that lets a round start.
 function HouseService:Validate(): { string }
 	local problems = Maps.Validate()
 	for _, problem in RoomGraph.Validate() do
@@ -190,8 +191,13 @@ function HouseService:Build(): boolean
 		log:Warn("%s", problem)
 	end
 	if #problems > 0 then
-		log:Warn("house is not playable; %d problem(s) above", #problems)
-		return false
+		-- The authored map does not match WORLD.md yet; Studio still runs the round so everything
+		-- else can be playtested, but a live server must never start in a broken house.
+		if not RunService:IsStudio() then
+			log:Warn("house is not playable; %d problem(s) above", #problems)
+			return false
+		end
+		log:Warn("house has %d problem(s) above; starting anyway because this is Studio", #problems)
 	end
 
 	janitor:Add(Maps.MatchProps(), "Destroy")

@@ -9,7 +9,7 @@
 	Toggle: the on-screen "🛠 ADMIN" button, or the RightShift key.
 
 	Commands used (defined in CommandService): /currency, /skipdaily, /resetdaily,
-	/resettutorial, /results, /spectate, /reset.
+	/resettutorial, /results, /spectate, /hide, /reset.
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -72,6 +72,8 @@ local ITEMS = {
 	{ kind = "cmd", text = "⏱  Results: Out Of Time",  cmd = "/results timeup",  color = PURPLE },
 	{ kind = "cmd", text = "👁  Spectate (fake caught)", cmd = "/spectate",     color = ORANGE },
 	{ kind = "cmd", text = "👁  Spectate Off",           cmd = "/spectate off", color = ORANGE },
+	{ kind = "cmd", text = "🚪  Hide (nearest spot)",     cmd = "/hide",         color = ORANGE },
+	{ kind = "cmd", text = "🚪  Leave Hiding Spot",       cmd = "/hide off",     color = ORANGE },
 
 	{ kind = "header", text = "JOE AI" },
 	{ kind = "cmd", text = "🧠  Joe Debug Overlay (F7)", cmd = "/joedebug", color = PURPLE },
