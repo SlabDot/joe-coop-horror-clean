@@ -49,6 +49,9 @@ local ClassesConfig = {}
 ClassesConfig.MaxLevel = 10
 ClassesConfig.XpBase = 120
 ClassesConfig.XpGrowth = 1.45
+-- Health left after a catch granted by DownsBeforeCaughtAdd on a difficulty with no survivable
+-- catches of its own (Hard), where there is no last tier value to reuse.
+ClassesConfig.ExtraCatchHealthFraction = 0.25
 
 ClassesConfig.Classes = {
 	{

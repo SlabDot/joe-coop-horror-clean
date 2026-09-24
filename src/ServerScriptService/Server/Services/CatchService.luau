@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
+local ClassesConfig = require(ReplicatedStorage.Shared.Config.ClassesConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 
@@ -63,7 +64,10 @@ function CatchService:RegisterCatch(player: Player): boolean
 	local used = (catches[player] or 0) + 1
 	catches[player] = used
 
-	local fraction = tier.healthAfterCatch[used]
+	local survivable = #tier.healthAfterCatch + math.floor(Loader.ClassService:Perk(player, "DownsBeforeCaughtAdd"))
+	local fraction = if used <= survivable
+		then tier.healthAfterCatch[used] or tier.healthAfterCatch[#tier.healthAfterCatch] or ClassesConfig.ExtraCatchHealthFraction
+		else nil
 	if not fraction then
 		graceUntil[player] = nil
 		releaseCap(player)
@@ -80,10 +84,10 @@ function CatchService:RegisterCatch(player: Player): boolean
 	graceUntil[player] = os.clock() + tier.graceSeconds
 	-- Listeners unwind hiding spots and craft holds by moving the player, so they run first and
 	-- the entrance teleport is the last word on where the player ends up.
-	GameEvents.PlayerGrabbed:Fire(player, used, #tier.healthAfterCatch)
+	GameEvents.PlayerGrabbed:Fire(player, used, survivable)
 	Loader.RoundService:SendToEntrance(player)
 
-	log:Info("%s survived catch %d/%d on %s", player.Name, used, #tier.healthAfterCatch, tier.name)
+	log:Info("%s survived catch %d/%d on %s", player.Name, used, survivable, tier.name)
 	return false
 end
 

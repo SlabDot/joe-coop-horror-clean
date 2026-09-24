@@ -117,6 +117,9 @@ JoeConfig.Hearing = {
 	Scripted = { radius = 250, loudness = 1.00 },
 } :: { [string]: NoiseProfile }
 
+-- Joe's hardest difficulty hears this far; a Hearing radius is scaled against it.
+JoeConfig.HearingReferenceRange = 60
+
 JoeConfig.Routine = {
 	-- Weighted-random activity pick each time the current one ends.
 	Activities = {
@@ -154,6 +157,10 @@ JoeConfig.Stun = {
 	-- A distract redirects Joe to a position without disabling him.
 	DistractSeconds = 6,
 	DistractCooldown = 45,
+	-- Rigging furniture Joe uses: the item it takes, the hold, and how close Joe must come to set it off.
+	SabotageItem = "Cutters",
+	SabotageHoldSeconds = 3,
+	SabotageTriggerRadius = 5,
 }
 
 -- Joe drives to the Power Plant, leaving the house safe for a bounded window.

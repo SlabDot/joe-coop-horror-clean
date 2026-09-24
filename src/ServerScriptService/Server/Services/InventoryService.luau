@@ -4,6 +4,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
@@ -26,6 +27,12 @@ local InventoryService = {}
 
 local log = Log.new("InventoryService")
 local carried: { [Player]: Carry } = {}
+
+local function materialCapacity(player: Player): number
+	local ClassService = Loader.ClassService
+	local bonus = if ClassService then ClassService:Perk(player, "CarryCapacityAdd") else 0
+	return CraftingConfig.Carry.MaterialCapacity + math.floor(bonus)
+end
 
 local function emptyCarry(): Carry
 	return { materials = {}, items = {} }
@@ -64,7 +71,7 @@ local function push(player: Player)
 		materials = table.clone(carry.materials),
 		items = table.clone(carry.items),
 		materialUnits = materialUnits(carry),
-		materialCapacity = CraftingConfig.Carry.MaterialCapacity,
+		materialCapacity = materialCapacity(player),
 		itemCapacity = CraftingConfig.Carry.ItemCapacity,
 	})
 end
@@ -78,7 +85,7 @@ function InventoryService:MaterialCount(player: Player, materialId: string): num
 end
 
 function InventoryService:FreeMaterialSpace(player: Player): number
-	return math.max(0, CraftingConfig.Carry.MaterialCapacity - materialUnits(carryOf(player)))
+	return math.max(0, materialCapacity(player) - materialUnits(carryOf(player)))
 end
 
 -- How many units of `materialId` this player could actually take right now: the smaller of the

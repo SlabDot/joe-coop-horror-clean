@@ -32,6 +32,19 @@ GameConfig.Experience = {
 	PerMinuteSurvived = 20,
 }
 
+-- Rank is a ladder over lifetime stats: points = sum of stat * weight, placed on Thresholds.
+-- Rank n is reached at Thresholds[n]; the first entry must be 0.
+GameConfig.Rank = {
+	Thresholds = { 0, 300, 900, 2000, 4000, 7000, 11000, 17000, 25000, 36000 },
+	PointsPerStat = {
+		MatchesPlayed = 10,
+		Escapes = 60,
+		ObjectivesCompleted = 15,
+		SecretsFound = 40,
+		JoeStuns = 20,
+	},
+}
+
 -- Roblox badge ids for this universe; id 0 skips the award. `stat` is a ProfileTemplate.Stats counter.
 GameConfig.Badges = {
 	FirstEscape = { id = 0, stat = "Escapes", atLeast = 1 },

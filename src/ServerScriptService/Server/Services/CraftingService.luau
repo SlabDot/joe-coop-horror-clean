@@ -234,7 +234,7 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 	crafting[player] = {
 		recipeId = recipeId,
 		recipe = recipe,
-		timer = TimerKit.Start(recipe.CraftSeconds),
+		timer = TimerKit.Start(recipe.CraftSeconds / math.max(Loader.ClassService:Perk(player, "CraftSpeedMul"), 0.1)),
 		position = position,
 		spentItems = spentItems,
 	}

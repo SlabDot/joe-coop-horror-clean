@@ -15,8 +15,8 @@ local EXPECTED_PLAYER_SPAWNS = 4
 export type Room = {
 	id: string,
 	floor: string,
-	model: Model,
-	bounds: BasePart,
+	-- One room may be covered by several boxes (an L-shaped hall is two or more parts).
+	parts: { BasePart },
 }
 
 local HouseService = {}
@@ -26,69 +26,79 @@ local janitor = Janitor.new()
 local rooms: { [string]: Room } = {}
 local built = false
 
-local function roomOf(bounds: BasePart): (Model?, string?)
-	local model = bounds.Parent
-	if not model or not model:IsA("Model") then
-		return nil, nil
+-- The builder writes RoomId/Floor on every bounds part; older rooms carry them on the parent Model.
+local function roomAttribute(part: BasePart, name: string): string?
+	local own = part:GetAttribute(name)
+	if type(own) == "string" then
+		return own
 	end
-	local id = model:GetAttribute("RoomId")
-	return model, if type(id) == "string" then id else nil
+	local model = part:FindFirstAncestorWhichIsA("Model")
+	local inherited = model and model:GetAttribute(name)
+	return if type(inherited) == "string" then inherited else nil
+end
+
+local function floorFolderOf(part: BasePart): string?
+	local roomsFolder = Maps.RoomsFolder()
+	if not roomsFolder then
+		return nil
+	end
+	local current: Instance? = part
+	while current and current.Parent ~= roomsFolder do
+		current = current.Parent
+	end
+	return if current then current.Name else nil
 end
 
 local function collectRooms(): { string }
 	local problems: { string } = {}
 	table.clear(rooms)
 
-	for _, instance in Maps.Tagged(ROOM_BOUNDS_TAG) do
-		if not instance:IsA("BasePart") then
+	for _, part in Maps.TaggedParts(ROOM_BOUNDS_TAG) do
+		local roomId = roomAttribute(part, "RoomId")
+		if not roomId then
+			table.insert(problems, `room bounds at {part:GetFullName()} has no RoomId`)
 			continue
 		end
-		local bounds = instance
-
-		local model, id = roomOf(bounds)
-		if not model then
-			table.insert(problems, `room bounds at {bounds:GetFullName()} is not parented to a room Model`)
-			continue
-		end
-		if not id then
-			table.insert(problems, `room bounds at {bounds:GetFullName()} has no RoomId`)
-			continue
-		end
-		local roomId = id :: string
-
-		if not RoomGraph.Rooms[roomId] then
+		local declared = RoomGraph.Rooms[roomId]
+		if not declared then
 			table.insert(problems, `room '{roomId}' is not declared in RoomGraph`)
 			continue
 		end
-		if rooms[roomId] then
-			table.insert(problems, `duplicate RoomId '{roomId}' at {bounds:GetFullName()}`)
+
+		local floor = roomAttribute(part, "Floor")
+		-- A mis-filed room silently breaks Joe's floor transitions, so this is a hard exclusion
+		-- rather than an inference from the folder.
+		if not floor or floor ~= declared.floor then
+			table.insert(problems, `room '{roomId}' says Floor='{floor}' but RoomGraph says '{declared.floor}'`)
+			continue
+		end
+		local folder = floorFolderOf(part)
+		if folder and folder ~= floor then
+			table.insert(problems, `room '{roomId}' says Floor='{floor}' but sits under '{folder}'`)
 			continue
 		end
 
-		local declaredFloor = model:GetAttribute("Floor")
-		local parentFolder = model.Parent
-		local actualFloor = if parentFolder then parentFolder.Name else "?"
-		if type(declaredFloor) ~= "string" then
-			table.insert(problems, `room '{roomId}' is missing required attribute Floor`)
-			continue
+		local room = rooms[roomId]
+		if room then
+			table.insert(room.parts, part)
+		else
+			rooms[roomId] = { id = roomId, floor = floor, parts = { part } }
 		end
-		-- A mis-parented room silently breaks Joe's floor transitions, so this is a hard
-		-- exclusion rather than an inference from the parent folder.
-		if declaredFloor ~= actualFloor then
-			table.insert(problems, `room '{roomId}' says Floor='{declaredFloor}' but sits under '{actualFloor}'`)
-			continue
-		end
-
-		rooms[roomId] = { id = roomId, floor = declaredFloor, model = model, bounds = bounds }
 	end
 
-	for id in RoomGraph.Rooms do
-		if not rooms[id] then
+	for id, room in RoomGraph.Rooms do
+		if room.indoor and not rooms[id] then
 			table.insert(problems, `RoomGraph declares room '{id}' but the house has no bounds tagged for it`)
 		end
 	end
 
 	return problems
+end
+
+local function contains(part: BasePart, position: Vector3): boolean
+	local localPos = part.CFrame:PointToObjectSpace(position)
+	local half = part.Size / 2
+	return math.abs(localPos.X) <= half.X and math.abs(localPos.Y) <= half.Y and math.abs(localPos.Z) <= half.Z
 end
 
 local function collectSpawnProblems(): { string }
@@ -129,6 +139,17 @@ end
 
 function HouseService:GetRooms(): { [string]: Room }
 	return rooms
+end
+
+function HouseService:RoomAt(position: Vector3): string?
+	for id, room in rooms do
+		for _, part in room.parts do
+			if contains(part, position) then
+				return id
+			end
+		end
+	end
+	return nil
 end
 
 function HouseService:IsBuilt(): boolean

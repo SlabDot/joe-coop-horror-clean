@@ -78,6 +78,14 @@ function General.DoorSetHolder(doorModel, holderKey, shouldHold, fromPosition)
 		scheduleRecheck(doorModel, state)
 	end
 end
+function General.DoorClose(doorModel)
+	local state = getState(doorModel)
+	table.clear(state.holders)
+	if state.physicalOpen then
+		pcall(applyDoorTransition, doorModel, state, false, nil)
+	end
+end
+
 function General.IsHolding(doorModel, holderKey)
 	local state = doorStates[doorModel]
 	return state ~= nil and state.holders[holderKey] == true

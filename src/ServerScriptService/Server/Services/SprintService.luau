@@ -48,10 +48,12 @@ function SprintService:_speedFor(player: Player): number
 	if isStarving(player) then
 		return movement.PlayerWalkSpeed * GameConfig.Hunger.StarvingWalkSpeedMultiplier
 	end
+	local ClassService = Loader.ClassService
+	local walk = movement.PlayerWalkSpeed * (if ClassService then ClassService:Perk(player, "WalkSpeedMul") else 1)
 	if sprinting[player] then
-		return movement.PlayerSprintSpeed
+		return movement.PlayerSprintSpeed * (if ClassService then ClassService:Perk(player, "SprintSpeedMul") else 1)
 	end
-	return movement.PlayerWalkSpeed
+	return walk
 end
 
 -- Called by HungerService when the starving flag flips, and on every respawn: a fresh character

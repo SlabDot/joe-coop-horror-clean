@@ -53,7 +53,7 @@ Packet("UseItem", Packet.Any) -- client -> server { itemId, targetUid? }
 Packet("DropItem", Packet.Any) -- client -> server { itemId }
 Packet("RecipeDiscovered", Packet.Any) -- server -> client { recipeId }
 
-Packet("ObjectiveSnapshot", Packet.Any) -- server -> all { objectives = { { id, state, progress, target } } }
+Packet("ObjectiveSnapshot", Packet.Any) -- server -> all { active, objectives = { { id, name, state, requiresItem? } }, required, completed, exitsOpen }
 Packet("RequestObjectives", Packet.Any) -- client -> server {}
 Packet("InteractObjective", Packet.Any) -- client -> server { objectiveId, uid? }
 Packet("ObjectiveResult", Packet.Any) -- server -> client { objectiveId, ok, reason? }

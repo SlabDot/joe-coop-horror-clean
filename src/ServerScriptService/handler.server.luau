@@ -17,6 +17,10 @@ local Awareness = require(ServerStorage.Modules.JoeAI.Awareness)
 local ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistry)
 local JoeConfig = require(ServerStorage.Modules.JoeAI.Config)
 local JoeReplication = require(ServerStorage.Modules.JoeAI.Replication)
+require(ReplicatedStorage.Shared.PacketSync)
+local Packet = require(ReplicatedStorage.Packages.Packet)
+
+local Notify = Packet("Notify")
 
 -- // Types
 
@@ -31,6 +35,8 @@ type GeneralModule = {
 local DOOR_INTERACTION_RANGE = 15
 local DOOR_REQUEST_INTERVAL = 0.15
 local THROW_REQUEST_INTERVAL = 0.2
+-- Rattling a locked handle is quieter than opening the door, but Joe can still hear it.
+local LOCKED_RATTLE_FRACTION = 0.5
 
 -- // Variables
 
@@ -91,6 +97,17 @@ mainRemote.OnServerEvent:Connect(function(player, action, arg1, arg2, arg3)
 		end
 
 		local currentlyHolding = General.IsHolding(arg1, player)
+		if not currentlyHolding and arg1:GetAttribute("Locked") == true then
+			local key = arg1:GetAttribute("KeyItem")
+			Notify:FireClient(player, {
+				text = if type(key) == "string" and key ~= ""
+					then `It's locked. It needs a {key}.`
+					else "It's locked. A Lockpick or Crowbar would open it.",
+				kind = "error",
+			})
+			Awareness.ReportNoise(player, clickPart.Position, JoeConfig.DoorNoiseStrength * LOCKED_RATTLE_FRACTION)
+			return
+		end
 		General.DoorSetHolder(arg1, player, not currentlyHolding, rootPart.Position)
 		Awareness.ReportNoise(player, clickPart.Position, JoeConfig.DoorNoiseStrength)
 	elseif action == "world/drop" then

@@ -21,6 +21,15 @@ local CollectMaterial = Packet("CollectMaterial")
 
 local SPAWN_TAG = "JoeMaterialSpawn"
 local ASSET_FOLDER = "Materials"
+local OUTSIDE_ROOM = "Outside"
+-- Stand-ins until ReplicatedStorage.Assets.Materials has real models, coloured so rarity reads.
+local PLACEHOLDER_SIZE = 0.8
+local PLACEHOLDER_COLORS: { [string]: Color3 } = {
+	Common = Color3.fromRGB(200, 200, 200),
+	Uncommon = Color3.fromRGB(90, 200, 110),
+	Rare = Color3.fromRGB(80, 140, 255),
+	Secret = Color3.fromRGB(200, 90, 255),
+}
 -- Slack on the configured reach, so a player at the very edge is not rejected over one frame
 -- of movement between their click and the server reading their position.
 local REACH_SLACK = 4
@@ -39,28 +48,18 @@ local log = Log.new("MaterialService")
 local nodes: { [string]: Node } = {}
 local warnedModel: { [string]: boolean } = {}
 
--- A node is "deep" when its room is more than one hop from the entry hall; Rare and Secret
--- materials are forced into those rooms so the good loot is never in the first room.
+-- A node is "deep" when its room has no door to the outside; Rare and Secret materials are
+-- forced into those rooms so the good loot is never in the first room.
 local function isDeepRoom(roomId: string?): boolean
 	if not roomId then
 		return false
 	end
-	local hops = RoomGraph.Hops("Entryway", roomId, true)
+	local hops = RoomGraph.Hops(OUTSIDE_ROOM, roomId, true)
 	return hops ~= nil and hops > 1
 end
 
 local function roomIdOf(part: BasePart): string?
-	local current: Instance? = part
-	while current and current ~= workspace do
-		if current:IsA("Model") then
-			local id = current:GetAttribute("RoomId")
-			if type(id) == "string" then
-				return id
-			end
-		end
-		current = current.Parent
-	end
-	return nil
+	return Loader.HouseService:RoomAt(part.Position)
 end
 
 local function assetFor(materialId: string): Model?
@@ -78,10 +77,27 @@ local function assetFor(materialId: string): Model?
 
 	if not warnedModel[material.Model] then
 		warnedModel[material.Model] = true
-		log:Warn("no model '%s' in ReplicatedStorage.Assets.%s; '%s' spawns without a visual",
+		log:Warn("no model '%s' in ReplicatedStorage.Assets.%s; '%s' spawns as a placeholder cube",
 			material.Model, ASSET_FOLDER, materialId)
 	end
 	return nil
+end
+
+local function placeholder(materialId: string): Model
+	local material = CraftingConfig.GetMaterial(materialId)
+	local model = Instance.new("Model")
+	model.Name = materialId
+	local cube = Instance.new("Part")
+	cube.Name = "Placeholder"
+	cube.Size = Vector3.new(PLACEHOLDER_SIZE, PLACEHOLDER_SIZE, PLACEHOLDER_SIZE)
+	cube.Anchored = true
+	cube.CanCollide = false
+	cube.CanTouch = false
+	cube.Material = Enum.Material.SmoothPlastic
+	cube.Color = PLACEHOLDER_COLORS[if material then material.Rarity else "Common"] or PLACEHOLDER_COLORS.Common
+	cube.Parent = model
+	model.PrimaryPart = cube
+	return model
 end
 
 local function snapshot(): { [string]: any }
@@ -125,12 +141,10 @@ local function placeNode(part: BasePart, materialId: string)
 	local node: Node = { uid = uid, materialId = materialId, part = part, concealed = concealed, model = nil }
 
 	local template = assetFor(materialId)
-	if template then
-		local model = template:Clone()
-		model:PivotTo(part.CFrame)
-		model.Parent = Maps.Materials()
-		node.model = model
-	end
+	local model = if template then template:Clone() else placeholder(materialId)
+	model:PivotTo(part.CFrame)
+	model.Parent = Maps.Materials()
+	node.model = model
 
 	nodes[uid] = node
 end

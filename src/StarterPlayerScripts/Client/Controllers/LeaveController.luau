@@ -1,30 +1,28 @@
 --!strict
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
-local RoundView = require(ReplicatedStorage.Shared.Util.RoundView)
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
-local RoundState = Packet("RoundState")
-local LeaveMatch = Packet("LeaveMatch")
+local QueueState = Packet("QueueState")
+local RequestQueue = Packet("RequestQueue")
+local LeaveQueue = Packet("LeaveQueue")
 
 local LeaveController = {}
 
 local log = Log.new("LeaveController")
-local player = Players.LocalPlayer
 
-local inMatch = false
+local queued = false
 local refreshChrome: () -> () = function() end
 
 function LeaveController:Leave()
-	if not inMatch then
+	if not queued then
 		return
 	end
-	LeaveMatch:Fire({})
+	LeaveQueue:Fire({})
 end
 
 function LeaveController:Init() end
@@ -37,23 +35,24 @@ function LeaveController:Start()
 	end
 	leave.Visible = false
 	refreshChrome = UIAnim.Chrome(leave, function()
-		return inMatch
+		return queued
 	end)
 
 	HudKit.Button(leave, function()
 		self:Leave()
 	end)
 
-	-- The server drops a leaver from the match list, so the button retires itself off the same
-	-- broadcast everything else in the round reads.
-	RoundState.OnClientEvent:Connect(function(data: any)
+	-- The queue is cleared server-side when a round starts, so the button hides itself on that
+	-- same broadcast and never shows during a match.
+	QueueState.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" then
 			return
 		end
-		local playing = data.phase == "Countdown" or data.phase == "Active"
-		inMatch = playing and RoundView.InMatch(data, player.UserId)
+		queued = data.inQueue == true
 		refreshChrome()
 	end)
+
+	RequestQueue:Fire({})
 end
 
 return LeaveController

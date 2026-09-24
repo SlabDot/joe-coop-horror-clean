@@ -116,7 +116,7 @@ RoundConfig.Objectives = {
 	{
 		id = "FindKeys",
 		name = "Find the basement keys",
-		room = "Study",
+		room = "SecretKeyRoom",
 		requires = {},
 		holdSeconds = 2,
 		noise = "Drop",
@@ -135,7 +135,7 @@ RoundConfig.Objectives = {
 	{
 		id = "RestorePower",
 		name = "Restore the fuse box",
-		room = "Basement",
+		room = "Deposit Room",
 		requires = { "OpenBasement" },
 		requiresItem = "FuseCoupler",
 		holdSeconds = 10,
@@ -145,7 +145,7 @@ RoundConfig.Objectives = {
 	{
 		id = "DisableAlarm",
 		name = "Cut the alarm wiring",
-		room = "Garage",
+		room = "Button Room",
 		requires = { "RestorePower" },
 		requiresItem = "Cutters",
 		holdSeconds = 8,
@@ -155,7 +155,7 @@ RoundConfig.Objectives = {
 	{
 		id = "UnlockGate",
 		name = "Unlock the perimeter gate",
-		room = "Yard",
+		room = "Outside",
 		requires = { "DisableAlarm" },
 		requiresItem = "Crowbar",
 		holdSeconds = 8,

@@ -49,7 +49,7 @@ while IFS= read -r f; do
 	fail "$f is a Roblox place/model file. The place is built from src/; do not commit binaries."
 done < "$tmp/places"
 
-scratch_re='(^|/)(scratch|_scratch|tmp|temp|backups?|_backup|_old|_audit)(/|$)|[_.-](old|backup|bak|orig|copy|compilecheck|audit)([_./-]|$)|compilecheck| - copy|(^|/)copy of |\([0-9]+\)\.[^/]+$|\.(bak|orig|tmp|temp|swp)$|(^|[/_.-])test[0-9]+([_./-]|$)|(^|/)(untitled|asdf|foo)[0-9]*\.[^/]+$'
+scratch_re='(^|/)(scratch|_scratch|tmp|temp|backups?|_backup|_old|_audit)(/|$)|[_.-](old|backup|bak|orig|copy|compilecheck|audit)([_./-]|$)|compilecheck|backup_?[0-9]{6,}|updaterecovery| - copy|(^|/)copy of |\([0-9]+\)\.[^/]+$|\.(bak|orig|tmp|temp|swp)$|(^|[/_.-])test[0-9]+([_./-]|$)|(^|/)(untitled|asdf|foo)[0-9]*\.[^/]+$'
 grep -iE "$scratch_re" "$tmp/files" > "$tmp/scratch" || true
 while IFS= read -r f; do
 	fail "$f looks like a scratch/backup file. Delete it or give it a real name."

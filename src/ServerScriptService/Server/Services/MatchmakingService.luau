@@ -1,4 +1,5 @@
 --!strict
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -17,6 +18,8 @@ local JoinQueue = Packet("JoinQueue")
 local LeaveQueue = Packet("LeaveQueue")
 
 local TICK_SECONDS = 0.5
+local ZONE_TAG = "JoeZone"
+local QUEUE_ZONE_KIND = "Queue"
 
 local MatchmakingService = {}
 
@@ -26,6 +29,9 @@ local inQueue: { [Player]: boolean } = {}
 local fillTimer: TimerKit.Timer? = nil
 local soloTimer: TimerKit.Timer? = nil
 local open = true
+local zoneJoined: { [Player]: boolean } = {}
+-- Set by Leave while standing in the zone, so the next tick doesn't re-queue them on the spot.
+local optedOut: { [Player]: boolean } = {}
 
 local function indexOf(player: Player): number?
 	return table.find(queued, player)
@@ -41,6 +47,41 @@ local function snapshotFor(player: Player): { [string]: any }
 		open = open,
 		startsIn = if timer then TimerKit.Remaining(timer) else nil,
 	}
+end
+
+local function queueZones(): { BasePart }
+	local zones = {}
+	for _, instance in CollectionService:GetTagged(ZONE_TAG) do
+		if
+			instance:IsA("BasePart")
+			and instance:GetAttribute("ZoneKind") == QUEUE_ZONE_KIND
+			and instance:IsDescendantOf(workspace)
+		then
+			table.insert(zones, instance)
+		end
+	end
+	return zones
+end
+
+local function isInside(zone: BasePart, point: Vector3): boolean
+	local offset = zone.CFrame:PointToObjectSpace(point)
+	local half = zone.Size / 2
+	return math.abs(offset.X) <= half.X and math.abs(offset.Y) <= half.Y and math.abs(offset.Z) <= half.Z
+end
+
+local function standingInZone(player: Player, zones: { BasePart }): boolean
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+	for _, zone in zones do
+		if isInside(zone, root.Position) then
+			return true
+		end
+	end
+	return false
 end
 
 local function broadcast()
@@ -103,6 +144,7 @@ function MatchmakingService:Remove(player: Player): boolean
 
 	table.remove(queued, index)
 	inQueue[player] = nil
+	zoneJoined[player] = nil
 	refreshTimers()
 	broadcast()
 	return true
@@ -117,6 +159,7 @@ function MatchmakingService:SetOpen(isOpen: boolean)
 	if not isOpen then
 		table.clear(queued)
 		table.clear(inQueue)
+		table.clear(zoneJoined)
 		fillTimer = nil
 		soloTimer = nil
 	end
@@ -151,10 +194,27 @@ function MatchmakingService:TakeReadyParty(): { Player }?
 	local party = table.clone(queued)
 	table.clear(queued)
 	table.clear(inQueue)
+	table.clear(zoneJoined)
 	fillTimer = nil
 	soloTimer = nil
 	broadcast()
 	return party
+end
+
+-- Standing in a queue zone is the queue: walking in joins, walking out leaves. Players who
+-- queued some other way (Play Again) are left alone when they are outside it.
+function MatchmakingService:_syncQueueZones()
+	local zones = queueZones()
+	for _, player in Players:GetPlayers() do
+		if not standingInZone(player, zones) then
+			optedOut[player] = nil
+			if zoneJoined[player] then
+				self:Remove(player)
+			end
+		elseif not inQueue[player] and not optedOut[player] and self:Add(player) then
+			zoneJoined[player] = true
+		end
+	end
 end
 
 function MatchmakingService:Init() end
@@ -169,16 +229,20 @@ function MatchmakingService:Start()
 	end)
 
 	LeaveQueue.OnServerEvent:Connect(function(player)
-		self:Remove(player)
+		if self:Remove(player) then
+			optedOut[player] = true
+		end
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
 		self:Remove(player)
+		optedOut[player] = nil
 	end)
 
 	task.spawn(function()
 		while true do
 			task.wait(TICK_SECONDS)
+			self:_syncQueueZones()
 
 			local RoundService = Loader.RoundService
 			if not RoundService or not RoundService:CanStart() then

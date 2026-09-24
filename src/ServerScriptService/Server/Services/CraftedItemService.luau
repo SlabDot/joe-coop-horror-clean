@@ -32,11 +32,27 @@ local DropItem = Packet("DropItem")
 local InteractResult = Packet("InteractResult")
 
 local REACH_SLACK = 4
+-- How far a thrown distraction lands in front of the thrower when nothing is in the way.
+local THROW_DISTANCE = 30
 
--- The tag and id attribute each ItemTarget is looked up by.
-local TARGET_LOOKUP: { [string]: { tag: string, attribute: string } } = {
-	[Enums.ItemTarget.Door] = { tag = "JoeDoor", attribute = "DoorId" },
-	[Enums.ItemTarget.Prop] = { tag = "JoeSabotage", attribute = "SabotageId" },
+-- The tag and id attribute each ItemTarget is looked up by. When the client names no target, the
+-- nearest one in reach is used, and `prefer` picks the likelier intent among several (a locked
+-- door over an open one, an unrigged prop over a rigged one).
+local TARGET_LOOKUP: { [string]: { tag: string, attribute: string, prefer: (Instance) -> boolean } } = {
+	[Enums.ItemTarget.Door] = {
+		tag = "JoeDoor",
+		attribute = "DoorId",
+		prefer = function(door)
+			return door:GetAttribute("Locked") == true
+		end,
+	},
+	[Enums.ItemTarget.Prop] = {
+		tag = "JoeSabotage",
+		attribute = "SabotageId",
+		prefer = function(prop)
+			return prop:GetAttribute("Rigged") ~= true
+		end,
+	},
 }
 
 export type UseContext = {
@@ -45,6 +61,7 @@ export type UseContext = {
 	target: Instance?,
 	targetPlayer: Player?,
 	position: Vector3,
+	facing: Vector3,
 }
 
 export type UseHandler = (player: Player, context: UseContext) -> (boolean, string?)
@@ -108,23 +125,6 @@ local function startCooldown(player: Player, itemId: string, seconds: number)
 	forPlayer[itemId] = TimerKit.Start(seconds)
 end
 
-local function resolveTarget(recipe: CraftingConfig.Recipe, uid: any): (Instance?, string?)
-	local lookup = TARGET_LOOKUP[recipe.Target]
-	if not lookup then
-		return nil, nil
-	end
-	if type(uid) ~= "string" then
-		return nil, "NoTarget"
-	end
-
-	for _, instance in Maps.Tagged(lookup.tag) do
-		if instance:GetAttribute(lookup.attribute) == uid then
-			return instance, nil
-		end
-	end
-	return nil, "UnknownTarget"
-end
-
 local function positionOf(instance: Instance): Vector3?
 	if instance:IsA("BasePart") then
 		return instance.Position
@@ -134,6 +134,62 @@ local function positionOf(instance: Instance): Vector3?
 		return pivot.Position
 	end
 	return nil
+end
+
+local function resolveTarget(recipe: CraftingConfig.Recipe, uid: any, from: Vector3): (Instance?, string?)
+	local lookup = TARGET_LOOKUP[recipe.Target]
+	if not lookup then
+		return nil, nil
+	end
+
+	if type(uid) == "string" then
+		for _, instance in Maps.Tagged(lookup.tag) do
+			if instance:GetAttribute(lookup.attribute) == uid then
+				return instance, nil
+			end
+		end
+		return nil, "UnknownTarget"
+	end
+
+	local best: Instance? = nil
+	local bestPreferred = false
+	local bestDistance = GameConfig.Interaction.Reach + REACH_SLACK
+	for _, instance in Maps.Tagged(lookup.tag) do
+		local position = positionOf(instance)
+		if not position then
+			continue
+		end
+		local distance = (position - from).Magnitude
+		if distance > GameConfig.Interaction.Reach + REACH_SLACK then
+			continue
+		end
+		local preferred = lookup.prefer(instance)
+		if (preferred and not bestPreferred) or (preferred == bestPreferred and distance < bestDistance) then
+			best, bestPreferred, bestDistance = instance, preferred, distance
+		end
+	end
+	if not best then
+		return nil, "NoTarget"
+	end
+	return best, nil
+end
+
+local function nearestTeammate(player: Player, from: Vector3): Player?
+	local RoundService = Loader.RoundService
+	local best: Player? = nil
+	local bestDistance = GameConfig.Interaction.Reach + REACH_SLACK
+	for _, other in RoundService:GetPlayers() do
+		local character = other.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if other == player or not RoundService:IsInRound(other) or not root or not root:IsA("BasePart") then
+			continue
+		end
+		local distance = (root.Position - from).Magnitude
+		if distance <= bestDistance then
+			best, bestDistance = other, distance
+		end
+	end
+	return best
 end
 
 function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, targetUserId: any): boolean
@@ -166,7 +222,7 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 		return false
 	end
 
-	local target, targetProblem = resolveTarget(recipe, targetUid)
+	local target, targetProblem = resolveTarget(recipe, targetUid, root.Position)
 	if targetProblem then
 		reply(player, itemId, false, targetProblem)
 		return false
@@ -185,13 +241,11 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 
 	local targetPlayer: Player? = nil
 	if recipe.Target == Enums.ItemTarget.Player then
-		if type(targetUserId) ~= "number" then
-			reply(player, itemId, false, "NoTarget")
-			return false
-		end
-		targetPlayer = Players:GetPlayerByUserId(targetUserId)
+		targetPlayer = if type(targetUserId) == "number"
+			then Players:GetPlayerByUserId(targetUserId)
+			else nearestTeammate(player, root.Position)
 		if not targetPlayer then
-			reply(player, itemId, false, "UnknownTarget")
+			reply(player, itemId, false, "NoTarget")
 			return false
 		end
 	end
@@ -209,6 +263,7 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 		target = target,
 		targetPlayer = targetPlayer,
 		position = root.Position,
+		facing = root.CFrame.LookVector,
 	}
 
 	local ok, result, reason = pcall(handler, player, context)
@@ -233,27 +288,46 @@ end
 function CraftedItemService:Init() end
 
 function CraftedItemService:Start()
-	self:DefineUse(Enums.ItemUse.UnlockDoor, notImplemented("DoorService"))
-	self:DefineUse(Enums.ItemUse.DisableTrap, notImplemented("JoeSabotageService"))
-	self:DefineUse(Enums.ItemUse.Objective, notImplemented("ObjectiveService"))
+	self:DefineUse(Enums.ItemUse.UnlockDoor, function(player: Player, context: UseContext): (boolean, string?)
+		local door = context.target
+		if not door or not door:IsA("Model") then
+			return false, "NoTarget"
+		end
+		return Loader.DoorService:Unlock(player, door, context.itemId)
+	end)
+
+	self:DefineUse(Enums.ItemUse.DisableTrap, function(player: Player, context: UseContext): (boolean, string?)
+		local prop = context.target
+		if not prop then
+			return false, "NoTarget"
+		end
+		return Loader.JoeSabotageService:Rig(player, prop)
+	end)
+	-- Objective items are spent by holding the objective's prompt, where the hold is timed.
+	self:DefineUse(Enums.ItemUse.Objective, function(player: Player, context: UseContext): (boolean, string?)
+		return false, "UseAtObjective"
+	end)
 	self:DefineUse(Enums.ItemUse.Reach, notImplemented("a placeable-prop system"))
 
 	-- A distraction is a noise at a chosen point rather than a bespoke system, so it works as
 	-- soon as anything listens to NoiseEmitted.
 	self:DefineUse(Enums.ItemUse.Distract, function(player, context)
 		local target = context.target
-		local position = if target then positionOf(target) or context.position else context.position
-		GameEvents.NoiseEmitted:Fire(player, Enums.NoiseKind.Throw :: any, position, 1)
+		local position = if target then positionOf(target) else nil
+		if not position then
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = if player.Character then { player.Character } else {}
+			local throw = Vector3.new(context.facing.X, 0, context.facing.Z).Unit * THROW_DISTANCE
+			local hit = workspace:Raycast(context.position, throw, params)
+			position = if hit then hit.Position else context.position + throw
+		end
+		GameEvents.NoiseEmitted:Fire(player, Enums.NoiseKind.Throw :: any, position :: Vector3, 1)
 		return true
 	end)
 
-	self:DefineUse(Enums.ItemUse.Stun, function(player, context)
-		local JoeService = Loader.JoeService
-		if not JoeService or typeof(JoeService.Stun) ~= "function" then
-			return notImplemented("JoeService")(player, context)
-		end
-		JoeService:Stun(player, context.position)
-		return true
+	self:DefineUse(Enums.ItemUse.Stun, function(player: Player, context: UseContext): (boolean, string?)
+		return Loader.JoeService:Stun(player, "Item", context.position)
 	end)
 
 	self:DefineUse(Enums.ItemUse.Heal, function(player, context)

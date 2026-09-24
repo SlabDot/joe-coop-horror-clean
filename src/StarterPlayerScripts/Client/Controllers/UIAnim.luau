@@ -68,6 +68,8 @@ local GuiService = game:GetService("GuiService")
 
 local UIAnim = {}
 
+UIAnim.CHROME_ATTRIBUTE = "UIAnimChrome"
+
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
@@ -478,6 +480,9 @@ end
 	whenever the controller's own half of that condition changes.
 ]]
 function UIAnim.Chrome(obj: GuiObject?, shouldShow: () -> boolean): () -> ()
+	if obj then
+		obj:SetAttribute(UIAnim.CHROME_ATTRIBUTE, true)
+	end
 	local function refresh()
 		if not (obj and obj.Parent) then return end
 		if shouldShow() and not anyPanelOpen then

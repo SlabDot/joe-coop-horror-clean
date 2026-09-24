@@ -42,6 +42,7 @@ local lastTick = -1
 local wantsQueue = false
 local queueSize = 0
 local queued = false
+local hiddenHud: { GuiObject } = {}
 
 local function labelOf(parent: Instance?, name: string): TextLabel?
 	local found = parent and parent:FindFirstChild(name)
@@ -95,6 +96,38 @@ local function paintTimer()
 	end
 end
 
+-- Chrome (hunger, leave, spectate) already stands down while any panel is up, and the menus are
+-- closed by the panel lock, so only the always-on HUD like the side buttons and hotbar is hidden here.
+local function hideHud()
+	local frame = panel
+	local screen = frame and frame.Parent
+	if not screen then
+		return
+	end
+	for _, child in screen:GetChildren() do
+		if
+			child ~= frame
+			and child:IsA("GuiObject")
+			and child.Visible
+			and not child:GetAttribute(UIAnim.CHROME_ATTRIBUTE)
+			and not UIAnim.IsOpen(child)
+			and not UIAnim.IsClosing(child)
+		then
+			table.insert(hiddenHud, child)
+			UIAnim.Hide(child)
+		end
+	end
+end
+
+local function restoreHud()
+	for _, child in hiddenHud do
+		if child.Parent then
+			UIAnim.Show(child)
+		end
+	end
+	table.clear(hiddenHud)
+end
+
 function RespawnController:IsOpen(): boolean
 	return panel ~= nil and panel.Visible
 end
@@ -120,6 +153,7 @@ function RespawnController:Show(outcome: string?, status: string?)
 	-- Modal: whatever the player had open goes away first (closing after the card opened
 	-- would drop the backdrop out from under it), and nothing can be opened behind it.
 	Loader.HUDController:SetPanelsLocked(true)
+	hideHud()
 
 	frame.BackgroundTransparency = 1
 	frame.Visible = true
@@ -142,6 +176,7 @@ function RespawnController:Hide()
 		return
 	end
 	Loader.HUDController:SetPanelsLocked(false)
+	restoreHud()
 	TweenService:Create(frame, BACKDROP_OUT, { BackgroundTransparency = 1 }):Play()
 	if card then
 		UIAnim.Close(card, function()

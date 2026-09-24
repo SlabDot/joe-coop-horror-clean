@@ -28,6 +28,10 @@ type DriveResult = {
 	nextIndex: number,
 }
 
+-- // Constants
+
+local STAGE_IDLE_SECONDS = 2.5
+
 -- // Main
 
 local CarEvent = {}
@@ -860,8 +864,10 @@ function CarEvent.Run(context: any, isContextActive: () -> boolean): boolean
 		end
 
 		local idleElapsed = 0
+		local stageSeconds = context.blackboard.tripAwaySeconds or STAGE_IDLE_SECONDS
+		context.blackboard.tripAwaySeconds = nil
 		context.humanoid.WalkSpeed = 0
-		while idleElapsed < 2.5 and isActive() do
+		while idleElapsed < stageSeconds and isActive() do
 			if hasOnFootThreat() then
 				local threatResult = resolveOnFootThreats()
 				if threatResult == "cancelled" then

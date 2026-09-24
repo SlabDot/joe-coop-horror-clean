@@ -7,34 +7,20 @@ local Workspace = game:GetService("Workspace")
 
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 
-export type FloorName = "Basement" | "Ground" | "Upper" | "Attic"
 export type OriginName = "Lobby" | "House" | "PowerPlant"
 
-local FLOOR_NAMES: { FloorName } = { "Basement", "Ground", "Upper", "Attic" }
-
 -- Every folder a builder must author. MatchProps is deliberately absent: code creates it.
+-- Property and PowerPlant are not required until Joe's car trip is built.
 local REQUIRED_PATHS = {
 	"Lobby",
 	"Lobby/Spawns",
-	"Lobby/Boards",
 	"House",
-	"House/Floors",
-	"House/Floors/Basement",
-	"House/Floors/Ground",
-	"House/Floors/Upper",
-	"House/Floors/Attic",
 	"House/Doors",
 	"House/Windows",
-	"House/Structure",
-	"House/Lights",
-	"Property",
-	"Property/Yard",
-	"Property/Driveway",
-	"Property/Driveway/Car",
-	"Property/Driveway/CarPath",
-	"Property/Exits",
-	"PowerPlant",
+	"Interior",
+	"Rooms",
 }
+local REQUIRED_ORIGINS: { OriginName } = { "Lobby", "House" }
 
 local MATCH_PROPS = "MatchProps"
 local MATCH_PROPS_CHILDREN = { "Materials", "Crafted" }
@@ -77,22 +63,9 @@ function Maps.PowerPlant(): Instance?
 	return resolve("PowerPlant")
 end
 
--- The dressed interior the house props live in. Not in REQUIRED_PATHS: WORLD.md describes the
--- house by floor, and the prop shell is authored separately from it.
+-- The dressed interior the house props live in.
 function Maps.Interior(): Instance?
 	return resolve("Interior")
-end
-
-function Maps.Floors(): Instance?
-	return resolve("House/Floors")
-end
-
-function Maps.Floor(name: FloorName): Instance?
-	return resolve(`House/Floors/{name}`)
-end
-
-function Maps.FloorNames(): { FloorName }
-	return table.clone(FLOOR_NAMES)
 end
 
 function Maps.Doors(): Instance?
@@ -101,22 +74,6 @@ end
 
 function Maps.Windows(): Instance?
 	return resolve("House/Windows")
-end
-
-function Maps.Lights(): Instance?
-	return resolve("House/Lights")
-end
-
-function Maps.Structure(): Instance?
-	return resolve("House/Structure")
-end
-
-function Maps.Yard(): Instance?
-	return resolve("Property/Yard")
-end
-
-function Maps.Exits(): Instance?
-	return resolve("Property/Exits")
 end
 
 function Maps.Car(): Model?
@@ -142,30 +99,9 @@ function Maps.LobbySpawns(): { SpawnLocation }
 	return spawns
 end
 
--- Every Room model across the four floors and the yard, in no guaranteed order.
-function Maps.Rooms(): { Model }
-	local rooms: { Model } = {}
-	local containers: { Instance } = {}
-
-	local floors = Maps.Floors()
-	if floors then
-		for _, floor in floors:GetChildren() do
-			table.insert(containers, floor)
-		end
-	end
-	local yard = Maps.Yard()
-	if yard then
-		table.insert(containers, yard)
-	end
-
-	for _, container in containers do
-		for _, child in container:GetChildren() do
-			if child:IsA("Model") then
-				table.insert(rooms, child)
-			end
-		end
-	end
-	return rooms
+-- The JoeRoom bounds, grouped as Rooms/<floor>/<room>.
+function Maps.RoomsFolder(): Instance?
+	return resolve("Rooms")
 end
 
 -- The runtime folder HouseService fills and empties. This is the one place code builds world
@@ -256,8 +192,7 @@ function Maps.Validate(): { string }
 			table.insert(problems, `missing required folder Workspace.{string.gsub(path, "/", ".")}`)
 		end
 	end
-	local origins = { "Lobby", "House", "PowerPlant" }
-	for _, name in origins do
+	for _, name in REQUIRED_ORIGINS do
 		if not Maps.Origin(name :: OriginName) then
 			table.insert(problems, `Workspace is missing the {name}Origin Vector3 attribute`)
 		end

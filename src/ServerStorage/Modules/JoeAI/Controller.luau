@@ -47,6 +47,18 @@ local VALID_STATES: {[string]: boolean} = table.freeze({
 	carEvent = true,
 	dormant = true,
 	activity = true,
+	stunned = true,
+}) :: {[string]: boolean}
+
+-- States a stun or a trip may interrupt. Anything else is mid-event, mid-grab or asleep.
+local INTERRUPTIBLE_STATES: {[string]: boolean} = table.freeze({
+	idle = true,
+	roaming = true,
+	investigating = true,
+	shocked = true,
+	chasing = true,
+	activity = true,
+	tvEvent = true,
 }) :: {[string]: boolean}
 
 local DETECTION_BLOCKED_STATES: {[string]: boolean} = table.freeze({
@@ -55,6 +67,7 @@ local DETECTION_BLOCKED_STATES: {[string]: boolean} = table.freeze({
 	chasing = true,
 	jumpscare = true,
 	carEvent = true,
+	stunned = true,
 }) :: {[string]: boolean}
 
 -- // Main
@@ -183,6 +196,8 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		wakeRequested = false,
 		lastLostPlayer = nil,
 		lastLostAt = -math.huge,
+		stunSeconds = 0,
+		tripAwaySeconds = nil,
 	}, Controller)
 
 	self.context = {
@@ -241,6 +256,29 @@ function Controller.Wake(self: any, spawnPart: BasePart?)
 	if self.state ~= "dormant" then
 		self:SetState("dormant", "wake")
 	end
+end
+
+function Controller.CanBeStunned(self: any): boolean
+	return not self.destroyed and INTERRUPTIBLE_STATES[self.state] == true
+end
+
+function Controller.Stun(self: any, seconds: number): boolean
+	if not self:CanBeStunned() then
+		return false
+	end
+	self.stunSeconds = seconds
+	self:SetState("stunned", "stun")
+	return true
+end
+
+-- A trip is the car event with a real wait at the far end, so it only starts from a calm state.
+function Controller.StartTrip(self: any, awaySeconds: number): boolean
+	if self.destroyed or (self.state ~= "roaming" and self.state ~= "idle" and self.state ~= "activity") then
+		return false
+	end
+	self.tripAwaySeconds = awaySeconds
+	self:SetState("carEvent", "trip")
+	return true
 end
 
 function Controller.ServerLagging(self: any): boolean
@@ -627,10 +665,31 @@ function Controller.HandleActivity(self: any, generation: number): string?
 	return self:IsActive("activity", generation) and "roaming" or nil
 end
 
+function Controller.HandleStunned(self: any, generation: number): string?
+	self.perception:ForgetTarget()
+	self.perception:ClearCues()
+	self.humanoid:MoveTo(self.rootPart.Position)
+	self.humanoid.WalkSpeed = 0
+	self.humanoid.AutoRotate = false
+	self.presentation:SetEmotion("shocked")
+	self.presentation:Play("Shocked")
+	self.presentation:GetSound("gasp"):Play()
+	Replication.Cue("gasp")
+
+	local finished = self:WaitActive("stunned", generation, self.stunSeconds)
+	self.humanoid.AutoRotate = true
+	self.humanoid.WalkSpeed = Config.RoamWalkSpeed
+	self.presentation:SetEmotion("normal")
+	return finished and "idle" or nil
+end
+
 function Controller.HandleCarEvent(self: any, generation: number): string?
-	if not Config.CarEventEnabled then
+	local awaySeconds = self.tripAwaySeconds
+	self.tripAwaySeconds = nil
+	if not Config.CarEventEnabled and not awaySeconds then
 		return self:IsActive("carEvent", generation) and "idle" or nil
 	end
+	self.context.blackboard.tripAwaySeconds = awaySeconds
 	local succeeded, failure = xpcall(function()
 		CarEvent.Run(self.context, function()
 			return self:IsActive("carEvent", generation)
@@ -657,6 +716,7 @@ function Controller.RunStateLoop(self: any)
 		activity = Controller.HandleActivity,
 		tvEvent = Controller.HandleTVEvent,
 		carEvent = Controller.HandleCarEvent,
+		stunned = Controller.HandleStunned,
 	} :: {[string]: (self: any, generation: number) -> string?}
 
 	while self.running do

@@ -310,13 +310,17 @@ function RoundService:EndRound(outcome: GameEvents.RoundOutcome)
 	local secondsLeft = TimerKit.Remaining(phaseTimer)
 	setPhase("Ending", RoundConfig.Phases.Ending)
 
+	local everyoneEscaped = countStatus("Escaped") > 0 and livingCount() == 0 and countStatus("Caught") == 0
 	for player, entry in matchPlayers do
 		if player.Parent then
+			local payout = Loader.RewardService:Settle(player, outcome, everyoneEscaped)
 			RoundResult:FireClient(player, {
 				outcome = outcome,
 				status = entry.status,
 				matchId = matchId,
 				secondsLeft = secondsLeft,
+				currency = payout.currency,
+				xp = payout.xp,
 			})
 		end
 	end
