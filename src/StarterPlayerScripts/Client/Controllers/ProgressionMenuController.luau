@@ -23,6 +23,8 @@ local ROW_HEIGHT = 64
 local BUTTON_COLOR = Color3.fromRGB(60, 130, 90)
 local MUTED_COLOR = Color3.fromRGB(70, 70, 80)
 local PANEL_MAX_SIZE = Vector2.new(460, 420)
+local TEMPLATE_BUTTON = "Crafting"
+local TABS = { "Classes", "Shop" }
 
 local ProgressionMenuController = {}
 
@@ -31,7 +33,7 @@ local openTab: string? = nil
 local classData: { [string]: any }? = nil
 local shopData: { [string]: any }? = nil
 local rankText = ""
-local launcher: Frame? = nil
+local launchers: { GuiObject } = {}
 local panel: Frame? = nil
 local list: ScrollingFrame? = nil
 local header: TextLabel? = nil
@@ -201,28 +203,47 @@ local function open(tab: string)
 	render()
 end
 
+-- The authored left menu (Inventory, Settings, Crafting) is the style the game already uses, so the
+-- launchers are clones of its Crafting button. A place without that menu gets plain buttons.
+local function buildLaunchers(screen: ScreenGui)
+	local main = player:WaitForChild("PlayerGui"):WaitForChild("Main", 10)
+	local left = main and main:FindFirstChild("Left")
+	local template = left and left:FindFirstChild(TEMPLATE_BUTTON)
+	for index, tab in TABS do
+		local launcher: GuiObject
+		if left and template and template:IsA("GuiObject") then
+			launcher = template:Clone()
+			launcher.Name = tab
+			launcher.LayoutOrder = template.LayoutOrder + index
+			local title = launcher:FindFirstChild("Title")
+			if title and title:IsA("TextLabel") then
+				title.Text = tab
+			end
+			local hit = launcher:FindFirstChildWhichIsA("GuiButton")
+			if hit then
+				hit.Activated:Connect(function()
+					open(tab)
+				end)
+			end
+			launcher.Parent = left
+		else
+			launcher = button(screen, tab, WorldLabel.Ink, function()
+				open(tab)
+			end)
+			launcher.AnchorPoint = Vector2.new(0, 0.5)
+			launcher.Position = UDim2.new(0, 16, 0.5, (index - 1) * 56)
+			launcher.Size = UDim2.fromOffset(130, 48)
+		end
+		table.insert(launchers, launcher)
+	end
+end
+
 local function build()
 	local screen = Instance.new("ScreenGui")
 	screen.Name = "ProgressionMenu"
 	screen.ResetOnSpawn = false
 
-	local bar = Instance.new("Frame")
-	bar.Name = "Launcher"
-	bar.BackgroundTransparency = 1
-	bar.AnchorPoint = Vector2.new(0, 0.5)
-	bar.Position = UDim2.new(0, 16, 0.5, 0)
-	bar.Size = UDim2.fromOffset(130, 104)
-	bar.Parent = screen
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 8)
-	layout.Parent = bar
-	for _, tab in { "Classes", "Shop" } do
-		local b = button(bar, tab, WorldLabel.Ink, function()
-			open(tab)
-		end)
-		b.Size = UDim2.new(1, 0, 0, 48)
-	end
-	launcher = bar
+	buildLaunchers(screen)
 
 	local frame = Instance.new("Frame")
 	frame.Name = "Panel"
@@ -297,7 +318,7 @@ function ProgressionMenuController:Start()
 			return
 		end
 		local inHouse = RoundView.InMatch(data, player.UserId) and (data.phase == "Active" or data.phase == "Countdown")
-		if launcher then
+		for _, launcher in launchers do
 			launcher.Visible = not inHouse
 		end
 		if inHouse and openTab then
