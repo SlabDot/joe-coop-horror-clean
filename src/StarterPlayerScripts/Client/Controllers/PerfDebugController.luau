@@ -1,25 +1,4 @@
 --!strict
---[[
-	PerfDebugController (client) — a Studio-only frame-time profiler overlay.
-	Press F8 to toggle a small panel that shows live frame time (avg + worst ms)
-	and FPS, plus a column of toggles that DISABLE each major client cost centre.
-	Flip one off and watch the ms readout drop — the delta is roughly that
-	subsystem's per-frame cost. This is how you find where "15-30 ms" is going.
-
-	Toggles (each is instance-level + reversible, so nothing is destroyed):
-		UI                hide the HUD, or every ScreenGui
-		Humanoids         freeze every Humanoid's state machine
-		Particles/FX      disable ParticleEmitter/Trail/Beam/Fire/Smoke/Sparkles
-		Billboards        disable overhead BillboardGuis
-		Viewports         hide every ViewportFrame
-		Shadows           Lighting.GlobalShadows off
-		Post FX           disable Bloom/Blur/DOF/ColorCorrection/SunRays
-		Hide world        make every part invisible (GPU vs CPU test)
-
-	Studio-only: this never appears in a live server (it disables gameplay visuals).
-	No server involvement — everything is local rendering/anim state on this client.
---]]
-
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -36,8 +15,6 @@ type Changed = { Instance }
 
 local FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Fire", "Smoke", "Sparkles" }
 
--- Disable `.Enabled` on every descendant of `root` whose class is in `classes` and is
--- currently enabled; return the list we touched so revert only re-enables those.
 local function disableEnabled(root: Instance, classes: { string }): Changed
 	local changed: Changed = {}
 	for _, d in ipairs(root:GetDescendants()) do
@@ -58,7 +35,6 @@ local function restoreEnabled(changed: Changed)
 	end
 end
 
--- Each: label + on()/off(). on() disables the subsystem, off() restores it.
 type Toggle = { label: string, on: () -> (), off: () -> (), active: boolean, button: TextButton? }
 
 local fxChanged: Changed = {}
@@ -69,7 +45,7 @@ local worldHidden: { BasePart } = {}
 local humFrozen: { { any } } = {} -- {humanoid, prevEvaluateStateMachine}
 local uiHidden: { ScreenGui } = {}
 local hudHidden: { ScreenGui } = {}
-local OVERLAY_NAME = "PerfDebugOverlay" -- never disable our own panel
+local OVERLAY_NAME = "PerfDebugOverlay"
 
 local function playerGui(): Instance?
 	return player:FindFirstChild("PlayerGui")
@@ -77,7 +53,6 @@ end
 
 local toggles: { Toggle } = {
 	{
-		-- Stage 1: kill the HUD only (the main gameplay ScreenGui + its per-frame UI tweens).
 		label = "UI · HUD", active = false,
 		on = function()
 			hudHidden = {}
@@ -94,7 +69,6 @@ local toggles: { Toggle } = {
 		end,
 	},
 	{
-		-- Stage 1b: kill ALL UI (every ScreenGui except this panel).
 		label = "UI · all ScreenGuis", active = false,
 		on = function()
 			uiHidden = {}
@@ -113,7 +87,6 @@ local toggles: { Toggle } = {
 		end,
 	},
 	{
-		-- Freeze every Humanoid's state machine (stops per-frame ground raycasts + FSM). Reversible.
 		label = "Humanoids · freeze", active = false,
 		on = function()
 			humFrozen = {}
@@ -177,10 +150,7 @@ local toggles: { Toggle } = {
 		off = function() restoreEnabled(postFxChanged) postFxChanged = {} end,
 	},
 	{
-		-- Nuclear GPU-vs-CPU test: make the whole world invisible. If ms plummets, you're
-		-- GPU/render-bound (the fix is draw calls / tris / overdraw, not the CPU toggles). If
-		-- ms barely moves, you're CPU-bound and the cost is scripts/physics/replication — check
-		-- the MicroProfiler (Ctrl+F6) to see which. Excludes your own character so you keep a ref.
+		-- If ms plummets with the world hidden the client is render-bound; if it barely moves, CPU-bound.
 		label = "Hide world (GPU test)", active = false,
 		on = function()
 			worldHidden = {}
@@ -204,8 +174,6 @@ type Action = { label: string, run: () -> string }
 
 local actions: { Action } = {
 	{
-		-- Nuke every non-player Humanoid. The rig parts stay (just become static models), so this
-		-- measures the pure Humanoid cost. Your own character is spared so the session survives.
 		label = "⨯ Delete Humanoids (non-player)",
 		run = function()
 			local char = player.Character
@@ -219,7 +187,6 @@ local actions: { Action } = {
 		end,
 	},
 	{
-		-- Permanently remove the HUD (and all other ScreenGuis except this panel) this session.
 		label = "⨯ Delete all UI",
 		run = function()
 			local pg = playerGui()
@@ -259,7 +226,7 @@ local function applyToggle(t: Toggle)
 	local ok, err = pcall(fn)
 	if not ok then
 		warn("[PerfDebug] toggle '" .. t.label .. "' failed: " .. tostring(err))
-		t.active = not t.active -- roll back the flag if the op errored
+		t.active = not t.active
 	end
 	if t.button then styleButton(t.button, t) end
 end
@@ -351,7 +318,6 @@ local function buildGui()
 		btn.Parent = panel
 	end
 
-	-- Destructive one-shot actions (rendered below the toggles).
 	local actionStatus: TextLabel? = nil
 	for i, a in ipairs(actions) do
 		local btn = Instance.new("TextButton")
@@ -427,10 +393,10 @@ end
 function PerfDebugController:Init() end
 
 function PerfDebugController:Start()
-	if not RunService:IsStudio() then return end -- Studio-only, like the admin panel
+	if not RunService:IsStudio() then return end
 
 	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if gameProcessed then return end -- don't fire while typing in a TextBox
+		if gameProcessed then return end
 		if input.KeyCode == TOGGLE_KEY then
 			setVisible(not visible)
 		end

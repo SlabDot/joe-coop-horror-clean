@@ -1,26 +1,6 @@
 --!strict
---[[
-	Thin wrapper over Roblox's AnalyticsService for funnel / custom / economy
-	events. Everything is pcall-guarded and no-ops when the underlying service is
-	unavailable (e.g. unpublished places), so callers never need to guard.
-
-	Auto-tracked:
-		* ONBOARDING funnel (Shared.Config.OnboardingFunnel) — the tutorial steps come
-		  from TutorialService -> :LogTutorialStep; later steps are fired by gameplay
-		  services through :LogOnboardingStep. Deduped per player LIFETIME against the
-		  persisted FunnelStep field, since later steps usually land in a later session.
-		* JOIN funnel — where inside the join players fall off (see JOIN_STEPS).
-		* LEAVES — an anonymous [Leave] line per quit, bucketed by where they left.
-
-	Call directly from other services for the rest:
-		:LogCustom(player, eventName, value?, customData?)
-		:LogCurrencySource(player, amount, sku)   -- currency EARNED (see SKU_TX for buckets)
-		:LogCurrencySink(player, amount, sku)     -- currency SPENT
-		:LogEconomyEvent(...)                 -- raw passthrough; prefer the two above
-
-	PUBLIC API (Loader.AnalyticsService).
---]]
-
+-- Pcall-guarded wrapper over Roblox AnalyticsService: onboarding and join funnels, economy events and an
+-- anonymous per-leave log. Every call no-ops where the engine service is unavailable.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -33,35 +13,25 @@ local JoinTelemetryPacket = Packet("JoinTelemetry")
 
 local AnalyticsService = {}
 
-local RobloxAnalytics: any -- game:GetService("AnalyticsService")
+local RobloxAnalytics: any
 
--- Keyed by userId, not the play session: later steps land in a different session
--- than the tutorial, and a session-keyed series would open a one-step "session" for
--- each of them. Roblox's built-in onboarding funnel (LogOnboardingFunnelStepEvent) is
--- per-player already.
+-- Keyed by userId, not session: later onboarding steps land in later sessions.
 local ONBOARDING_FUNNEL_NAME = "onboarding funnel"
 
--- Where inside the JOIN itself do players fall off? Session-scoped, one pass per
--- join. Steps 1-4 fire server-side along the join path (PlayerAdded → profile →
--- lobby → character); step 5 is the client's word that the loading screen actually
--- handed off — the only step that proves the player SAW the game. A player who
--- reaches 4 but never 5 is the "stuck on the loading screen" bucket that
--- [JoinTiming] prints can't see. Names are dashboard-stable — don't rename.
+-- Session-scoped. Steps 1-4 fire server-side on the join path; step 5 is the client saying the loading
+-- screen handed off, the only step that proves the player saw the game. Names are dashboard-stable.
 local JOIN_FUNNEL_NAME = "join funnel"
 local JOIN_STEPS: { string } = {
-	"Joined",       -- 1: PlayerAdded
-	"DataLoaded",   -- 2: profile + mirror live (DataManager)
-	"LobbyReady",   -- 3: lobby ready for this player
-	"Spawned",      -- 4: character loaded into the lobby
-	"Revealed",     -- 5: client loading screen fully handed off (JoinTelemetry)
+	"Joined",
+	"DataLoaded",
+	"LobbyReady",
+	"Spawned",
+	"Revealed",
 }
 
--- [player.UserId] = highest onboarding step reached, mirroring the persisted
--- FunnelStep. Written through to the profile on every advance; read on hot paths so
--- those cost a table lookup and an integer compare, not a profile read.
+-- Cache of the persisted FunnelStep so hot paths skip the profile read.
 local funnelStep: { [number]: number } = {}
--- [player.UserId] = { [step] = true } — dedupe join-funnel steps (respawns re-run
--- SpawnPlayer; only the first join counts).
+-- Respawns re-run SpawnPlayer; only the first join counts.
 local loggedJoinSteps: { [number]: { [number]: boolean } } = {}
 
 local function safeLog(fn: (...any) -> ...any, ...)
@@ -80,10 +50,7 @@ local function getSessionId(player: Player): string
 	return tostring(id)
 end
 
--- The persisted step, cached. Returns nil while the profile hasn't landed — the
--- cache must NOT be seeded from an unloaded profile, because every key reads as
--- its default there and a pinned 0 would replay steps the player passed sessions
--- ago. Callers treat nil as "not ready, do nothing".
+-- Nil until the profile loads: seeding from an unloaded profile would read 0 and replay old steps.
 local function readFunnelStep(player: Player): number?
 	local cached = funnelStep[player.UserId]
 	if cached then return cached end
@@ -95,9 +62,7 @@ local function readFunnelStep(player: Player): number?
 	return saved
 end
 
--- Raise the stored step WITHOUT logging anything. Used to back-fill players who
--- are already past a step when the funnel first sees them so they don't replay old
--- steps as if they'd just happened.
+-- Raises the stored step without logging, so a player already past a step doesn't replay it.
 function AnalyticsService:MarkOnboardingStep(player: Player, step: number)
 	if not player or not player.Parent then return end
 	step = math.floor(tonumber(step) or 0)
@@ -111,13 +76,8 @@ function AnalyticsService:MarkOnboardingStep(player: Player, step: number)
 	end
 end
 
--- ADMIN/TEST ONLY: wipe the onboarding funnel back to zero so the steps can be
--- walked (and logged) again. Needed because the dedupe is persisted: without this,
--- /resettutorial replays the overlay but every step is silently swallowed as
--- "already logged", which reads as the funnel being broken. Clears the cache AND
--- the profile field — clearing only the field would leave the stale cache in front
--- of it. Deliberately double-counts that account in the dashboard; it's gated
--- behind an admin command, so that's the right trade for being able to test.
+-- Admin/test only (/resettutorial): the dedupe is persisted, so replayed steps would otherwise be
+-- swallowed. Clears the cache too, or it would shadow the field. Double-counts that account on purpose.
 function AnalyticsService:ResetFunnel(player: Player)
 	if not player then return end
 	funnelStep[player.UserId] = nil
@@ -127,27 +87,22 @@ function AnalyticsService:ResetFunnel(player: Player)
 	end
 end
 
--- Highest onboarding step this player has reached (0 = nothing yet / not loaded).
 function AnalyticsService:GetOnboardingStep(player: Player): number
 	if not player then return 0 end
 	return readFunnelStep(player) or 0
 end
 
--- Fire onboarding-funnel step `step`, at most once per player LIFETIME. Steps are
--- a ladder: reaching step N implies every step below it, so a player who somehow
--- skips one (grants, admin, a client that never reported a tutorial step) has the
--- gap filled in rather than logged out of order. Returns true if anything new was
--- logged.
+-- At most once per player lifetime. Steps are a ladder, so a skipped step is filled in rather than logged
+-- out of order. Returns true if anything new was logged.
 function AnalyticsService:LogOnboardingStep(player: Player, step: number): boolean
 	if not player or not player.Parent then return false end
 	step = math.floor(tonumber(step) or 0)
 	local stepName = Funnel.Names[step]
-	if not stepName or step < Funnel.Started then return false end -- 0/NotStarted isn't a step
+	if not stepName or step < Funnel.Started then return false end
 
 	local prev = readFunnelStep(player)
 	if not prev or prev >= step then return false end
 
-	-- Persist FIRST: later steps are one-shots spread across sessions.
 	funnelStep[player.UserId] = step
 	local DataManager = Loader.DataManager
 	if DataManager then
@@ -170,15 +125,12 @@ function AnalyticsService:LogOnboardingStep(player: Player, step: number): boole
 	return true
 end
 
--- Entry point for TutorialService. The tutorial's own numbering IS the funnel's
--- first steps — see OnboardingFunnel.
+-- The tutorial's numbering is the funnel's first steps (see OnboardingFunnel).
 function AnalyticsService:LogTutorialStep(player: Player, step: number)
 	self:LogOnboardingStep(player, step)
 end
 
--- Steps 1-4 are called from the server join path (see JOIN_STEPS); step 5 arrives
--- over the JoinTelemetry packet. Deduped per session (respawns re-enter
--- SpawnPlayer). Returns true if the step was NEWLY logged.
+-- Returns true if the step was newly logged.
 function AnalyticsService:LogJoinStep(player: Player, step: number): boolean
 	if not player or not player.Parent then return false end
 	local stepName = JOIN_STEPS[step]
@@ -219,30 +171,21 @@ function AnalyticsService:LogCustom(player: Player, eventName: string, value: nu
 	end)
 end
 
--- Real API:
---   LogEconomyEvent(player, flowType, currencyType, amount, endingBalance,
---                   transactionType, itemSku, customFields?)
---
--- ROBLOX LIMITS (per experience) — every one of these is enforced by the design below:
---   5 currency types    -> we emit exactly ONE, "Currency".
---   20 transaction types-> we only ever use the built-in enum names.
---   100 unique SKUs     -> skus are "<Bucket>:<detail>"; every bucket is declared in
---                          SKU_TX below. Over the cap SKUs are DROPPED SILENTLY, so keep
---                          detail values bounded (bucket by tier, never by raw id).
+-- Roblox caps an experience at 5 currency types, 20 transaction types and 100 SKUs (extra SKUs are dropped
+-- silently), so there is one currency, built-in transaction names only, and SKU details must stay bounded.
 local CURRENCY_NAME = "Currency"
 
--- Sku bucket -> Roblox transaction type. The bucket is the part of the sku before ":".
--- Anything unlisted falls back to Gameplay rather than dropping the event.
+-- The bucket is the SKU part before ":". Unlisted buckets fall back to Gameplay.
 local SKU_TX: { [string]: string } = {
 	Daily      = "TimedReward",
 	Playtime   = "TimedReward",
-	Round      = "Gameplay",           -- end-of-round payout
+	Round      = "Gameplay",
 	Quest      = "Gameplay",
 	Tutorial   = "Onboarding",
 	Group      = "Gameplay",
-	RobuxPack  = "IAP",                -- currency pack bought with Robux
-	Admin      = "Gameplay",           -- /currency — dev only, still worth seeing
-	Shop       = "Shop",               -- SINK: anything bought with earned currency
+	RobuxPack  = "IAP",
+	Admin      = "Gameplay",
+	Shop       = "Shop",
 }
 
 local function txTypeFor(sku: string): string
@@ -256,13 +199,10 @@ local function currencyBalance(player: Player): number
 	return tonumber(DataManager:GetValue(player, "Currency")) or 0
 end
 
--- Roblox gives exactly three custom fields and caps the experience at 8,000 unique
--- COMBINATIONS of their values, so every value must be BUCKETED, never raw.
-local CF3 = Enum.AnalyticsCustomFieldKeys.CustomField03.Name -- how long they've played
+-- Custom-field values are capped at 8,000 unique combinations, so every value is bucketed.
+local CF3 = Enum.AnalyticsCustomFieldKeys.CustomField03.Name
 
--- Time in THIS session. JoinTime is stamped on join (same attribute the [Leave] line
--- uses), so this is session length, not lifetime playtime — it answers "how far into a
--- sitting does this income arrive", which is the pacing question.
+-- Session length, not lifetime playtime: how far into a sitting the income arrives.
 local function sessionBucket(player: Player): string
 	local joinTime = tonumber(player:GetAttribute("JoinTime"))
 	if not joinTime then return "t:?" end
@@ -281,7 +221,7 @@ local function dimensions(player: Player): { [string]: string }
 	}
 end
 
--- Low-level passthrough, correct signature. Prefer LogCurrencySource/LogCurrencySink.
+-- Raw passthrough; prefer LogCurrencySource/LogCurrencySink.
 function AnalyticsService:LogEconomyEvent(
 	player: Player, flowType: any, currencyType: string, amount: number,
 	endingBalance: number, transactionType: string, itemSku: string, customFields: any?
@@ -300,28 +240,11 @@ function AnalyticsService:LogEconomyEvent(
 	end)
 end
 
---[[
-	TRICKLE INCOME IS BATCHED, NOT LOGGED EVENT-BY-EVENT.
-	A source that pays many times a minute, per player, forever, would fire hundreds
-	of economy events a minute on a busy server — Studio prints a line per event, and
-	on a live server it is a lot of traffic for a number the dashboard only ever shows
-	summed.
-
-	So skus whose bucket is in TRICKLE_BUCKETS accumulate per (flow, sku) and go out as
-	ONE event per window. The TOTALS the dashboard charts are identical — only the
-	event COUNT drops. Anything discrete (a purchase, a quest reward) still goes
-	straight out.
-
-	`endingBalance` on a flushed event is the balance AT FLUSH TIME, which is what
-	that field means for a summed flow.
-
-	The buffer is flushed on the window timer, when a player leaves (before their
-	caches are cleared — see PlayerRemoving), and on shutdown.
-]]
+-- Trickle buckets are summed per (flow, sku) and sent once per window, on leave and on shutdown: same totals,
+-- far fewer events. A flushed event carries the balance at flush time.
 local COALESCE_WINDOW = 30
 
--- Buckets whose income arrives many times a minute. Joe banks at round end, so nothing
--- trickles yet; a per-second source would be added here rather than logged event-by-event.
+-- Joe banks at round end, so nothing trickles yet.
 local TRICKLE_BUCKETS: { [string]: boolean } = {}
 
 local function isTrickle(sku: string): boolean
@@ -338,8 +261,7 @@ local function accumulate(player: Player, flow: any, sku: string, amount: number
 		buckets = {}
 		coalesced[player] = buckets
 	end
-	-- Keyed on flow AND sku: a source and a sink with the same sku are different
-	-- events and must never be summed into each other.
+	-- A source and a sink with the same sku must never be summed together.
 	local key = tostring(flow) .. "|" .. sku
 	local bucket = buckets[key]
 	if bucket then
@@ -353,8 +275,7 @@ local function flushPlayer(player: Player)
 	local buckets = coalesced[player]
 	coalesced[player] = nil
 	if not buckets then return end
-	-- A player who left mid-window loses the tail of their trickle rather than
-	-- erroring: the API needs a live player, and this is aggregate data.
+	-- The API needs a live player; a leaver loses the tail of their trickle.
 	if not (player and player.Parent) then return end
 
 	local balance, dims = currencyBalance(player), dimensions(player)
@@ -372,7 +293,6 @@ local function flushAll()
 	end
 end
 
--- Currency ENTERED the economy. Call at the point it is EARNED.
 function AnalyticsService:LogCurrencySource(player: Player, amount: number, sku: string)
 	if not player or not player.Parent then return end
 	amount = math.floor(tonumber(amount) or 0)
@@ -385,7 +305,6 @@ function AnalyticsService:LogCurrencySource(player: Player, amount: number, sku:
 		amount, currencyBalance(player), txTypeFor(sku), sku, dimensions(player))
 end
 
--- Currency LEFT the economy (spent on something).
 function AnalyticsService:LogCurrencySink(player: Player, amount: number, sku: string)
 	if not player or not player.Parent then return end
 	amount = math.floor(tonumber(amount) or 0)
@@ -405,25 +324,13 @@ function AnalyticsService:Init()
 	end
 end
 
--- Answers ONE question: WHERE do players quit? Deliberately carries no UserId and no
--- name — we want the shape of the drop-off, not who dropped. Every leave is bucketed
--- into a single `where=` value so the distribution is eyeball-able in the log, and a
--- running tally per server turns those lines into percentages without any spreadsheet.
-
--- Running per-server distribution. Reset when the server dies (nothing persists).
+-- Where do players quit? Leave lines carry no UserId or name, only a bucket, and a per-server tally.
 local leaveTally: { [string]: number } = {}
 local leaveTotal = 0
-local TALLY_EVERY = 10 -- dump the distribution every N leaves (plus on shutdown)
+local TALLY_EVERY = 10
 
--- Ordered most-broken to least, so a player is always attributed to the EARLIEST
--- thing that went wrong for them:
---   Join:*      — never got to play at all. Cross-reference [JoinTiming].
---   Tutorial:*  — quit mid-onboarding, at this funnel step.
---   Playing     — finished the tutorial and quit while playing.
---
--- Tutorial state comes from the attribute and the cached funnel step, not the PlayerData
--- mirror: DataManager mirrors only Currency and Settings, and the profile is already
--- released by the time this runs.
+-- Attributes a leaver to the earliest thing that went wrong. Reads attributes and the funnel cache
+-- because the profile is already released here.
 local function leaveBucket(player: Player): string
 	if player:GetAttribute("DataLoaded") ~= true then
 		return "Join:DuringProfileLoad"
@@ -436,7 +343,6 @@ end
 
 local function dumpTally(reason: string)
 	if leaveTotal <= 0 then return end
-	-- Sort worst-first so the biggest leak is always the first thing you read.
 	local rows = {}
 	for bucket, n in pairs(leaveTally) do
 		table.insert(rows, { bucket = bucket, n = n })
@@ -449,8 +355,6 @@ local function dumpTally(reason: string)
 	print(("[LeaveStats] %s — %d leave(s) this server | %s"):format(reason, leaveTotal, table.concat(parts, "  ")))
 end
 
--- Session length collapsed into a handful of named bands, so dashboard rows aggregate
--- instead of every distinct second minting a new entry.
 local function sessionBand(session: number): string
 	if session < 0 then return "?" end
 	if session <= 10 then return "0-10s" end
@@ -468,16 +372,10 @@ local function logLeave(player: Player)
 	leaveTally[bucket] = (leaveTally[bucket] or 0) + 1
 	leaveTotal += 1
 
-	-- Operator line for the error dashboard. The dashboard groups by UNIQUE MESSAGE
-	-- TEXT, so everything in it must be bounded: no names/ids, no raw seconds — session
-	-- is BANDED. Exact seconds still go to the plain console log (prints never reach
-	-- the dashboard).
+	-- The dashboard groups by unique message text, so the warn stays bounded; exact seconds only go to print.
 	print(("[Leave] where=%s session=%ss"):format(bucket, session >= 0 and tostring(session) or "?"))
 	warn(("[Leave] where=%s band=%s"):format(bucket, sessionBand(session)))
 
-	-- Louder still for the ones that are OUR fault rather than the player losing
-	-- interest: anyone who never reached playable left because of the join path, not
-	-- the game.
 	if bucket:sub(1, 5) == "Join:" then
 		warn(("[Leave] where=%s band=%s — player never became playable; see [JoinTiming]")
 			:format(bucket, sessionBand(session)))
@@ -487,24 +385,19 @@ local function logLeave(player: Player)
 end
 
 function AnalyticsService:Start()
-	-- Operator join line, the pair to the [Leave] warn: fired once the profile lands so
-	-- it can say what they arrived WITH. Anonymous + bounded values only.
 	local function logJoin(player: Player)
-		AnalyticsService:LogJoinStep(player, 1) -- Joined
+		AnalyticsService:LogJoinStep(player, 1)
 		if not player:GetAttribute("DataLoaded") then
 			player:GetAttributeChangedSignal("DataLoaded"):Wait()
 		end
-		-- DataLoaded resolves to FALSE on a failed load (player is being kicked) — no
-		-- [Join] line for someone who never actually got in.
+		-- DataLoaded is false on a failed load: the player is being kicked.
 		if not player.Parent or player:GetAttribute("DataLoaded") ~= true then return end
-		AnalyticsService:LogJoinStep(player, 2) -- DataLoaded
+		AnalyticsService:LogJoinStep(player, 2)
 		local DataManager = Loader.DataManager
 		local completed = DataManager ~= nil and DataManager:GetValue(player, "Tutorial.Completed") == true
 		local tutorial = completed and "done"
 			or Funnel.NameFor(AnalyticsService:GetOnboardingStep(player))
 
-		-- Back-fill the onboarding funnel for anyone already past the tutorial, silently,
-		-- so no historical step is ever reported as if it just happened.
 		if completed then
 			AnalyticsService:MarkOnboardingStep(player, Funnel.TutorialFinal)
 		end
@@ -515,11 +408,9 @@ function AnalyticsService:Start()
 	Players.PlayerAdded:Connect(function(player) task.spawn(logJoin, player) end)
 	for _, player in ipairs(Players:GetPlayers()) do task.spawn(logJoin, player) end
 
-	-- Join funnel step 5 + the "how long did joining FEEL" scalar, straight from
-	-- the client's loading screen. Dedupe rides on LogJoinStep so a spoofed/repeat
-	-- packet can't spam the custom event.
+	-- LogJoinStep dedupes, so a repeated or spoofed packet cannot spam the custom event.
 	JoinTelemetryPacket.OnServerEvent:Connect(function(player, data)
-		if AnalyticsService:LogJoinStep(player, 5) then -- Revealed
+		if AnalyticsService:LogJoinStep(player, 5) then
 			local secs = (type(data) == "table") and tonumber(data.revealSeconds) or nil
 			if secs and secs == secs and secs >= 0 then
 				secs = math.clamp(math.round(secs), 0, 600)
@@ -530,7 +421,6 @@ function AnalyticsService:Start()
 		end
 	end)
 
-	-- Trickle income goes out one summed event per window per player.
 	task.spawn(function()
 		while true do
 			task.wait(COALESCE_WINDOW)
@@ -540,14 +430,11 @@ function AnalyticsService:Start()
 
 	Players.PlayerRemoving:Connect(function(player)
 		pcall(logLeave, player)
-		-- Their last part-window of trickle income, while the player is still valid.
 		pcall(flushPlayer, player)
 		loggedJoinSteps[player.UserId] = nil
 		funnelStep[player.UserId] = nil
 	end)
 
-	-- Final distribution on shutdown, so a server that never hit the rolling threshold
-	-- still reports what it saw instead of throwing the numbers away.
 	game:BindToClose(function()
 		pcall(flushAll)
 		dumpTally("server closing")

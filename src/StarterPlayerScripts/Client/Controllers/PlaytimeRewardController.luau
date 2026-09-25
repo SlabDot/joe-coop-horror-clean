@@ -1,24 +1,4 @@
 --!strict
---[[
-	PlaytimeRewardController.luau — ModuleLoader framework (NOT Knit).
-	Drives the playtime-reward UI.
-
-	Our HUD has a "Quests" frame containing a "QuestTemplate" (ImageButton)
-	with Task / Progress text labels and a RewardIcon (+ amount TextLabel) —
-	this matches the reference's playtime template shape, so we surface
-	playtime progress there. We clone the template into a live "PlaytimeQuest"
-	entry so the original keeps serving as a template, and update it from
-	PlaytimeRewardUpdate packets. Clicking it claims when eligible.
-
-	If the Quests/QuestTemplate UI is absent, the controller no-ops gracefully
-	(listens to packets + exposes :Claim()) and warns once.
-
-	Packets (already registered, do NOT add):
-		PlaytimeRewardUpdate server -> client
-		ClaimPlaytimeReward  client -> server
-		RequestPlaytimeData  client -> server
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 
@@ -36,7 +16,7 @@ local player = Players.LocalPlayer
 local PlaytimeRewardController = {}
 
 local rewardData: any = nil
-local entry: Instance? = nil      -- the live quest entry we update
+local entry: Instance? = nil
 local isClaiming = false
 
 
@@ -75,7 +55,6 @@ local function updateEntry()
 	end
 end
 
--- Locate the Quests template and make a live, visible entry from it.
 local function setupEntry()
 	local playerGui = player:WaitForChild("PlayerGui", 30)
 	if not playerGui then return end
@@ -89,7 +68,6 @@ local function setupEntry()
 		return
 	end
 
-	-- Reuse an existing live entry if we already made one (re-Start safety).
 	local existing = quests:FindFirstChild("PlaytimeQuest")
 	if existing then
 		entry = existing
@@ -97,12 +75,11 @@ local function setupEntry()
 		local clone = template:Clone()
 		clone.Name = "PlaytimeQuest"
 		clone.Visible = true
-		clone.LayoutOrder = -1 -- show first
+		clone.LayoutOrder = -1
 		clone.Parent = quests
 		entry = clone
 	end
 
-	-- Click to claim when eligible.
 	local e = entry :: Instance
 	if e:IsA("GuiButton") then
 		(e :: GuiButton).Activated:Connect(function()
@@ -132,7 +109,6 @@ function PlaytimeRewardController:Claim()
 	isClaiming = true
 	ClaimPlaytimeRewardPacket:Fire({})
 
-	-- Reward feedback (nil-guarded).
 	local SFXController = Loader.SFXController
 	if SFXController and typeof(SFXController.Play) == "function" then
 		pcall(function() SFXController:Play("Claim") end)

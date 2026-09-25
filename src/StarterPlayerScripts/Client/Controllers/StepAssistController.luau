@@ -1,20 +1,4 @@
 --!strict
---[[
-	Lets the player walk over low steps instead of stopping dead against them.
-
-	A Roblox humanoid only clears what fits under its root part, so a kerb, a doorway sill
-	or a low ledge holds the player in place with nothing on screen to say why. The step
-	geometry lives in Shared/Util/StepAssist so NPCs can share it.
-
-	Stuck is: input held (MoveDirection non-zero) but barely moving, on the ground, for two
-	samples in a row. It then probes along the direction the player is PUSHING (not facing —
-	sliding along a wall is the common case) and lifts the root onto the ledge if there is
-	room to stand.
-
-	Deliberately not a HipHeight change: raising HipHeight clears the same kerbs but floats
-	the character for the whole session and changes how every animation sits on the ground.
---]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -46,6 +30,7 @@ local player = Players.LocalPlayer
 
 function StepAssistController:Init() end
 
+-- Deliberately not a HipHeight change: that floats the character all session and shifts every animation.
 function StepAssistController:Start()
 	local stalled = 0
 	local lastStep = 0
@@ -65,7 +50,7 @@ function StepAssistController:Start()
 		if not GROUNDED[humanoid:GetState()] then stalled = 0 return end
 
 		local push = humanoid.MoveDirection
-		if push.Magnitude < 0.1 then stalled = 0 return end -- not trying to go anywhere
+		if push.Magnitude < 0.1 then stalled = 0 return end
 
 		local v = root.AssemblyLinearVelocity
 		local speed = math.sqrt(v.X * v.X + v.Z * v.Z)

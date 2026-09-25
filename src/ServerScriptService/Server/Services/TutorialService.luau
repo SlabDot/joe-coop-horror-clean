@@ -1,19 +1,4 @@
 --!strict
---[[
-	Drives the first-visit tutorial. The client TutorialController only acts on a
-	{ Type = "Start", SavedStep = N } packet, so this service pushes Start on join (and
-	answers the client's "Request" pull) while Tutorial.Completed is false, persists
-	Tutorial.Step as the client reports progress, and marks Tutorial.Completed on "Complete".
-
-	Steps live in Shared.Config.TutorialSteps; the client owns the UI walk and reports each
-	step as the player COMPLETES it.
-
-	PUBLIC API (Loader.TutorialService):
-		:IsTutorialCompleted(player) -> boolean
-		:CompleteTutorial(player)
-		:ResetForPlayer(player)
---]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -40,9 +25,7 @@ local function waitForData(player: Player): boolean
 end
 
 function TutorialService:IsTutorialCompleted(player: Player): boolean
-	-- Master switch (GameConfig.TutorialEnabled). Reporting "completed" here is the single
-	-- point that switches the whole feature off. Deliberately does NOT write the profile, so
-	-- re-enabling the tutorial resumes each player's real saved progress.
+	-- The feature's off switch. It never writes the profile, so re-enabling resumes saved progress.
 	if GameConfig.TutorialEnabled == false then return true end
 	DataManager = DataManager or Loader.DataManager
 	if not DataManager then return false end
@@ -97,8 +80,7 @@ function TutorialService:ResetForPlayer(player: Player)
 	DataManager:SetValue(player, "Tutorial.Step", 0)
 	player:SetAttribute("TutorialCompleted", false)
 	player:SetAttribute("TutorialActive", false)
-	-- The onboarding funnel dedupes against a PERSISTED step, so a replay would log nothing
-	-- at all unless it is reset too. Admin-only path — see AnalyticsService:ResetFunnel.
+	-- The onboarding funnel dedupes against a persisted step, so a replay logs nothing unless reset.
 	local Analytics = Loader.AnalyticsService
 	if Analytics and typeof(Analytics.ResetFunnel) == "function" then
 		pcall(function() Analytics:ResetFunnel(player) end)

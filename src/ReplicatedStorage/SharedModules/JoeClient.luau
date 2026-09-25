@@ -1,27 +1,18 @@
 --!optimize 2
 
--- // Roblox Services
-
-local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
--- // Imports
-
-local CarCurve =
-	require(ReplicatedStorage:WaitForChild("SharedModules"):WaitForChild("JoeCarCurve"))
-local JoeAssets = require(ReplicatedStorage:WaitForChild("SharedModules"):WaitForChild("JoeAssets"))
-
--- // Types
-
-type Snapshot = {
-	serverTime: number,
-	sequence: number,
-	cframe: CFrame,
-	velocity: Vector3,
-}
+local SharedModules = ReplicatedStorage:WaitForChild("SharedModules")
+local CarCurve = require(SharedModules:WaitForChild("JoeCarCurve"))
+local JoeAssets = require(SharedModules:WaitForChild("JoeAssets"))
+local JoeClientAnimation = require(SharedModules:WaitForChild("JoeClientAnimation"))
+local JoeClientAudio = require(SharedModules:WaitForChild("JoeClientAudio"))
+local JoeSnapshotBuffer = require(SharedModules:WaitForChild("JoeSnapshotBuffer"))
+local JoeTelevisionView = require(SharedModules:WaitForChild("JoeTelevisionView"))
+local JoeVisualRig = require(SharedModules:WaitForChild("JoeVisualRig"))
 
 type CarTimeline = {
 	startedAt: number,
@@ -38,93 +29,47 @@ type EventState = {
 	duration: number?,
 }
 
--- // Settings
-
 local INTERPOLATION_DELAY = 0.1
-local MAX_EXTRAPOLATION = 0.1
 local CORRECTION_SPEED = 30
-local MAX_SNAPSHOTS = 32
+local WORLD_REFRESH_INTERVAL = 0.5
+local WALK_STEP_INTERVAL = 0.55
+local RUN_STEP_INTERVAL = 0.385
+local JUMPSCARE_OVERRIDE_PADDING = 0.5
+local READY_RETRY_INTERVAL = 1
+local PACKET_SILENCE_TIMEOUT = 2
 
--- // Constants
-
-local VISUAL_NAME = "JoeVisual"
+local VISUAL_NAME = JoeVisualRig.VISUAL_NAME
 local OWNER_ATTRIBUTE = "JoeClientOwner"
+local CAR_ON_FOOT_PHASES = JoeClientAnimation.CAR_ON_FOOT_PHASES
 
-local ANIMATION_ALIASES: { [string]: string } = table.freeze({
-	sofa_sit_start = "SofaSitStart",
-	sofa_sit_idle = "SofaSitIdle",
-	sofa_laugh1 = "SofaLaugh1",
-	sofa_laugh2 = "SofaLaugh2",
-	sofa_angry = "SofaAngry",
-	car_enter = "CarEnter",
-	car_exit = "CarExit",
-	car_idle = "CarIdle",
+local SILENT_STATES: { [string]: boolean } = table.freeze({
+	idle = true,
+	shocked = true,
+	jumpscare = true,
+	tvEvent = true,
 })
-
-local CAR_ON_FOOT_PHASES: { [string]: boolean } = table.freeze({
-	onFoot = true,
-	pursuing = true,
-	returning = true,
-	stage = true,
-})
-
-local STATE_TRACKS: { [string]: string } = table.freeze({
-	idle = "Idle",
-	roaming = "Walk",
-	investigating = "Walk",
-	shocked = "Shocked",
-	chasing = "Run",
-	jumpscare = "Jumpscare",
-	tvEvent = "SofaSitIdle",
-	carEvent = "CarIdle",
-	activity = "Idle",
-})
-
--- // Variables
 
 local serverJoe = Workspace:FindFirstChild("JoeNPC")
 local template = JoeAssets.VisualTemplate()
 local visual: Model? = nil
 local rootPart: BasePart? = nil
-local tracks: { [string]: AnimationTrack } = {}
-local sounds: { [string]: Sound } = {}
-local footsteps: { [string]: Sound } = {}
-local emotionHeads: { [string]: Model } = {}
-local snapshots: { Snapshot } = {}
 local renderCFrame: CFrame? = nil
-local currentTrack: AnimationTrack? = nil
 local currentState = "idle"
 local currentEventType: string? = nil
 local currentEventPhase: string? = nil
 local actionOverrideUntil = 0
-local currentEmotion = "normal"
-local lastSequence = -1
-local lastCueId = -1
 local lastEventId = -1
-local footstepElapsed = 0
-local footstepToggle: { [string]: boolean } = {
-	carpet = false,
-	gravel = false,
-	plastic = false,
-	wood = false,
-	grass = false,
-}
 local renderConnection: RBXScriptConnection? = nil
 local visualWatchConnection: RBXScriptConnection? = nil
 local activeCarTimeline: CarTimeline? = nil
 local ownerToken = HttpService:GenerateGUID(false)
 local serverWatchConnection: RBXScriptConnection? = nil
 local networkConnection: RBXScriptConnection? = nil
-local lastPacketAt = -math.huge
-local televisionEnabled = false
-local lastTelevision: Instance? = nil
 local nextWorldRefresh = 0
 local initialized = false
 local hasBootstrap = false
 local started = false
 local generation = 0
-
--- // Local Methods
 
 local function setServerJoeHidden(hidden: boolean)
 	local modifier = hidden and 1 or 0
@@ -139,89 +84,12 @@ local function setServerJoeHidden(hidden: boolean)
 	end
 end
 
-local function hideServerJoe()
-	setServerJoeHidden(true)
-end
-
 local function ownsVisual(): boolean
 	local currentVisual = visual
 
 	return currentVisual ~= nil
 		and currentVisual.Parent == Workspace
 		and currentVisual:GetAttribute(OWNER_ATTRIBUTE) == ownerToken
-end
-
-local function getServerJoePosition(): Vector3?
-	local succeeded, pivot = pcall(function()
-		return serverJoe:GetPivot()
-	end)
-
-	return succeeded and pivot.Position or nil
-end
-
-local function getVisualCandidates(): { Model }
-	local candidates = {}
-
-	for _, instance in Workspace:GetChildren() do
-		if instance:IsA("Model") and instance.Name == VISUAL_NAME then
-			table.insert(candidates, instance)
-		end
-	end
-
-	return candidates
-end
-
-local function selectExistingVisual(): Model?
-	local candidates = getVisualCandidates()
-	if #candidates == 0 then
-		return nil
-	end
-
-	local serverPosition = getServerJoePosition()
-	local selected = candidates[1]
-	local selectedDistance = math.huge
-
-	if serverPosition then
-		for _, candidate in candidates do
-			local succeeded, pivot = pcall(function()
-				return candidate:GetPivot()
-			end)
-
-			if succeeded then
-				local distance = (pivot.Position - serverPosition).Magnitude
-				if distance < selectedDistance then
-					selected = candidate
-					selectedDistance = distance
-				end
-			end
-		end
-	end
-
-	for _, candidate in candidates do
-		if candidate ~= selected then
-			candidate:Destroy()
-		end
-	end
-
-	return selected
-end
-
-local function stopVisualRuntime(model: Model)
-	local joe = model:FindFirstChild("JOE")
-	local animationController = joe and joe:FindFirstChildOfClass("AnimationController")
-	local animator = animationController and animationController:FindFirstChildOfClass("Animator")
-
-	if animator then
-		for _, track in animator:GetPlayingAnimationTracks() do
-			track:Stop(0)
-		end
-	end
-
-	for _, instance in model:GetDescendants() do
-		if instance:IsA("Sound") then
-			instance:Stop()
-		end
-	end
 end
 
 local function resetRuntimeState()
@@ -239,185 +107,32 @@ local function resetRuntimeState()
 		serverWatchConnection:Disconnect()
 		serverWatchConnection = nil
 	end
-	for _, track in tracks do
-		track:Stop(0)
-		track:Destroy()
-	end
+	JoeClientAnimation.Reset()
 	initialized = false
 	hasBootstrap = false
 
 	rootPart = nil
-	currentTrack = nil
 	renderCFrame = nil
 	currentState = "idle"
 	currentEventType = nil
 	currentEventPhase = nil
 	actionOverrideUntil = 0
-	currentEmotion = "normal"
-	lastSequence = -1
-	lastCueId = -1
 	lastEventId = -1
-	footstepElapsed = 0
 	activeCarTimeline = nil
 
-	table.clear(snapshots)
-	table.clear(tracks)
-	table.clear(sounds)
-	table.clear(footsteps)
-	table.clear(emotionHeads)
-
-	for material in footstepToggle do
-		footstepToggle[material] = false
-	end
+	JoeSnapshotBuffer.Clear()
+	JoeClientAudio.Reset()
 end
 
-local function getSound(parent: Instance, name: string): Sound
-	local sound = parent:FindFirstChild(name)
-	assert(sound and sound:IsA("Sound"), "Missing Joe sound: " .. name)
-	return sound
-end
-
-local function setEmotion(name: string)
-	if currentEmotion == name then
-		return
-	end
-	currentEmotion = name
-	for emotionName, head in emotionHeads do
-		local visible = emotionName == name
-		for _, instance in head:GetDescendants() do
-			if instance:IsA("BasePart") then
-				instance.Transparency = visible and 0 or 1
-				instance.LocalTransparencyModifier = visible and 0 or 1
-			end
-		end
-	end
-end
-
-local function playTrack(name: string, fadeTime: number?)
-	local track = tracks[name]
-	if not track then
-		return
-	end
-
-	if currentTrack == track then
-		if not track.IsPlaying then
-			track:Play(fadeTime or 0.15)
-		end
-		return
-	end
-
-	if currentTrack then
-		currentTrack:Stop(fadeTime or 0.15)
-	end
-
-	track:Play(fadeTime or 0.15)
-	currentTrack = track
+local function isCarOnFoot(): boolean
+	return currentEventType == "CAR" and currentEventPhase ~= nil and CAR_ON_FOOT_PHASES[currentEventPhase] == true
 end
 
 local function updateStateTrack(horizontalSpeed: number)
 	if Workspace:GetServerTimeNow() < actionOverrideUntil then
 		return
 	end
-	if currentEventType == "CAR" then
-		local phase = currentEventPhase
-		if phase == "entering" or phase == "exiting" then
-			return
-		elseif phase == "seated" or phase == "engineStart" or phase == "driving" then
-			playTrack("CarIdle")
-			return
-		elseif phase and CAR_ON_FOOT_PHASES[phase] then
-			local movingTrack = phase == "pursuing" and "Run" or "Walk"
-			playTrack(horizontalSpeed > 1 and movingTrack or "Idle")
-			return
-		end
-	elseif
-		currentEventType == "TV"
-		and (currentEventPhase == "entering" or currentEventPhase == "exiting")
-	then
-		return
-	elseif currentEventType == "ACTIVITY" then
-		return
-	end
-
-	local desired = STATE_TRACKS[currentState] or "Idle"
-	if currentState == "roaming" or currentState == "investigating" then
-		desired = horizontalSpeed > 1 and "Walk" or "Idle"
-	elseif currentState == "chasing" then
-		desired = horizontalSpeed > 1 and "Run" or "Idle"
-	end
-	playTrack(desired)
-end
-
-local function playCue(data: { [string]: any })
-	local id = data.id
-	if type(id) ~= "number" or id <= lastCueId then
-		return
-	end
-	lastCueId = id
-
-	local name = data.name
-	if type(name) ~= "string" then
-		return
-	end
-	local sound = sounds[name]
-	if not sound then
-		return
-	end
-	local playbackSpeed = data.playbackSpeed
-	if type(playbackSpeed) == "number" then
-		sound.PlaybackSpeed = playbackSpeed
-	end
-	local looped = data.looped
-	if looped == false then
-		sound:Stop()
-	elseif looped == true then
-		sound.Looped = true
-		if not sound.IsPlaying then
-			sound:Play()
-		end
-	else
-		sound.Looped = false
-		sound:Stop()
-		sound.TimePosition = 0
-		sound:Play()
-	end
-end
-
-local function setTelevisionEnabled(enabled: boolean)
-	televisionEnabled = enabled
-	local current: Instance? = nil
-	for _, tagged in CollectionService:GetTagged("JoeTelevision") do
-		if tagged:IsA("BasePart") and tagged:IsDescendantOf(Workspace) then
-			current = tagged
-			break
-		end
-	end
-	if not current then
-		lastTelevision = nil
-		return
-	end
-	local powered = current:GetAttribute("InteractionPowered")
-	if type(powered) == "boolean" then
-		enabled = powered
-	end
-	local changed = current ~= lastTelevision
-		or current:GetAttribute("JoeTelevisionEnabled") ~= enabled
-	lastTelevision = current
-	if not changed then
-		return
-	end
-	current:SetAttribute("JoeTelevisionEnabled", enabled)
-	for _, child in current:GetChildren() do
-		if child:IsA("SurfaceGui") or child:IsA("SurfaceLight") then
-			child.Enabled = enabled
-		elseif child:IsA("Sound") and (child.Name == "pluh" or child.Name == "static") then
-			if enabled then
-				child:Play()
-			else
-				child:Stop()
-			end
-		end
-	end
+	JoeClientAnimation.UpdateForState(currentState, currentEventType, currentEventPhase, horizontalSpeed)
 end
 
 local function refreshWorld()
@@ -429,24 +144,46 @@ local function refreshWorld()
 		end
 		serverJoe = current
 		if current then
-			setServerJoeHidden(initialized and #snapshots > 0)
+			setServerJoeHidden(initialized and JoeSnapshotBuffer.Count() > 0)
 			serverWatchConnection = current.DescendantAdded:Connect(function(child)
 				if child:IsA("BasePart") or child:IsA("Decal") then
-					child.LocalTransparencyModifier = (initialized and #snapshots > 0) and 1 or 0
+					child.LocalTransparencyModifier = (initialized and JoeSnapshotBuffer.Count() > 0) and 1 or 0
 				end
 			end)
 		end
 	end
-	setTelevisionEnabled(televisionEnabled)
+	JoeTelevisionView.Refresh()
+end
+
+local function carTimelineFrom(eventState: EventState): CarTimeline?
+	local data = (eventState :: any).data
+	if
+		type(data) ~= "table"
+		or typeof(data.Origin) ~= "CFrame"
+		or typeof(data.JoeOffset) ~= "CFrame"
+		or type(data.Segments) ~= "table"
+	then
+		return nil
+	end
+	return {
+		startedAt = eventState.startedAt,
+		origin = data.Origin,
+		joeOffset = data.JoeOffset,
+		segments = data.Segments,
+	}
+end
+
+local function clearEvent()
+	activeCarTimeline = nil
+	currentEventType = nil
+	currentEventPhase = nil
+	JoeTelevisionView.SetEnabled(false)
 end
 
 local function handleEvent(eventState: EventState?)
 	if not eventState then
-		activeCarTimeline = nil
-		currentEventType = nil
-		currentEventPhase = nil
+		clearEvent()
 		lastEventId = math.max(lastEventId, 0)
-		setTelevisionEnabled(false)
 		return
 	end
 	if eventState.id < lastEventId then
@@ -456,89 +193,26 @@ local function handleEvent(eventState: EventState?)
 	currentEventType = eventState.eventType
 	currentEventPhase = eventState.phase
 
-	if eventState.eventType == "TV" then
-		if eventState.phase == "entering" then
-			playTrack("SofaSitStart", 0.1)
-		elseif eventState.phase == "watching" then
-			setTelevisionEnabled(true)
-			playTrack("SofaSitIdle", 0.1)
-		elseif eventState.phase == "exiting" then
-			setTelevisionEnabled(false)
-			playTrack("SofaSitStart", 0.1)
-			local standUp = tracks.SofaSitStart
-			if standUp then
-				standUp.TimePosition = standUp.Length
-				standUp:AdjustSpeed(-1)
-			end
-		else
-			setTelevisionEnabled(false)
+	local eventType, phase = eventState.eventType, eventState.phase
+	if eventType == "TV" then
+		if phase ~= "entering" then
+			JoeTelevisionView.SetEnabled(phase == "watching")
 		end
-	elseif eventState.eventType == "ACTIVITY" then
+	elseif eventType == "ACTIVITY" then
 		activeCarTimeline = nil
-		local data = (eventState :: any).data
-		local enterName = type(data) == "table" and type(data.enter) == "string" and data.enter or nil
-		local loopName = type(data) == "table" and type(data.loop) == "string" and data.loop or "Idle"
-		local enterTrack = enterName and tracks[enterName]
-		if eventState.phase == "entering" and enterTrack then
-			playTrack(enterName, 0.1)
-		elseif eventState.phase == "active" then
-			local name = if tracks[loopName] then loopName else "Idle"
-			tracks[name].Looped = true
-			playTrack(name, 0.2)
-		elseif eventState.phase == "exiting" and enterTrack then
-			playTrack(enterName, 0.1)
-			enterTrack.TimePosition = enterTrack.Length
-			enterTrack:AdjustSpeed(-1)
-		end
-	elseif eventState.eventType == "CAR" then
-		setTelevisionEnabled(false)
-		if eventState.phase == "driving" then
-			local data = (eventState :: any).data
-			if
-				type(data) == "table"
-				and typeof(data.Origin) == "CFrame"
-				and typeof(data.JoeOffset) == "CFrame"
-				and type(data.Segments) == "table"
-			then
-				activeCarTimeline = {
-					startedAt = eventState.startedAt,
-					origin = data.Origin,
-					joeOffset = data.JoeOffset,
-					segments = data.Segments,
-				}
-			end
+	elseif eventType == "CAR" then
+		JoeTelevisionView.SetEnabled(false)
+		if phase == "driving" then
+			-- A malformed driving payload keeps the timeline already in flight.
+			activeCarTimeline = carTimelineFrom(eventState) or activeCarTimeline
 		else
 			activeCarTimeline = nil
 		end
-		if eventState.phase == "entering" then
-			playTrack("CarEnter", 0.05)
-		elseif
-			eventState.phase == "seated"
-			or eventState.phase == "engineStart"
-			or eventState.phase == "driving"
-		then
-			playTrack("CarIdle", 0.05)
-		elseif eventState.phase == "exiting" then
-			playTrack("CarExit", 0.05)
-		end
 	else
-		activeCarTimeline = nil
-		currentEventType = nil
-		currentEventPhase = nil
-		setTelevisionEnabled(false)
-	end
-end
-
-local function addSnapshot(snapshot: Snapshot)
-	if snapshot.sequence <= lastSequence then
+		clearEvent()
 		return
 	end
-	lastSequence = snapshot.sequence
-	lastPacketAt = os.clock()
-	table.insert(snapshots, snapshot)
-	while #snapshots > MAX_SNAPSHOTS do
-		table.remove(snapshots, 1)
-	end
+	JoeClientAnimation.OnEvent(eventType, phase, (eventState :: any).data)
 end
 
 local function getRenderTarget(): (CFrame?, Vector3)
@@ -548,78 +222,19 @@ local function getRenderTarget(): (CFrame?, Vector3)
 		local carCFrame = CarCurve.Evaluate(carTimeline.origin, carTimeline.segments, elapsed)
 		return carCFrame * carTimeline.joeOffset, Vector3.zero
 	end
-	if #snapshots == 0 then
-		return nil, Vector3.zero
-	end
-
-	local renderTime = Workspace:GetServerTimeNow() - INTERPOLATION_DELAY
-	local first = snapshots[1]
-	if renderTime <= first.serverTime then
-		return first.cframe, first.velocity
-	end
-
-	for index = 2, #snapshots do
-		local to = snapshots[index]
-		if renderTime <= to.serverTime then
-			local from = snapshots[index - 1]
-			local duration = to.serverTime - from.serverTime
-			local alpha = duration > 0
-					and math.clamp((renderTime - from.serverTime) / duration, 0, 1)
-				or 1
-			return from.cframe:Lerp(to.cframe, alpha), from.velocity:Lerp(to.velocity, alpha)
-		end
-	end
-
-	local newest = snapshots[#snapshots]
-	local extrapolation = math.min(renderTime - newest.serverTime, MAX_EXTRAPOLATION)
-	return newest.cframe + newest.velocity * math.max(extrapolation, 0), newest.velocity
+	return JoeSnapshotBuffer.Sample(Workspace:GetServerTimeNow() - INTERPOLATION_DELAY)
 end
 
-local function playFootstep(deltaTime: number, velocity: Vector3)
-	local horizontalSpeed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
-	local carOnFoot = currentEventType == "CAR"
-		and currentEventPhase ~= nil
-		and CAR_ON_FOOT_PHASES[currentEventPhase] == true
+local function footstepInterval(horizontalSpeed: number): number?
 	if
 		horizontalSpeed < 1
-		or currentState == "idle"
-		or currentState == "shocked"
-		or currentState == "jumpscare"
-		or currentState == "tvEvent"
-		or (currentState == "carEvent" and not carOnFoot)
+		or SILENT_STATES[currentState]
+		or (currentState == "carEvent" and not isCarOnFoot())
 	then
-		footstepElapsed = 0
-		return
+		return nil
 	end
-
-	footstepElapsed += deltaTime
-	local interval = (currentState == "chasing" or currentEventPhase == "pursuing") and 0.385
-		or 0.55
-	if footstepElapsed < interval then
-		return
-	end
-	footstepElapsed %= interval
-
-	local currentRoot = rootPart
-	if not currentRoot then
-		return
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { visual :: Model, serverJoe }
-	local result = Workspace:Raycast(currentRoot.Position, Vector3.new(0, -8, 0), params)
-	local material = result and result.Instance:GetAttribute("footsteps_material")
-	if typeof(material) ~= "string" or footstepToggle[material] == nil then
-		return
-	end
-
-	local useSecond = footstepToggle[material]
-	footstepToggle[material] = not useSecond
-	local sound = footsteps[material .. (useSecond and "2" or "1")]
-	if sound then
-		sound.PlaybackSpeed = math.random(80, 120) / 100
-		sound:Play()
-	end
+	local running = currentState == "chasing" or currentEventPhase == "pursuing"
+	return if running then RUN_STEP_INTERVAL else WALK_STEP_INTERVAL
 end
 
 local function render(deltaTime: number)
@@ -632,7 +247,7 @@ local function render(deltaTime: number)
 	end
 
 	if os.clock() >= nextWorldRefresh then
-		nextWorldRefresh = os.clock() + 0.5
+		nextWorldRefresh = os.clock() + WORLD_REFRESH_INTERVAL
 		refreshWorld()
 	end
 	local targetCFrame, velocity = getRenderTarget()
@@ -654,14 +269,10 @@ local function render(deltaTime: number)
 
 	local horizontalSpeed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
 	updateStateTrack(horizontalSpeed)
-	playFootstep(deltaTime, velocity)
+	JoeClientAudio.StepFootsteps(deltaTime, footstepInterval(horizontalSpeed), rootPart, visual, serverJoe)
 end
 
--- // Main
-
 local JoeClient = {}
-
--- // Public Methods
 
 function JoeClient.Init()
 	if initialized and ownsVisual() then
@@ -670,7 +281,7 @@ function JoeClient.Init()
 
 	resetRuntimeState()
 
-	local clone = selectExistingVisual()
+	local clone = JoeVisualRig.SelectExisting(serverJoe)
 	if not clone then
 		clone = template:Clone()
 		clone.Name = VISUAL_NAME
@@ -683,91 +294,11 @@ function JoeClient.Init()
 
 	assert(rootPart and rootPart:IsA("BasePart"), "JoeVisual HumanoidRootPart missing")
 
-	stopVisualRuntime(clone)
-
-	for _, instance in clone:GetDescendants() do
-		if instance:IsA("BasePart") then
-			instance.CanCollide = false
-			instance.CanTouch = false
-			instance.CanQuery = false
-			instance.Massless = true
-		end
-	end
-
-	local joe = clone:FindFirstChild("JOE")
-	local animations = JoeAssets.Animations()
-	local heads = clone:FindFirstChild("HEADS")
-	local animationController = joe and joe:FindFirstChildOfClass("AnimationController")
-	local animator = animationController and animationController:FindFirstChildOfClass("Animator")
-
-	assert(animator, "JoeVisual Animator missing")
-	assert(animations, "JoeVisual Animations missing")
-	assert(heads, "JoeVisual HEADS missing")
-
-	for _, animation in animations:GetChildren() do
-		if animation:IsA("Animation") then
-			local trackName = ANIMATION_ALIASES[animation.Name] or animation.Name
-			local ok, track = pcall(animator.LoadAnimation, animator, animation)
-			if ok then
-				tracks[trackName] = track
-			else
-				warn("Joe animation unavailable: " .. animation.Name)
-			end
-		end
-	end
-
-	for _, name in { "Idle", "Walk", "Run", "SofaSitIdle", "CarIdle" } do
-		if tracks[name] then
-			tracks[name].Looped = true
-		end
-	end
-
-	local defaultSounds = rootPart:FindFirstChild("DEFAULT_SOUNDS")
-	local televisionSounds = rootPart:FindFirstChild("TV_SOUNDS")
-	local footstepSounds = rootPart:FindFirstChild("FOOTSTEPS")
-
-	assert(defaultSounds, "JoeVisual DEFAULT_SOUNDS missing")
-	assert(televisionSounds, "JoeVisual TV_SOUNDS missing")
-	assert(footstepSounds, "JoeVisual FOOTSTEPS missing")
-
-	sounds = {
-		thinking = getSound(defaultSounds, "hmm"),
-		gasp = getSound(defaultSounds, "gasp"),
-		whistle = getSound(defaultSounds, "whistle1"),
-		angry = getSound(defaultSounds, "angry"),
-		laugh = getSound(defaultSounds, "laugh1"),
-		tvLaugh1 = getSound(televisionSounds, "laugh1"),
-		tvLaugh2 = getSound(televisionSounds, "laugh2"),
-		tvAngry = getSound(televisionSounds, "angry"),
-	}
-
-	footsteps = {
-		carpet1 = getSound(footstepSounds, "carpet1"),
-		carpet2 = getSound(footstepSounds, "carpet2"),
-		gravel1 = getSound(footstepSounds, "garvel1"),
-		gravel2 = getSound(footstepSounds, "garvel2"),
-		plastic1 = getSound(footstepSounds, "plastic1"),
-		plastic2 = getSound(footstepSounds, "plastic2"),
-		wood1 = getSound(footstepSounds, "wood1"),
-		wood2 = getSound(footstepSounds, "wood2"),
-		grass1 = getSound(footstepSounds, "grass1"),
-		grass2 = getSound(footstepSounds, "grass2"),
-	}
-
-	emotionHeads = {
-		normal = heads:FindFirstChild("NORMAL"),
-		angry = heads:FindFirstChild("ANGRY"),
-		tired = heads:FindFirstChild("TIRED"),
-		shocked = heads:FindFirstChild("SHOCKED"),
-	}
-
-	for name, head in emotionHeads do
-		assert(head and head:IsA("Model"), "JoeVisual head missing: " .. name)
-	end
-
-	currentEmotion = ""
-	setEmotion("normal")
-	playTrack("Idle", 0)
+	JoeVisualRig.Prepare(clone)
+	local heads = JoeClientAnimation.Load(clone)
+	JoeClientAudio.Load(rootPart)
+	JoeClientAnimation.BindHeads(heads)
+	JoeClientAnimation.Play("Idle", 0)
 
 	visualWatchConnection = Workspace.ChildAdded:Connect(function(child)
 		if child == visual or child.Name ~= VISUAL_NAME or not child:IsA("Model") then
@@ -795,38 +326,24 @@ function JoeClient.HandleRemote(action: string, data: any): boolean
 	end
 
 	if action == "joe/bootstrap" then
-		if
-			type(data) ~= "table"
-			or typeof(data.cframe) ~= "CFrame"
-			or typeof(data.velocity) ~= "Vector3"
-			or type(data.serverTime) ~= "number"
-			or type(data.sequence) ~= "number"
-		then
+		if not JoeSnapshotBuffer.IsPayload(data) then
 			return true
 		end
 		currentState = type(data.state) == "string" and data.state or currentState
-		setEmotion(type(data.emotion) == "string" and data.emotion or "normal")
-		table.clear(snapshots)
-		lastSequence = data.sequence - 1
-		addSnapshot(data :: Snapshot)
+		JoeClientAnimation.SetEmotion(type(data.emotion) == "string" and data.emotion or "normal")
+		JoeSnapshotBuffer.Restart(data)
 		renderCFrame = data.cframe
 		local currentVisual = visual
 		if currentVisual then
 			currentVisual:PivotTo(data.cframe)
 		end
 		hasBootstrap = true
-		hideServerJoe()
+		setServerJoeHidden(true)
 		handleEvent(data.event)
 		return true
 	elseif action == "joe/snapshot" then
-		if
-			type(data) == "table"
-			and typeof(data.cframe) == "CFrame"
-			and typeof(data.velocity) == "Vector3"
-			and type(data.serverTime) == "number"
-			and type(data.sequence) == "number"
-		then
-			addSnapshot(data :: Snapshot)
+		if JoeSnapshotBuffer.IsPayload(data) then
+			JoeSnapshotBuffer.Add(data)
 		end
 		return true
 	elseif action == "joe/state" then
@@ -835,13 +352,13 @@ function JoeClient.HandleRemote(action: string, data: any): boolean
 				currentState = data.state
 			end
 			if type(data.emotion) == "string" then
-				setEmotion(data.emotion)
+				JoeClientAnimation.SetEmotion(data.emotion)
 			end
 		end
 		return true
 	elseif action == "joe/cue" then
 		if type(data) == "table" then
-			playCue(data)
+			JoeClientAudio.PlayCue(data)
 		end
 		return true
 	elseif action == "joe/event" then
@@ -849,13 +366,9 @@ function JoeClient.HandleRemote(action: string, data: any): boolean
 		return true
 	elseif action == "joe/jumpscare" then
 		activeCarTimeline = nil
-		local track = tracks.Jumpscare
-		local duration = track and track.Length > 0 and track.Length / 0.75 or 2
-		actionOverrideUntil = Workspace:GetServerTimeNow() + duration + 0.5
-		playTrack("Jumpscare", 0.05)
-		if track then
-			track:AdjustSpeed(0.75)
-		end
+		actionOverrideUntil = Workspace:GetServerTimeNow()
+			+ JoeClientAnimation.PlayJumpscare()
+			+ JUMPSCARE_OVERRIDE_PADDING
 		return false
 	end
 	return false
@@ -887,10 +400,11 @@ function JoeClient.Start()
 					end
 				end
 			end
-			if initialized and ownsVisual() and (not hasBootstrap or os.clock() - lastPacketAt > 2) then
+			local silent = JoeSnapshotBuffer.SecondsSincePacket() > PACKET_SILENCE_TIMEOUT
+			if initialized and ownsVisual() and (not hasBootstrap or silent) then
 				remote:FireServer("joe/ready")
 			end
-			task.wait(1)
+			task.wait(READY_RETRY_INTERVAL)
 		end
 	end)
 end
@@ -916,10 +430,9 @@ function JoeClient.Destroy()
 
 	visual = nil
 
-	if #getVisualCandidates() == 0 then
+	if #JoeVisualRig.Candidates() == 0 then
 		setServerJoeHidden(false)
 	end
 end
 
 return JoeClient
-

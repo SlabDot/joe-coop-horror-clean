@@ -1,22 +1,4 @@
 --!strict
---[[
-	VipPerksService (server) — ported onto the ModuleLoader framework (NOT Knit).
-	Owns the cosmetic/social VIP perk. For players who own the VIP gamepass we set
-	the player attribute "VipPerksActive" = true; the client VipChatTagController
-	reads that attribute (it replicates) to gold-tag their chat messages.
-
-	Ownership is resolved defensively from, in order:
-		1. MonetizationService:OwnsGamepass(player, "VIP")  (if present)
-		2. profile.GamePasses.VIP == true                   (fallback)
-
-	Refreshed on join and whenever profile.GamePasses changes
-	(DataManager.Changed), so a mid-session purchase lights the tag up.
-
-	PUBLIC API (Loader.VipPerksService):
-		:IsVip(player)  -> boolean
-		:Refresh(player)
---]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -41,7 +23,6 @@ local function ownsVip(player: Player): boolean
 		end
 	end
 
-	-- Fallback: profile flag.
 	DataManager = DataManager or Loader.DataManager
 	if DataManager then
 		local passes = DataManager:GetValue(player, "GamePasses")
@@ -88,7 +69,6 @@ function VipPerksService:Start()
 		self:_bootstrap(player)
 	end
 
-	-- Refresh on gamepass changes (mid-session purchase).
 	if DataManager and DataManager.Changed then
 		pcall(function()
 			DataManager.Changed:Connect(function(player, path)

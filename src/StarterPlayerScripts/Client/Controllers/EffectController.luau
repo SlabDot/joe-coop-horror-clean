@@ -1,25 +1,4 @@
 --!strict
---[[
-	EffectController (client) — ported onto the ModuleLoader framework (NOT Knit).
-	Local VFX/SFX renderer driven by ReplicatedStorage.Shared.EffectRegistry:
-		* 3D positional sounds (and 2D UI sounds)
-		* runtime particle bursts + multi-color confetti (no texture uploads)
-		* trauma-based camera shake with distance falloff
-
-	It also auto-binds a click sound to every GUI button (current + future), so
-	the whole HUD and panel UI feels responsive with zero per-button work.
-
-	PUBLIC API (callable via Loader.EffectController):
-		:Play(effectId, cfOrPosition, params?)   -- full registry effect by id
-		:PlaySound(soundKey, cfOrPosition?)      -- single sound preset
-
-	cfOrPosition may be a CFrame or a Vector3 (or nil for 2D/no-position effects).
-
-	NOTE: there is no server -> client Effect trigger packet yet. This controller
-	only exposes the local :Play API + UI sounds. (See report: a server "Effect"
-	packet would be needed to trigger these remotely — NOT added to PacketSync.)
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
@@ -38,7 +17,7 @@ type Params = { [string]: any }
 
 local EffectController = {}
 
-local trauma = 0          -- 0..1, decays every frame
+local trauma = 0
 local MAX_OFFSET = 1.2    -- studs
 local MAX_TILT = 0.05     -- radians
 
@@ -46,7 +25,6 @@ local function addTrauma(amount: number)
 	trauma = math.clamp(trauma + amount, 0, 1)
 end
 
--- Normalize a CFrame | Vector3 | nil into a CFrame? for positioning.
 local function toCFrame(cfOrPosition: any): CFrame?
 	if typeof(cfOrPosition) == "CFrame" then
 		return cfOrPosition
@@ -81,10 +59,6 @@ local function playSound(soundKey: string?, cf: CFrame?)
 	local preset = EffectRegistry.Sounds[soundKey]
 	if not preset then return end
 	if not preset.SoundId or preset.SoundId == 0 then
-		-- No authored asset id. If the preset names a `Library` sound, play THAT
-		-- from the game's own SoundService.SoundEffects via SFXController (which
-		-- also owns the player's SFX mute) — so effects aren't silently waiting
-		-- on marketplace ids. No Library either -> stay silent, no error.
 		local lib = preset.Library
 		if not lib then return end
 		local sfx = Loader.SFXController
@@ -98,8 +72,7 @@ local function playSound(soundKey: string?, cf: CFrame?)
 		return
 	end
 
-	-- Honour the player's SFX mute (these Sounds are created here, not via SFXController,
-	-- so they'd otherwise ignore the setting). Fail-audible until the manager resolves.
+	-- These Sounds bypass SFXController, so they check its mute themselves.
 	local sfx = Loader.SFXController
 	if sfx and typeof(sfx.SfxEnabled) == "function" and not sfx:SfxEnabled() then
 		return
@@ -109,16 +82,13 @@ local function playSound(soundKey: string?, cf: CFrame?)
 	sound.SoundId = "rbxassetid://" .. tostring(preset.SoundId)
 	sound.Volume = preset.Volume or 0.5
 	sound.PlaybackSpeed = rand(preset.PitchRange, 1)
-	-- Route through the shared SFX group so a mute mid-playback lands here too (the check
-	-- above only gates the START of a clip).
+	-- The check above only gates the start; the SFX group carries a mid-playback mute.
 	if sfx and typeof(sfx.GetGroup) == "function" then
 		pcall(function() sound.SoundGroup = sfx:GetGroup() end)
 	end
-	-- Destroy promptly when it finishes instead of lingering the full Debris window.
 	sound.Ended:Once(function() sound:Destroy() end)
 
 	if cf then
-		-- 3D positional: parent to a tiny temp part.
 		sound.RollOffMaxDistance = preset.RollOffMax or 80
 		sound.RollOffMode = Enum.RollOffMode.InverseTapered
 		local part = makeEmitterPart(cf)
@@ -126,7 +96,6 @@ local function playSound(soundKey: string?, cf: CFrame?)
 		sound:Play()
 		Debris:AddItem(part, 6)
 	else
-		-- 2D UI sound.
 		sound.Parent = SoundService
 		sound:Play()
 		Debris:AddItem(sound, 6)
@@ -215,12 +184,10 @@ local function applyShake(shake: any, cf: CFrame)
 	addTrauma((shake.magnitude or 0.5) * falloff)
 end
 
--- Play a single named sound preset (2D unless a position is given).
 function EffectController:PlaySound(soundKey: string, cfOrPosition: any?)
 	playSound(soundKey, toCFrame(cfOrPosition))
 end
 
--- Play a full registry effect (sound + burst + confetti + shake).
 function EffectController:Play(effectId: string, cfOrPosition: any?, params: Params?)
 	local effect = EffectRegistry.Effects[effectId]
 	if not effect then
@@ -233,7 +200,6 @@ function EffectController:Play(effectId: string, cfOrPosition: any?, params: Par
 	if effect.Sound then
 		playSound(effect.Sound, cf)
 	end
-	-- Burst/confetti/shake need a world position; fall back to the camera focus.
 	local worldCf = cf
 	if not worldCf and (effect.Burst or effect.Confetti or effect.Shake) then
 		local camera = Workspace.CurrentCamera
@@ -270,7 +236,6 @@ function EffectController:_bindUiSounds()
 end
 
 function EffectController:Init()
-	-- Camera shake driver.
 	RunService.RenderStepped:Connect(function(dt)
 		if trauma <= 0 then return end
 		trauma = math.max(0, trauma - dt * 1.6)
@@ -293,7 +258,6 @@ end
 function EffectController:Start()
 	self:_bindUiSounds()
 
-	-- Render effects the server fires via EffectService:PlayAt / :PlayFor.
 	local PlayEffectPacket = Packet("PlayEffect")
 	PlayEffectPacket.OnClientEvent:Connect(function(data)
 		if type(data) ~= "table" then return end

@@ -2,35 +2,31 @@
 --!optimize 2
 
 local PathfindingService = game:GetService("PathfindingService")
-local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
+
 local Config = require(script.Parent.Parent.Config)
 local Math = require(script.Parent.RouteMath)
 local World = require(script.Parent.NavigationWorld)
 local Detour = require(script.Parent.DetourPlanner)
+local Traversal = require(script.Parent.PlannerTraversal)
+local Jumps = require(script.Parent.PlannerJumps)
 
 local Planner = {}
 Planner.__index = Planner
 
-local function active(check)
-	if not check then
-		return true
-	end
-	local ok, value = pcall(check)
-	return ok and value == true
+for name, method in Traversal do
+	Planner[name] = method
+end
+for name, method in Jumps do
+	Planner[name] = method
 end
 
+local active = Math.IsActive
+
 function Planner.new(character, humanoid, root)
-	local clearance = root.Size.Y / 2 + humanoid.HipHeight
-	local leg = character:FindFirstChild("Left Leg")
-	if humanoid.RigType == Enum.HumanoidRigType.R6 and leg then
-		clearance += leg.Size.Y
-	end
-	local torso = character:FindFirstChild("Torso")
-		or character:FindFirstChild("UpperTorso")
-		or root
+	local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso") or root
 	local width = math.max(root.Size.X, root.Size.Z, torso.Size.X, torso.Size.Z) + 0.2
-	clearance = math.max(clearance, 1)
+	local clearance = math.max(Math.RootClearance(humanoid, root), 1)
 	local height = Config.AgentParameters.AgentHeight
 	local step = math.clamp(Config.PathStepHeight, 0.5, clearance)
 	-- Walking probes span from the step-up height to head height: the humanoid
@@ -43,11 +39,7 @@ function Planner.new(character, humanoid, root)
 		clearance = clearance,
 		width = width,
 		step = step,
-		body = Vector3.new(
-			width,
-			math.max(1, math.min(height - 1, clearance * 2 - 0.5)),
-			width
-		),
+		body = Vector3.new(width, math.max(1, math.min(height - 1, clearance * 2 - 0.5)), width),
 		probe = Vector3.new(Config.PathProbeWidth, probeHeight, Config.PathProbeWidth),
 		corridor = Vector3.new(Config.PathCorridorWidth, probeHeight, Config.PathCorridorWidth),
 		probeLift = Vector3.yAxis * (step + probeHeight * 0.5 - clearance),
@@ -56,395 +48,6 @@ function Planner.new(character, humanoid, root)
 		busy = nil,
 		destroyed = false,
 	}, Planner)
-end
-
-function Planner:Filters()
-	if not self.ray or os.clock() >= self.filtersAt then
-		local excluded = { self.character }
-		for _, player in Players:GetPlayers() do
-			if player.Character then
-				table.insert(excluded, player.Character)
-			end
-		end
-		local ray = RaycastParams.new()
-		ray.FilterType = Enum.RaycastFilterType.Exclude
-		ray.FilterDescendantsInstances = excluded
-		ray.RespectCanCollide = true
-		ray.IgnoreWater = true
-		ray.CollisionGroup = self.root.CollisionGroup
-		local overlap = OverlapParams.new()
-		overlap.FilterType = Enum.RaycastFilterType.Exclude
-		overlap.FilterDescendantsInstances = excluded
-		overlap.RespectCanCollide = true
-		overlap.CollisionGroup = self.root.CollisionGroup
-		self.ray, self.overlap, self.filtersAt = ray, overlap, os.clock() + 0.5
-	end
-	return self.ray, self.overlap
-end
-
-function Planner:Ground(position)
-	if not Math.IsFiniteVector3(position) then
-		return nil
-	end
-	local ray = self:Filters()
-	local hit = Workspace:Raycast(position + Vector3.yAxis * 0.5, Vector3.yAxis * -65, ray)
-	if not hit or hit.Normal.Y < 0.3 then
-		return nil
-	end
-	return hit.Position
-end
-
-function Planner:Center(position)
-	local ground = self:Ground(position)
-	return ground and ground + Vector3.yAxis * self.clearance
-end
-
-function Planner:Forbidden(a, b)
-	local params = self.world:GetContext().Forbidden
-	if not params then
-		return false
-	end
-	local delta = b - a
-	local length = delta.Magnitude
-	local frame = if length > 0.05 then CFrame.lookAlong((a + b) * 0.5, delta) else CFrame.new(a)
-	local size =
-		Vector3.new(self.width, Config.AgentParameters.AgentHeight, math.max(length, self.width))
-	return #Workspace:GetPartBoundsInBox(frame, size, params) > 0
-end
-
--- Broad-phase boxes include empty space above wedges and inside mesh bounds.
--- Confirm occupied space only when the cheap query reports a possible overlap.
-function Planner:BodyOverlaps(center, box)
-	box = box or self.body
-	local _, overlap = self:Filters()
-	local bounds = Workspace:GetPartBoundsInBox(CFrame.new(center), box, overlap)
-	if #bounds == 0 then
-		return bounds
-	end
-	local probe = self.overlapProbe
-	if not probe then
-		probe = Instance.new("Part")
-		probe.Name = "JoeNavigationVolumeProbe"
-		probe.Anchored = true
-		probe.CanCollide, probe.CanTouch, probe.CanQuery = false, false, false
-		probe.Transparency = 1
-		probe.Archivable = false
-		probe.Parent = Workspace.Terrain
-		self.overlapProbe = probe
-	end
-	if probe.Size ~= box then
-		probe.Size = box
-	end
-	probe.CFrame = CFrame.new(center)
-	return Workspace:GetPartsInPart(probe, overlap)
-end
-
-function Planner:Stand(position)
-	local center = self:Center(position)
-	if not center or self:Forbidden(center, center) then
-		return false
-	end
-	return #self:BodyOverlaps(center + self.probeLift, self.probe) == 0
-end
-
--- `wide` validates a shortcut that bypasses the navmesh with the corridor probe;
--- otherwise the narrow probe checks a navmesh segment for geometry it missed.
-function Planner:WalkBetween(from, destination, clearEnd, wide)
-	local a, b = self:Center(from), self:Center(destination)
-	if not a or not b or self:Forbidden(a, b) then
-		return false
-	end
-	local delta = b - a
-	-- A nearby point on another level still needs stairs or a jump route.
-	if math.abs(delta.Y) > self.step + Math.HorizontalDistance(a, b) * Config.PathMaximumWalkGrade then
-		return false
-	end
-	if delta.Magnitude < 0.05 then
-		return not clearEnd or self:Stand(destination)
-	end
-	if delta.Magnitude > 64 then
-		return false
-	end
-	local ray = self:Filters()
-	if clearEnd and not self:Stand(destination) then
-		return false
-	end
-	local box = if wide then self.corridor else self.probe
-	local start = a + self.probeLift
-	local direction = Math.HorizontalUnit(delta)
-	if direction then
-		for _, part in self:BodyOverlaps(start, box) do
-			local p = part.CFrame:PointToObjectSpace(start)
-			local half = part.Size / 2
-			local closest = part.CFrame:PointToWorldSpace(
-				Vector3.new(
-					math.clamp(p.X, -half.X, half.X),
-					math.clamp(p.Y, -half.Y, half.Y),
-					math.clamp(p.Z, -half.Z, half.Z)
-				)
-			)
-			local away = Math.HorizontalUnit(start - closest)
-			if not away or direction:Dot(away) < -0.05 then
-				return false
-			end
-		end
-	end
-	if Workspace:Blockcast(CFrame.new(start), box, delta, ray) then
-		return false
-	end
-	local samples = math.max(1, math.ceil(Math.HorizontalDistance(a, b) / 2))
-	for i = 0, samples do
-		local point = a:Lerp(b, i / samples)
-		local floor =
-			Workspace:Raycast(point + Vector3.yAxis, Vector3.yAxis * -(self.clearance + 3), ray)
-		if
-			not floor
-			or floor.Normal.Y < 0.3
-			or math.abs(floor.Position.Y - (point.Y - self.clearance)) > self.step
-		then
-			return false
-		end
-	end
-	return true
-end
-
-function Planner:JumpDirection(wanted)
-	local h, root = self.humanoid, self.root
-	if
-		not Config.AgentParameters.AgentCanJump
-		or not h:GetStateEnabled(Enum.HumanoidStateType.Jumping)
-	then
-		return nil
-	end
-	local direction = Math.HorizontalUnit(wanted)
-	if not direction then
-		return nil
-	end
-	local ray = self:Filters()
-	local speed = h.WalkSpeed
-	local gravity = math.max(Workspace.Gravity, 1)
-	local height = if h.UseJumpPower then h.JumpPower ^ 2 / (2 * gravity) else h.JumpHeight
-	if speed < 1 or height < 1 then
-		return nil
-	end
-	local duration = 2 * math.sqrt(2 * height / gravity)
-	local range = math.min(speed * duration, Config.PathMaximumJumpDistance)
-	local hit = Workspace:Blockcast(
-		CFrame.new(root.Position),
-		self.body,
-		direction * math.min(range * 0.5, 5),
-		ray
-	)
-	if not hit or hit.Normal.Y > 0.6 then
-		return nil
-	end
-	local candidates = { direction }
-	local normal = Math.HorizontalUnit(hit.Normal)
-	if normal and (-normal):Dot(direction) > 0.15 then
-		table.insert(candidates, -normal)
-	end
-	for _, heading in candidates do
-		local landing = self:Center(root.Position + heading * range)
-		if
-			not landing
-			or math.abs(landing.Y - root.Position.Y) > 1
-			or not self:Stand(landing - Vector3.yAxis * self.clearance)
-			or self:Forbidden(root.Position, landing)
-		then
-			continue
-		end
-		local clear, previous = true, root.Position
-		for i = 1, 10 do
-			local t = i / 10
-			local point = root.Position:Lerp(landing, t)
-				+ Vector3.yAxis * (4 * height * t * (1 - t))
-			if Workspace:Blockcast(CFrame.new(previous), self.body, point - previous, ray) then
-				clear = false
-				break
-			end
-			previous = point
-		end
-		if clear then
-			return heading
-		end
-	end
-	return nil
-end
-
-function Planner:VaultPlan(origin, requested, goal)
-	local a, b = self:Center(origin), self:Center(goal)
-	if not a or not b or not self:Stand(goal) then
-		return nil
-	end
-	local direction, distance = Math.HorizontalUnit(b - a)
-	if not direction or distance > 128 then
-		return nil
-	end
-	local h = self.humanoid
-	if not Config.AgentParameters.AgentCanJump or not h:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
-		return nil
-	end
-	local gravity = math.max(Workspace.Gravity, 1)
-	local height = if h.UseJumpPower then h.JumpPower ^ 2 / (2 * gravity) else h.JumpHeight
-	if height < 1 or h.WalkSpeed < 1 then
-		return nil
-	end
-	local range = math.min(h.WalkSpeed * 2 * math.sqrt(2 * height / gravity) * 0.92, Config.PathMaximumJumpDistance)
-	local shortJump = range < 7
-	local launchFraction = shortJump and 0.48 or 0.52
-	local margin = 0.35
-	local ray, overlap = self:Filters()
-	local sweep = a
-	if #self:BodyOverlaps(a) > 0 then
-		local retreat = self:Center(a - direction * math.max(self.width * 2, 3))
-		if not retreat or not self:WalkBetween(a, retreat, true) then
-			return nil
-		end
-		sweep = retreat
-	end
-	-- Scan at takeoff height; a downward sweep would hit the floor before the fence.
-	local hit = Workspace:Blockcast(CFrame.new(sweep), self.body, Math.Horizontal(b - sweep), ray)
-	if not hit or math.abs(hit.Normal.Y) > 0.5 then
-		return nil
-	end
-	local normal = Math.HorizontalUnit(-hit.Normal)
-	local headings = { direction }
-	if normal and normal:Dot(direction) > 0.1 then
-		table.insert(headings, 1, normal)
-	end
-	for _, heading in headings do
-		-- Try nearby takeoff positions so the apex clears the full obstacle,
-		-- including collision backing behind a decorative fence.
-		for _, launchOffset in { 0, -1, 1 } do
-			local crossing = Vector3.new(hit.Position.X, a.Y, hit.Position.Z)
-			local launch = self:Center(crossing - heading * (range * launchFraction + launchOffset))
-			local landing = self:Center(crossing + heading * range * (1 - launchFraction))
-			-- A lower floor gives more airtime. Extend the landing instead of slowing
-			-- down over the obstacle and descending onto its far edge.
-			if launch and landing and landing.Y < launch.Y - 1 then
-				local speedY = math.sqrt(2 * gravity * height)
-				for _ = 1, 2 do
-					local flight = (speedY + math.sqrt(speedY ^ 2 + 2 * gravity * (launch.Y - landing.Y))) / gravity
-					local reach = math.min(h.WalkSpeed * 0.92 * flight, Config.PathMaximumJumpDistance)
-					local extended = self:Center(launch + heading * reach)
-					if not extended or extended.Y >= launch.Y - 1 then
-						break
-					end
-					landing = extended
-				end
-			end
-			if
-				not launch
-				or not landing
-				or landing.Y - launch.Y > height - 0.25
-				or launch.Y - landing.Y > Config.PathMaximumDropHeight
-				or not self:WalkBetween(a, launch, true)
-				or not self:WalkCorridor(landing, b)
-				or not self:Stand(landing)
-				or self:Forbidden(launch, landing)
-			then
-				continue
-			end
-			local runup
-			local approach = Math.HorizontalUnit(launch - a)
-			if approach and approach:Dot(heading) < 0.5 then
-				runup = self:Center(launch - heading * math.max(3, h.WalkSpeed * 0.18))
-				if not runup or not self:WalkBetween(a, runup, true) or not self:WalkBetween(runup, launch, true) then
-					continue
-				end
-			end
-			local launchSpeed = math.sqrt(2 * gravity * height)
-			local discriminant = launchSpeed * launchSpeed - 2 * gravity * (landing.Y - launch.Y)
-			if discriminant <= 0 then
-				continue
-			end
-			local flight = (launchSpeed + math.sqrt(discriminant)) / gravity
-			local horizontalDelta = Math.Horizontal(landing - launch)
-			local jumpScale = horizontalDelta.Magnitude / (flight * h.WalkSpeed)
-			if jumpScale > 1 then
-				continue
-			end
-			local clear = true
-			for _, offset in { -margin, margin } do
-				local previous = launch + heading * offset
-				for i = 1, 12 do
-					local t = flight * i / 12
-					local point = launch
-						+ horizontalDelta * (t / flight)
-						+ heading * offset
-						+ Vector3.yAxis * (launchSpeed * t - 0.5 * gravity * t * t)
-					if Workspace:Blockcast(CFrame.new(previous), self.body, point - previous, ray) then
-						clear = false
-						break
-					end
-					previous = point
-				end
-				if not clear then
-					break
-				end
-			end
-			if clear then
-				local points = {}
-				if runup then
-					table.insert(
-						points,
-						PathWaypoint.new(runup - Vector3.yAxis * self.clearance, Enum.PathWaypointAction.Walk)
-					)
-				end
-				table.insert(
-					points,
-					PathWaypoint.new(launch - Vector3.yAxis * self.clearance, Enum.PathWaypointAction.Walk)
-				)
-				table.insert(
-					points,
-					PathWaypoint.new(landing - Vector3.yAxis * self.clearance, Enum.PathWaypointAction.Jump)
-				)
-				table.insert(points, PathWaypoint.new(b - Vector3.yAxis * self.clearance, Enum.PathWaypointAction.Walk))
-				local plan = self:MakePlan(nil, points, origin, requested, goal, false)
-				plan.isVault = true
-				plan.takeoffRadius = 0.2
-				plan.jumpScale = jumpScale
-				return plan
-			end
-		end
-	end
-	return nil
-end
-
-function Planner:WalkCorridor(from, destination)
-	local segments = math.max(1, math.ceil(Math.HorizontalDistance(from, destination) / 32))
-	local previous = from
-	for i = 1, segments do
-		local point = from:Lerp(destination, i / segments)
-		if not self:WalkBetween(previous, point, true) then
-			return false
-		end
-		previous = point
-	end
-	return true
-end
-
--- Thin geometry the voxel map missed (a pillar, a cabinet side) usually sits
--- beside the corridor. Shift the waypoint sideways instead of rejecting the
--- whole route; genuine barriers such as fences leave no clear alternative.
-function Planner:Sidestep(previous, point, following)
-	local heading = Math.HorizontalUnit(point - previous)
-	if not heading then
-		return nil
-	end
-	local side = Vector3.new(-heading.Z, 0, heading.X)
-	for _, offset in { 1.5, -1.5, 3, -3 } do
-		local alternative = self:Ground(point + side * offset)
-		if
-			alternative
-			and math.abs(alternative.Y - point.Y) <= self.step
-			and self:WalkBetween(previous, alternative, false)
-			and (not following or self:WalkBetween(alternative, following, false))
-		then
-			return alternative
-		end
-	end
-	return nil
 end
 
 function Planner:MakePlan(path, points, origin, requested, goal, direct)
@@ -701,8 +304,7 @@ function Planner:Entry(plan)
 		if
 			#points > 1
 			and points[1].Action == Enum.PathWaypointAction.Walk
-			and Math.HorizontalDistance(origin, points[1].Position)
-				< (plan.isVault and 0.2 or 1.5)
+			and Math.HorizontalDistance(origin, points[1].Position) < 0.2
 		then
 			return 2
 		end
@@ -753,93 +355,6 @@ function Planner:Entry(plan)
 	return entry
 end
 
--- Short validated steps keep movement alive while the full path is computing.
--- Contact with a thin obstacle can leave no valid walking entry on either side.
--- Validate a vertical takeoff followed by forward motion instead of cancelling forever.
-function Planner:ContactEscape(goal, fromStall)
-	local h, root = self.humanoid, self.root
-	if
-		not Config.AgentParameters.AgentCanJump
-		or not h:GetStateEnabled(Enum.HumanoidStateType.Jumping)
-		or h.WalkSpeed < 1
-	then
-		return nil
-	end
-	local origin = root.Position
-	local ray, overlap = self:Filters()
-	if
-		not fromStall
-		and #self:BodyOverlaps(origin) == 0
-	then
-		return nil
-	end
-	local gravity = math.max(Workspace.Gravity, 1)
-	local height = if h.UseJumpPower then h.JumpPower ^ 2 / (2 * gravity) else h.JumpHeight
-	if height < 1 then
-		return nil
-	end
-	local launchSpeed = math.sqrt(2 * gravity * height)
-	local duration = 2 * launchSpeed / gravity
-	local hold = math.min(0.14, duration * 0.3)
-	local range = math.min(h.WalkSpeed * (duration - hold) * 0.9, Config.PathMaximumJumpDistance)
-	local toward = Math.HorizontalUnit(goal - origin) or Vector3.xAxis
-	for _, angle in
-		{
-			0,
-			math.pi / 4,
-			-math.pi / 4,
-			math.pi / 2,
-			-math.pi / 2,
-			math.pi * 0.75,
-			-math.pi * 0.75,
-			math.pi,
-		}
-	do
-		local c, s = math.cos(angle), math.sin(angle)
-		local direction = Vector3.new(toward.X * c - toward.Z * s, 0, toward.X * s + toward.Z * c)
-		local landing = self:Center(origin + direction * range)
-		if not landing or not self:Stand(landing) or self:Forbidden(origin, landing) then
-			continue
-		end
-		local discriminant = launchSpeed ^ 2 - 2 * gravity * (landing.Y - origin.Y)
-		if discriminant <= 0 then
-			continue
-		end
-		local flight = (launchSpeed + math.sqrt(discriminant)) / gravity
-		local speed = Math.HorizontalDistance(origin, landing) / math.max(flight - hold, 0.01)
-		if speed > h.WalkSpeed or flight < hold + 0.1 then
-			continue
-		end
-		local previous, clear = origin, true
-		for i = 1, 18 do
-			local t = flight * i / 18
-			local point = origin
-				+ direction * (speed * math.max(0, t - hold))
-				+ Vector3.yAxis * (launchSpeed * t - 0.5 * gravity * t * t)
-			if Workspace:Blockcast(CFrame.new(previous), self.body, point - previous, ray) then
-				clear = false
-				break
-			end
-			previous = point
-		end
-		if clear then
-			local floor = landing - Vector3.yAxis * self.clearance
-			local plan = self:MakePlan(
-				nil,
-				{ PathWaypoint.new(floor, Enum.PathWaypointAction.Jump) },
-				origin,
-				goal,
-				floor,
-				false
-			)
-			plan.isVault, plan.isEscape = true, true
-			plan.takeoffHold, plan.jumpScale = hold, speed / h.WalkSpeed
-			return plan
-		end
-	end
-	return nil
-end
-
 function Planner:Continuation(goal, preferred)
 	local origin = self.root.Position
 	local heading, distance = Math.HorizontalUnit(goal - origin)
@@ -858,23 +373,20 @@ function Planner:Continuation(goal, preferred)
 	if not previous or previous:Dot(heading) <= 0.2 then
 		return nil
 	end
-	local directions = { previous }
-	for _, direction in directions do
-		local destination = self:Ground(origin + direction * step)
-		if destination and self:WalkBetween(origin, destination, true, true) then
-			local plan = self:MakePlan(
-				nil,
-				{ PathWaypoint.new(destination, Enum.PathWaypointAction.Walk) },
-				origin,
-				goal,
-				destination,
-				false
-			)
-			plan.isContinuation = true
-			return plan
-		end
+	local destination = self:Ground(origin + previous * step)
+	if not destination or not self:WalkBetween(origin, destination, true, true) then
+		return nil
 	end
-	return nil
+	local plan = self:MakePlan(
+		nil,
+		{ PathWaypoint.new(destination, Enum.PathWaypointAction.Walk) },
+		origin,
+		goal,
+		destination,
+		false
+	)
+	plan.isContinuation = true
+	return plan
 end
 
 function Planner:RemainingDistance(plan, index, destination)
@@ -908,4 +420,3 @@ function Planner:Destroy()
 end
 
 return Planner
-

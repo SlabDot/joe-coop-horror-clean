@@ -1,16 +1,4 @@
 --!strict
---[[
-	EventController (client) — ModuleLoader framework (NOT Knit).
-	Listens for a server signal (ReplicatedStorage.Remotes.PromptEventRsvp,
-	a RemoteEvent that EXISTS in our place) to show the Roblox Event RSVP popup.
-	SocialService:PromptRsvpToEventAsync MUST run on the client.
-
-	Skips the popup if the player has already RSVP'd "Going". Every Social call
-	is pcall'd so a service failure never errors. Generic — only re-styled.
-
-	Expects: ReplicatedStorage.Remotes.PromptEventRsvp (RemoteEvent).
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService     = game:GetService("SocialService")
 

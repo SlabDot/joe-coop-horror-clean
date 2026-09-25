@@ -1,50 +1,40 @@
 --!strict
 --!optimize 2
 
---[[
-	Local recovery planner used only after the follower confirms a physical
-	stall. It samples grounded rings around the agent and the goal, links them
-	into a small graph and runs A* with a binary heap. Edges are validated
-	lazily with RouteProbe (walk first, validated jump arc second) under a cast
-	budget so a worst case never stalls the server.
-
-	When the goal itself cannot be reached the search still returns the route
-	to the reachable node closest to it ("partial"), so an agent chasing a
-	target on top of something closes the distance instead of standing still.
-]]
-
--- Roblox Services
+-- Local recovery search run only after a physical stall. Rings of grounded samples around the agent
+-- and the goal are linked into a small graph and searched with A*; edges are validated lazily under a
+-- cast budget. An unreachable goal still yields the route to the closest reachable node ("partial").
 
 local Workspace = game:GetService("Workspace")
 
--- Imports
-
 local Config = require(script.Parent.Parent.Config)
 local RouteMath = require(script.Parent.RouteMath)
-local RouteProbe = require(script.Parent.RouteProbe)
 
--- Types
+export type Probe = {
+	Clearance: number,
+	Context: { Raycast: RaycastParams },
+}
 
 export type Request = {
 	origin: Vector3,
 	goal: Vector3,
-	probe: RouteProbe.Probe,
+	probe: Probe,
 	shouldContinue: (() -> boolean)?,
-	canWalk: ((Vector3, Vector3) -> boolean)?,
-	canJump: ((Vector3, Vector3) -> boolean)?,
+	canWalk: (Vector3, Vector3) -> boolean,
+	canJump: (Vector3, Vector3) -> boolean,
 }
 
 type Node = {
 	position: Vector3,
-	neighbors: {number},
+	neighbors: { number },
 }
 
 type Graph = {
-	nodes: {Node},
-	indices: {[string]: number},
+	nodes: { Node },
+	indices: { [string]: number },
 }
 
--- Constants
+type Candidate = { index: number, distance: number }
 
 local WALK = Enum.PathWaypointAction.Walk
 local JUMP = Enum.PathWaypointAction.Jump
@@ -62,417 +52,431 @@ local PARTIAL_MINIMUM_GAIN = RouteMath.SafeNumber(Config.PathDetourPartialMinimu
 local MAXIMUM_JUMP_DISTANCE = Config.PathMaximumJumpDistance
 local GROUND_CAST = Vector3.new(0, -(Config.PathGroundCastDistance + SAMPLE_GROUND_OFFSET), 0)
 local GROUND_LIFT = Vector3.new(0, SAMPLE_GROUND_OFFSET, 0)
-
--- Main
+local TIME_BUDGET = 0.5
+local SLICE_DURATION = 0.003
 
 local DetourPlanner = {}
 
--- Private Methods
+local isActive = RouteMath.IsActive
 
-local function _isActive(_callback: (() -> boolean)?): boolean
-	if not _callback then
-		return true
-	end
-
-	local _succeeded, _active = pcall(_callback)
-	return _succeeded and _active == true
+local function nodeKey(position: Vector3): string
+	return string.format(
+		"%d:%d:%d",
+		math.round(position.X * 2),
+		math.round(position.Y * 2),
+		math.round(position.Z * 2)
+	)
 end
 
-local function _nodeKey(_position: Vector3): string
-	return string.format("%d:%d:%d", math.round(_position.X * 2), math.round(_position.Y * 2), math.round(_position.Z * 2))
-end
+local function groundSample(probe: Probe, raw: Vector3): Vector3?
+	local ground = Workspace:Raycast(raw + GROUND_LIFT, GROUND_CAST, probe.Context.Raycast)
 
-local function _groundSample(_probe: RouteProbe.Probe, _raw: Vector3): Vector3?
-	local _ground = Workspace:Raycast(_raw + GROUND_LIFT, GROUND_CAST, _probe.Context.Raycast)
-
-	if not _ground or _ground.Normal.Y < MINIMUM_GROUND_NORMAL or _ground.Position.Y > _raw.Y + SAMPLE_GROUND_OFFSET then
+	if not ground or ground.Normal.Y < MINIMUM_GROUND_NORMAL or ground.Position.Y > raw.Y + SAMPLE_GROUND_OFFSET then
 		return nil
 	end
 
-	return Vector3.new(_raw.X, _ground.Position.Y + _probe.Clearance, _raw.Z)
+	return Vector3.new(raw.X, ground.Position.Y + probe.Clearance, raw.Z)
 end
 
-local function _addNode(_graph: Graph, _position: Vector3): number
-	local _key = _nodeKey(_position)
-	local _existing = _graph.indices[_key]
+local function addNode(graph: Graph, position: Vector3): number
+	local key = nodeKey(position)
+	local existing = graph.indices[key]
 
-	if _existing then
-		return _existing
+	if existing then
+		return existing
 	end
 
-	local _index = #_graph.nodes + 1
-	_graph.nodes[_index] = { position = _position, neighbors = {} }
-	_graph.indices[_key] = _index
-	return _index
+	local index = #graph.nodes + 1
+	graph.nodes[index] = { position = position, neighbors = {} }
+	graph.indices[key] = index
+	return index
 end
 
-local function _link(_graph: Graph, _first: number?, _second: number?)
-	if not _first or not _second or _first == _second then
+local function link(graph: Graph, first: number?, second: number?)
+	if not first or not second or first == second then
 		return
 	end
 
-	local _nodes = _graph.nodes
+	local nodes = graph.nodes
 
-	if not table.find(_nodes[_first].neighbors, _second) then
-		table.insert(_nodes[_first].neighbors, _second)
+	if not table.find(nodes[first].neighbors, second) then
+		table.insert(nodes[first].neighbors, second)
 	end
 
-	if not table.find(_nodes[_second].neighbors, _first) then
-		table.insert(_nodes[_second].neighbors, _first)
+	if not table.find(nodes[second].neighbors, first) then
+		table.insert(nodes[second].neighbors, first)
 	end
 end
 
-local function _addSampleFamily(_graph: Graph, _request: Request, _center: Vector3, _centerIndex: number): ({number}?, string)
-	local _family = { _centerIndex }
-	local _previousOnSpoke: {number} = table.create(DIRECTION_COUNT, _centerIndex)
-	local _previousRing: {number?}? = nil
+local function addSampleFamily(graph: Graph, request: Request, center: Vector3, centerIndex: number): ({ number }?, string)
+	local family = { centerIndex }
+	local previousOnSpoke: { number } = table.create(DIRECTION_COUNT, centerIndex)
+	local previousRing: { number? }? = nil
 
-	for _, _radius in SAMPLE_RADII do
-		if not _isActive(_request.shouldContinue) then
+	for _, radius in SAMPLE_RADII do
+		if not isActive(request.shouldContinue) then
 			return nil, "cancelled"
 		end
 
-		local _ring: {number?} = table.create(DIRECTION_COUNT)
+		local ring: { number? } = table.create(DIRECTION_COUNT)
 
-		for _direction = 1, DIRECTION_COUNT do
-			local _angle = (_direction - 1) / DIRECTION_COUNT * math.pi * 2
-			local _position = _groundSample(_request.probe, _center + Vector3.new(math.cos(_angle) * _radius, 0, math.sin(_angle) * _radius))
+		for direction = 1, DIRECTION_COUNT do
+			local angle = (direction - 1) / DIRECTION_COUNT * math.pi * 2
+			local offset = Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+			local position = groundSample(request.probe, center + offset)
 
-			if _position then
-				local _index = _addNode(_graph, _position)
-				_ring[_direction] = _index
+			if position then
+				local index = addNode(graph, position)
+				ring[direction] = index
 
-				if not table.find(_family, _index) then
-					table.insert(_family, _index)
+				if not table.find(family, index) then
+					table.insert(family, index)
 				end
 
-				_link(_graph, _previousOnSpoke[_direction], _index)
-				_previousOnSpoke[_direction] = _index
+				link(graph, previousOnSpoke[direction], index)
+				previousOnSpoke[direction] = index
 			end
 		end
 
-		for _direction = 1, DIRECTION_COUNT do
-			local _next = _direction % DIRECTION_COUNT + 1
-			_link(_graph, _ring[_direction], _ring[_next])
+		for direction = 1, DIRECTION_COUNT do
+			local nextDirection = direction % DIRECTION_COUNT + 1
+			link(graph, ring[direction], ring[nextDirection])
 
-			if _previousRing then
-				_link(_graph, _previousRing[_direction], _ring[_next])
-				_link(_graph, _previousRing[_next], _ring[_direction])
+			if previousRing then
+				link(graph, previousRing[direction], ring[nextDirection])
+				link(graph, previousRing[nextDirection], ring[direction])
 			end
 		end
 
-		_previousRing = _ring
+		previousRing = ring
 	end
 
-	return _family, "success"
+	return family, "success"
 end
 
-local function _addCrossLinks(_graph: Graph, _firstFamily: {number}, _secondFamily: {number})
-	local _nodes = _graph.nodes
-	local _candidates: {{ index: number, distance: number }} = {}
-
-	local function _sort(_left: { index: number, distance: number }, _right: { index: number, distance: number }): boolean
-		if _left.distance == _right.distance then
-			return _left.index < _right.index
-		end
-
-		return _left.distance < _right.distance
+local function byDistanceThenIndex(left: Candidate, right: Candidate): boolean
+	if left.distance == right.distance then
+		return left.index < right.index
 	end
 
-	for _, _firstIndex in _firstFamily do
-		table.clear(_candidates)
-		local _firstPosition = _nodes[_firstIndex].position
+	return left.distance < right.distance
+end
 
-		for _, _secondIndex in _secondFamily do
-			if _firstIndex ~= _secondIndex then
-				local _distance = (_nodes[_secondIndex].position - _firstPosition).Magnitude
+local function addCrossLinks(graph: Graph, firstFamily: { number }, secondFamily: { number })
+	local nodes = graph.nodes
+	local candidates: { Candidate } = {}
 
-				if _distance <= NEIGHBOR_RADIUS then
-					table.insert(_candidates, { index = _secondIndex, distance = _distance })
+	for _, firstIndex in firstFamily do
+		table.clear(candidates)
+		local firstPosition = nodes[firstIndex].position
+
+		for _, secondIndex in secondFamily do
+			if firstIndex ~= secondIndex then
+				local distance = (nodes[secondIndex].position - firstPosition).Magnitude
+
+				if distance <= NEIGHBOR_RADIUS then
+					table.insert(candidates, { index = secondIndex, distance = distance })
 				end
 			end
 		end
 
-		table.sort(_candidates, _sort)
+		table.sort(candidates, byDistanceThenIndex)
 
-		for _candidate = 1, math.min(CROSS_LINKS_PER_NODE, #_candidates) do
-			_link(_graph, _firstIndex, _candidates[_candidate].index)
+		for candidate = 1, math.min(CROSS_LINKS_PER_NODE, #candidates) do
+			link(graph, firstIndex, candidates[candidate].index)
 		end
 	end
 end
 
--- Lazily validated, cached edge probe under a global cast budget.
-local function _makeEdgeProbe(_request: Request, _graph: Graph)
-	local _cache: {[number]: Enum.PathWaypointAction | false} = {}
-	local _casts = 0
-	local _probe = _request.probe
-	local canWalk = _request.canWalk or function(origin: Vector3, target: Vector3): boolean
-		return RouteProbe.CanTraverse(_probe, origin, target)
-	end
-	local canJump = _request.canJump or function(origin: Vector3, target: Vector3): boolean
-		return RouteProbe.CanJump(_probe, origin, target)
-	end
+local function makeEdgeProbe(request: Request, graph: Graph)
+	local cache: { [number]: Enum.PathWaypointAction | false } = {}
+	local casts = 0
 
-	return function(_first: number, _second: number): Enum.PathWaypointAction | false
-		local _key = _first * EDGE_KEY_STRIDE + _second
-		local _cached = _cache[_key]
+	return function(first: number, second: number): Enum.PathWaypointAction | false
+		local key = first * EDGE_KEY_STRIDE + second
+		local cached = cache[key]
 
-		if _cached ~= nil then
-			return _cached
+		if cached ~= nil then
+			return cached
 		end
 
-		if _casts >= CAST_BUDGET then
+		if casts >= CAST_BUDGET then
 			return false
 		end
 
-		local _origin = _graph.nodes[_first].position
-		local _target = _graph.nodes[_second].position
-		local _result: Enum.PathWaypointAction | false = false
+		local origin = graph.nodes[first].position
+		local target = graph.nodes[second].position
+		local result: Enum.PathWaypointAction | false = false
 
-		_casts += 1
-		local _walked, _canWalk = pcall(canWalk, _origin, _target)
+		casts += 1
+		local walked, canWalk = pcall(request.canWalk, origin, target)
 
-		if _walked and _canWalk == true then
-			_result = WALK
-		elseif RouteMath.HorizontalDistance(_origin, _target) <= MAXIMUM_JUMP_DISTANCE then
-			_casts += 1
-			local _jumped, _canJump = pcall(canJump, _origin, _target)
+		if walked and canWalk == true then
+			result = WALK
+		elseif RouteMath.HorizontalDistance(origin, target) <= MAXIMUM_JUMP_DISTANCE then
+			casts += 1
+			local jumped, canJump = pcall(request.canJump, origin, target)
 
-			if _jumped and _canJump == true then
-				_result = JUMP
+			if jumped and canJump == true then
+				result = JUMP
 			end
 		end
 
-		_cache[_key] = _result
-		return _result
+		cache[key] = result
+		return result
 	end
 end
 
--- Minimal binary heap keyed by f-score (ties broken by node index for determinism).
-local function _heapLess(_heap: {number}, _scores: {number}, _first: number, _second: number): boolean
-	local _firstIndex = _heap[_first]
-	local _secondIndex = _heap[_second]
-	local _firstScore = _scores[_firstIndex]
-	local _secondScore = _scores[_secondIndex]
-	return _firstScore < _secondScore or (_firstScore == _secondScore and _firstIndex < _secondIndex)
+-- Ties break on node index so the search is deterministic.
+local function heapLess(heap: { number }, scores: { number }, first: number, second: number): boolean
+	local firstIndex = heap[first]
+	local secondIndex = heap[second]
+	local firstScore = scores[firstIndex]
+	local secondScore = scores[secondIndex]
+	return firstScore < secondScore or (firstScore == secondScore and firstIndex < secondIndex)
 end
 
-local function _heapPush(_heap: {number}, _scores: {number}, _index: number)
-	-- Decrease-key: reposiciona o nó existente, sem duplicar uma chave mutável.
-	local child = table.find(_heap, _index)
+-- Re-pushing an index already in the heap sifts it up in place (decrease-key) instead of duplicating it.
+local function heapPush(heap: { number }, scores: { number }, index: number)
+	local child = table.find(heap, index)
 	if not child then
-		table.insert(_heap, _index)
-		child = #_heap
+		table.insert(heap, index)
+		child = #heap
 	end
 	while child > 1 do
 		local parent = child // 2
-		if not _heapLess(_heap, _scores, child, parent) then
+		if not heapLess(heap, scores, child, parent) then
 			break
 		end
-		_heap[child], _heap[parent] = _heap[parent], _heap[child]
+		heap[child], heap[parent] = heap[parent], heap[child]
 		child = parent
 	end
 end
 
-local function _heapPop(_heap: {number}, _scores: {number}): number?
-	local _size = #_heap
+local function heapPop(heap: { number }, scores: { number }): number?
+	local size = #heap
 
-	if _size == 0 then
+	if size == 0 then
 		return nil
 	end
 
-	local _top = _heap[1]
-	_heap[1] = _heap[_size]
-	_heap[_size] = nil
-	_size -= 1
+	local top = heap[1]
+	heap[1] = heap[size]
+	heap[size] = nil
+	size -= 1
 
-	local _parent = 1
+	local parent = 1
 
 	while true do
-		local _left = _parent * 2
-		local _right = _left + 1
-		local _best = _parent
+		local left = parent * 2
+		local right = left + 1
+		local best = parent
 
-		if _left <= _size and _heapLess(_heap, _scores, _left, _best) then
-			_best = _left
+		if left <= size and heapLess(heap, scores, left, best) then
+			best = left
 		end
 
-		if _right <= _size and _heapLess(_heap, _scores, _right, _best) then
-			_best = _right
+		if right <= size and heapLess(heap, scores, right, best) then
+			best = right
 		end
 
-		if _best == _parent then
+		if best == parent then
 			break
 		end
 
-		_heap[_parent], _heap[_best] = _heap[_best], _heap[_parent]
-		_parent = _best
+		heap[parent], heap[best] = heap[best], heap[parent]
+		parent = best
 	end
 
-	return _top
+	return top
 end
 
-local function _reconstruct(_graph: Graph, _startIndex: number, _goalIndex: number, _cameFrom: {[number]: number}, _cameAction: {[number]: Enum.PathWaypointAction}, _clearance: number): {PathWaypoint}?
-	local _reverse: {number} = {}
-	local _current = _goalIndex
+local function reconstruct(
+	graph: Graph,
+	startIndex: number,
+	goalIndex: number,
+	cameFrom: { [number]: number },
+	cameAction: { [number]: Enum.PathWaypointAction },
+	clearance: number
+): { PathWaypoint }?
+	local reverse: { number } = {}
+	local current = goalIndex
 
-	while _current ~= _startIndex do
-		local _previous = _cameFrom[_current]
+	while current ~= startIndex do
+		local previous = cameFrom[current]
 
-		if not _previous or #_reverse > #_graph.nodes then
+		if not previous or #reverse > #graph.nodes then
 			return nil
 		end
 
-		table.insert(_reverse, _current)
-		_current = _previous
+		table.insert(reverse, current)
+		current = previous
 	end
 
-	local _waypoints: {PathWaypoint} = table.create(#_reverse)
+	local waypoints: { PathWaypoint } = table.create(#reverse)
 
-	for _position = #_reverse, 1, -1 do
-		local _index = _reverse[_position]
-		local _center = _graph.nodes[_index].position
-		local action = _cameAction[_index] or WALK
-		table.insert(_waypoints, PathWaypoint.new(
-			Vector3.new(_center.X, _center.Y - _clearance, _center.Z),
-			action,
-			if action == JUMP then "JumpLanding" else ""
-		))
+	for position = #reverse, 1, -1 do
+		local index = reverse[position]
+		local center = graph.nodes[index].position
+		local action = cameAction[index] or WALK
+		table.insert(
+			waypoints,
+			PathWaypoint.new(
+				Vector3.new(center.X, center.Y - clearance, center.Z),
+				action,
+				if action == JUMP then "JumpLanding" else ""
+			)
+		)
 	end
 
-	return _waypoints
+	return waypoints
 end
 
-local function _search(_graph: Graph, _request: Request, _startIndex: number, _goalIndex: number): ({PathWaypoint}?, string)
-	local _nodes = _graph.nodes
-	local _goalPosition = _nodes[_goalIndex].position
-	local _probeEdge = _makeEdgeProbe(_request, _graph)
-	local _heap: {number} = {}
-	local _startDistance = (_goalPosition - _nodes[_startIndex].position).Magnitude
-	local _gScore: {number} = { [_startIndex] = 0 }
-	local _fScore: {number} = { [_startIndex] = _startDistance }
-	local _closed: {[number]: boolean} = {}
-	local _cameFrom: {[number]: number} = {}
-	local _cameAction: {[number]: Enum.PathWaypointAction} = {}
-	local _expansions = 0
-	local _bestIndex = _startIndex
-	local _bestDistance = _startDistance
+local function search(graph: Graph, request: Request, startIndex: number, goalIndex: number): ({ PathWaypoint }?, string)
+	local nodes = graph.nodes
+	local goalPosition = nodes[goalIndex].position
+	local probeEdge = makeEdgeProbe(request, graph)
+	local heap: { number } = {}
+	local startDistance = (goalPosition - nodes[startIndex].position).Magnitude
+	local gScore: { number } = { [startIndex] = 0 }
+	local fScore: { number } = { [startIndex] = startDistance }
+	local closed: { [number]: boolean } = {}
+	local cameFrom: { [number]: number } = {}
+	local cameAction: { [number]: Enum.PathWaypointAction } = {}
+	local expansions = 0
+	local bestIndex = startIndex
+	local bestDistance = startDistance
 
 	-- Every closed node was reached through validated edges, so the closest one
 	-- is a safe destination when the goal itself turns out to be unreachable.
-	local function _partial(_failure: string): ({PathWaypoint}?, string)
-		if _bestIndex == _startIndex or _startDistance - _bestDistance < PARTIAL_MINIMUM_GAIN then
-			return nil, _failure
+	local function partial(failure: string): ({ PathWaypoint }?, string)
+		if bestIndex == startIndex or startDistance - bestDistance < PARTIAL_MINIMUM_GAIN then
+			return nil, failure
 		end
 
-		local _route = _reconstruct(_graph, _startIndex, _bestIndex, _cameFrom, _cameAction, _request.probe.Clearance)
-		return _route, _route and "partial" or _failure
+		local route = reconstruct(graph, startIndex, bestIndex, cameFrom, cameAction, request.probe.Clearance)
+		return route, route and "partial" or failure
 	end
 
-	_heapPush(_heap, _fScore, _startIndex)
+	heapPush(heap, fScore, startIndex)
 
-	while _expansions < EXPANSION_BUDGET do
-		if not _isActive(_request.shouldContinue) then
+	while expansions < EXPANSION_BUDGET do
+		if not isActive(request.shouldContinue) then
 			return nil, "cancelled"
 		end
 
-		local _current = _heapPop(_heap, _fScore)
+		local current = heapPop(heap, fScore)
 
-		if not _current then
-			return _partial("noDetour")
+		if not current then
+			return partial("noDetour")
 		end
 
-		if _closed[_current] then
+		if closed[current] then
 			continue
 		end
 
-		if _current == _goalIndex then
-			local _route = _reconstruct(_graph, _startIndex, _goalIndex, _cameFrom, _cameAction, _request.probe.Clearance)
-			return _route, _route and "success" or "noDetour"
+		if current == goalIndex then
+			local route = reconstruct(graph, startIndex, goalIndex, cameFrom, cameAction, request.probe.Clearance)
+			return route, route and "success" or "noDetour"
 		end
 
-		_closed[_current] = true
-		_expansions += 1
+		closed[current] = true
+		expansions += 1
 
-		local _currentPosition = _nodes[_current].position
-		local _currentScore = _gScore[_current]
-		local _currentDistance = (_goalPosition - _currentPosition).Magnitude
+		local currentPosition = nodes[current].position
+		local currentScore = gScore[current]
+		local currentDistance = (goalPosition - currentPosition).Magnitude
 
-		if _currentDistance < _bestDistance then
-			_bestDistance = _currentDistance
-			_bestIndex = _current
+		if currentDistance < bestDistance then
+			bestDistance = currentDistance
+			bestIndex = current
 		end
 
-		for _, _neighbor in _nodes[_current].neighbors do
-			if _closed[_neighbor] then
+		for _, neighbor in nodes[current].neighbors do
+			if closed[neighbor] then
 				continue
 			end
 
-			local _action = _probeEdge(_current, _neighbor)
+			local action = probeEdge(current, neighbor)
 
-			if not _action then
+			if not action then
 				continue
 			end
 
-			local _neighborPosition = _nodes[_neighbor].position
-			local _tentative = _currentScore
-				+ (_neighborPosition - _currentPosition).Magnitude
-				+ (if _action == JUMP then JUMP_PENALTY else 0)
+			local neighborPosition = nodes[neighbor].position
+			local tentative = currentScore
+				+ (neighborPosition - currentPosition).Magnitude
+				+ (if action == JUMP then JUMP_PENALTY else 0)
 
-			if _tentative + RouteMath.Epsilon < (_gScore[_neighbor] or math.huge) then
-				_cameFrom[_neighbor] = _current
-				_cameAction[_neighbor] = _action
-				_gScore[_neighbor] = _tentative
-				_fScore[_neighbor] = _tentative + (_goalPosition - _neighborPosition).Magnitude
-				_heapPush(_heap, _fScore, _neighbor)
+			if tentative + RouteMath.Epsilon < (gScore[neighbor] or math.huge) then
+				cameFrom[neighbor] = current
+				cameAction[neighbor] = action
+				gScore[neighbor] = tentative
+				fScore[neighbor] = tentative + (goalPosition - neighborPosition).Magnitude
+				heapPush(heap, fScore, neighbor)
 			end
 		end
 	end
 
-	return _partial("budgetExceeded")
+	return partial("budgetExceeded")
 end
 
--- Public Methods
-
-function DetourPlanner.Compute(_request: Request): ({PathWaypoint}?, string)
-	local request = table.clone(_request)
-	local originalCheck = _request.shouldContinue
-	local deadline = os.clock() + 0.5
+function DetourPlanner.Compute(original: Request): ({ PathWaypoint }?, string)
+	local request = table.clone(original)
+	local originalCheck = original.shouldContinue
+	local deadline = os.clock() + TIME_BUDGET
 	local slice = os.clock()
 	local expired = false
 
+	-- Yield every few milliseconds so a worst-case search never stalls the server frame.
 	request.shouldContinue = function(): boolean
-		if not _isActive(originalCheck) then return false end
+		if not isActive(originalCheck) then
+			return false
+		end
 		local now = os.clock()
-		if now >= deadline then expired = true; return false end
-		if now - slice >= 0.003 then
+		if now >= deadline then
+			expired = true
+			return false
+		end
+		if now - slice >= SLICE_DURATION then
 			task.wait()
 			slice = os.clock()
-			if slice >= deadline then expired = true; return false end
-			return _isActive(originalCheck)
+			if slice >= deadline then
+				expired = true
+				return false
+			end
+			return isActive(originalCheck)
 		end
 		return true
 	end
-	local function failure(reason: string): ({PathWaypoint}?, string)
+	local function failure(reason: string): ({ PathWaypoint }?, string)
 		return nil, if expired then "budgetExceeded" else reason
 	end
-	if not _isActive(request.shouldContinue) then return failure("cancelled") end
+	if not isActive(request.shouldContinue) then
+		return failure("cancelled")
+	end
 
 	local graph: Graph = { nodes = {}, indices = {} }
-	local startIndex = _addNode(graph, request.origin)
-	local goalIndex = _addNode(graph, request.goal)
-	if startIndex == goalIndex then return {}, "success" end
-	local startFamily, reason = _addSampleFamily(graph, request, request.origin, startIndex)
-	if not startFamily then return failure(reason) end
-	local goalFamily, goalReason = _addSampleFamily(graph, request, request.goal, goalIndex)
-	if not goalFamily then return failure(goalReason) end
+	local startIndex = addNode(graph, request.origin)
+	local goalIndex = addNode(graph, request.goal)
+	if startIndex == goalIndex then
+		return {}, "success"
+	end
+	local startFamily, reason = addSampleFamily(graph, request, request.origin, startIndex)
+	if not startFamily then
+		return failure(reason)
+	end
+	local goalFamily, goalReason = addSampleFamily(graph, request, request.goal, goalIndex)
+	if not goalFamily then
+		return failure(goalReason)
+	end
 
-	_addCrossLinks(graph, startFamily, goalFamily)
-	local route, result = _search(graph, request, startIndex, goalIndex)
-	if expired then return nil, "budgetExceeded" end
+	addCrossLinks(graph, startFamily, goalFamily)
+	local route, result = search(graph, request, startIndex, goalIndex)
+	if expired then
+		return nil, "budgetExceeded"
+	end
 	return route, result
 end
 
 return table.freeze(DetourPlanner)
-
-

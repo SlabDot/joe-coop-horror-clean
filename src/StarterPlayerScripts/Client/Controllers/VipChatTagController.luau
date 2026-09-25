@@ -1,16 +1,4 @@
 --!strict
---[[
-	VipChatTagController (client) — ModuleLoader framework (NOT Knit).
-	Prefixes chat messages from players carrying the VipPerksActive attribute
-	with a gold [★ VIP ★] tag. Attributes replicate from the server, so every
-	client sees the same VIP list without extra networking.
-
-	Note: TextChatService.OnIncomingMessage is write-only — we can't read a
-	prior callback to chain it, so we unconditionally install ours. Generic;
-	carried over unchanged from the reference. The whole callback is wrapped so
-	a runtime error never breaks chat.
---]]
-
 local Players         = game:GetService("Players")
 local TextChatService = game:GetService("TextChatService")
 
@@ -22,6 +10,7 @@ local TAG_PREFIX   = "<font color='#FFC82D'>[★ VIP ★]</font> "
 function VipChatTagController:Init() end
 
 function VipChatTagController:Start()
+	-- OnIncomingMessage is write-only, so a prior callback cannot be chained; the pcall keeps chat alive.
 	TextChatService.OnIncomingMessage = function(message: TextChatMessage)
 		local props = Instance.new("TextChatMessageProperties")
 		local ok = pcall(function()

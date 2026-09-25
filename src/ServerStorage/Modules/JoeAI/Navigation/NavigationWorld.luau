@@ -1,25 +1,10 @@
 --!strict
 --!optimize 2
 
---[[
-	Shared spatial knowledge for every navigation agent: parts the navmesh
-	ignores (PathfindingModifier.PassThrough), parts that are forbidden (labels
-	with an infinite cost) and characters that physical probes must skip.
-
-	Filters are rebuilt lazily whenever the world revision changes instead of
-	being reconstructed for every single probe.
-]]
-
--- Roblox Services
-
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 
--- Imports
-
 local Config = require(script.Parent.Parent.Config)
-
--- Types
 
 export type ProbeContext = {
 	Raycast: RaycastParams,
@@ -32,7 +17,6 @@ export type Agent = {
 	_character: Model,
 	_collisionGroup: string,
 	_context: ProbeContext?,
-	_destroyed: boolean,
 	GetContext: (self: Agent) -> ProbeContext,
 	Destroy: (self: Agent) -> (),
 }
@@ -41,324 +25,293 @@ type ModifierRecord = {
 	Part: BasePart?,
 	PassThrough: boolean,
 	Forbidden: boolean,
-	Connections: {RBXScriptConnection},
+	Connections: { RBXScriptConnection },
 }
 
--- Constants
-
 local MODIFIER_CLASS = "PathfindingModifier"
-
--- Main
 
 local NavigationWorld = {}
 
 local Agent = {}
 Agent.__index = Agent
 
-local _records: {[PathfindingModifier]: ModifierRecord} = {}
-local _passThrough: {[BasePart]: number} = {}
-local _forbidden: {[BasePart]: number} = {}
-local _characters: {Instance} = {}
-local _charactersDirty = true
-local _revision = 1
-local _started = false
+local records: { [PathfindingModifier]: ModifierRecord } = {}
+local passThroughParts: { [BasePart]: number } = {}
+local forbiddenParts: { [BasePart]: number } = {}
+local characters: { Instance } = {}
+local charactersDirty = true
+local revision = 1
+local started = false
 
--- Private Methods
-
-local function _bump()
-	_revision += 1
+local function bump()
+	revision += 1
 end
 
-local function _isForbiddenLabel(_label: string): boolean
-	return Config.AgentParameters.Costs[_label] == math.huge
+local function isForbiddenLabel(label: string): boolean
+	return Config.AgentParameters.Costs[label] == math.huge
 end
 
-local function _resolvePart(_modifier: PathfindingModifier): BasePart?
-	local _ancestor = _modifier.Parent
+local function resolvePart(modifier: PathfindingModifier): BasePart?
+	local ancestor = modifier.Parent
 
-	while _ancestor and _ancestor ~= Workspace do
-		if _ancestor:IsA("BasePart") then
-			return _ancestor
+	while ancestor and ancestor ~= Workspace do
+		if ancestor:IsA("BasePart") then
+			return ancestor
 		end
 
-		_ancestor = _ancestor.Parent
+		ancestor = ancestor.Parent
 	end
 
 	return nil
 end
 
-local function _adjust(_set: {[BasePart]: number}, _part: BasePart, _delta: number): boolean
-	local _count = (_set[_part] or 0) + _delta
+local function adjust(set: { [BasePart]: number }, part: BasePart, delta: number): boolean
+	local count = (set[part] or 0) + delta
 
-	if _count <= 0 then
-		local _existed = _set[_part] ~= nil
-		_set[_part] = nil
-		return _existed
+	if count <= 0 then
+		local existed = set[part] ~= nil
+		set[part] = nil
+		return existed
 	end
 
-	_set[_part] = _count
-	return _count == _delta
+	set[part] = count
+	return count == delta
 end
 
-local function _untrack(_record: ModifierRecord)
-	local _part = _record.Part
+local function untrack(record: ModifierRecord)
+	local part = record.Part
 
-	if not _part then
+	if not part then
 		return
 	end
 
-	local _changed = false
+	local changed = false
 
-	if _record.PassThrough then
-		_changed = _adjust(_passThrough, _part, -1) or _changed
+	if record.PassThrough then
+		changed = adjust(passThroughParts, part, -1) or changed
 	end
 
-	if _record.Forbidden then
-		_changed = _adjust(_forbidden, _part, -1) or _changed
+	if record.Forbidden then
+		changed = adjust(forbiddenParts, part, -1) or changed
 	end
 
-	_record.Part = nil
+	record.Part = nil
 
-	if _changed then
-		_bump()
-	end
-end
-
-local function _track(_modifier: PathfindingModifier, _record: ModifierRecord)
-	local _part = _modifier:IsDescendantOf(Workspace) and _resolvePart(_modifier) or nil
-	_record.Part = _part
-	_record.PassThrough = _modifier.PassThrough
-	_record.Forbidden = _isForbiddenLabel(_modifier.Label)
-
-	if not _part then
-		return
-	end
-
-	local _changed = false
-
-	if _record.PassThrough then
-		_changed = _adjust(_passThrough, _part, 1) or _changed
-	end
-
-	if _record.Forbidden then
-		_changed = _adjust(_forbidden, _part, 1) or _changed
-	end
-
-	if _changed then
-		_bump()
+	if changed then
+		bump()
 	end
 end
 
-local function _refresh(_modifier: PathfindingModifier)
-	local _record = _records[_modifier]
+local function track(modifier: PathfindingModifier, record: ModifierRecord)
+	local part = modifier:IsDescendantOf(Workspace) and resolvePart(modifier) or nil
+	record.Part = part
+	record.PassThrough = modifier.PassThrough
+	record.Forbidden = isForbiddenLabel(modifier.Label)
 
-	if not _record then
+	if not part then
 		return
 	end
 
-	_untrack(_record)
-	_track(_modifier, _record)
+	local changed = false
+
+	if record.PassThrough then
+		changed = adjust(passThroughParts, part, 1) or changed
+	end
+
+	if record.Forbidden then
+		changed = adjust(forbiddenParts, part, 1) or changed
+	end
+
+	if changed then
+		bump()
+	end
 end
 
-local function _unregister(_modifier: PathfindingModifier)
-	local _record = _records[_modifier]
+local function refresh(modifier: PathfindingModifier)
+	local record = records[modifier]
 
-	if not _record then
+	if not record then
 		return
 	end
 
-	_records[_modifier] = nil
-	_untrack(_record)
+	untrack(record)
+	track(modifier, record)
+end
 
-	for _, _connection in _record.Connections do
-		_connection:Disconnect()
+local function unregister(modifier: PathfindingModifier)
+	local record = records[modifier]
+
+	if not record then
+		return
+	end
+
+	records[modifier] = nil
+	untrack(record)
+
+	for _, connection in record.Connections do
+		connection:Disconnect()
 	end
 end
 
-local function _register(_modifier: PathfindingModifier)
-	if _records[_modifier] then
+local function register(modifier: PathfindingModifier)
+	if records[modifier] then
 		return
 	end
 
-	local _record: ModifierRecord = {
+	local record: ModifierRecord = {
 		Part = nil,
 		PassThrough = false,
 		Forbidden = false,
 		Connections = {},
 	}
-	_records[_modifier] = _record
+	records[modifier] = record
 
-	local function _changed()
-		_refresh(_modifier)
+	local function changed()
+		refresh(modifier)
 	end
 
-	local function _ancestryChanged()
-		if _modifier:IsDescendantOf(Workspace) then
-			_refresh(_modifier)
+	local function ancestryChanged()
+		if modifier:IsDescendantOf(Workspace) then
+			refresh(modifier)
 		else
-			_unregister(_modifier)
+			unregister(modifier)
 		end
 	end
 
-	table.insert(_record.Connections, _modifier:GetPropertyChangedSignal("PassThrough"):Connect(_changed))
-	table.insert(_record.Connections, _modifier:GetPropertyChangedSignal("Label"):Connect(_changed))
-	table.insert(_record.Connections, _modifier.AncestryChanged:Connect(_ancestryChanged))
-	_track(_modifier, _record)
+	table.insert(record.Connections, modifier:GetPropertyChangedSignal("PassThrough"):Connect(changed))
+	table.insert(record.Connections, modifier:GetPropertyChangedSignal("Label"):Connect(changed))
+	table.insert(record.Connections, modifier.AncestryChanged:Connect(ancestryChanged))
+	track(modifier, record)
 end
 
-local function _markCharactersDirty()
-	_charactersDirty = true
-	_bump()
+local function markCharactersDirty()
+	charactersDirty = true
+	bump()
 end
 
-local function _watchPlayer(_player: Player)
-	_player.CharacterAdded:Connect(_markCharactersDirty)
-	_player.CharacterRemoving:Connect(_markCharactersDirty)
-	_markCharactersDirty()
+local function watchPlayer(player: Player)
+	player.CharacterAdded:Connect(markCharactersDirty)
+	player.CharacterRemoving:Connect(markCharactersDirty)
+	markCharactersDirty()
 end
 
-local function _getCharacters(): {Instance}
-	if _charactersDirty then
-		table.clear(_characters)
+local function getCharacters(): { Instance }
+	if charactersDirty then
+		table.clear(characters)
 
-		for _, _player in Players:GetPlayers() do
-			local _character = _player.Character
+		for _, player in Players:GetPlayers() do
+			local character = player.Character
 
-			if _character then
-				table.insert(_characters, _character)
+			if character then
+				table.insert(characters, character)
 			end
 		end
 
-		_charactersDirty = false
+		charactersDirty = false
 	end
 
-	return _characters
+	return characters
 end
 
-local function _start()
-	if _started then
+local function start()
+	if started then
 		return
 	end
 
-	_started = true
+	started = true
 
-	local function _descendantAdded(_instance: Instance)
-		if _instance:IsA(MODIFIER_CLASS) then
-			_register(_instance)
+	Workspace.DescendantAdded:Connect(function(instance: Instance)
+		if instance:IsA(MODIFIER_CLASS) then
+			register(instance)
 		end
+	end)
+	Players.PlayerAdded:Connect(watchPlayer)
+	Players.PlayerRemoving:Connect(markCharactersDirty)
+
+	for _, player in Players:GetPlayers() do
+		watchPlayer(player)
 	end
 
-	Workspace.DescendantAdded:Connect(_descendantAdded)
-	Players.PlayerAdded:Connect(_watchPlayer)
-	Players.PlayerRemoving:Connect(_markCharactersDirty)
-
-	for _, _player in Players:GetPlayers() do
-		_watchPlayer(_player)
-	end
-
-	for _, _instance in Workspace:GetDescendants() do
-		if _instance:IsA(MODIFIER_CLASS) then
-			_register(_instance)
+	for _, instance in Workspace:GetDescendants() do
+		if instance:IsA(MODIFIER_CLASS) then
+			register(instance)
 		end
 	end
 end
 
-local function _buildContext(_agent: Agent): ProbeContext
-	local _exclusions: {Instance} = { _agent._character }
+local function buildContext(agent: Agent): ProbeContext
+	local exclusions: { Instance } = { agent._character }
 
-	for _, _character in _getCharacters() do
-		if _character ~= _agent._character then
-			table.insert(_exclusions, _character)
+	for _, character in getCharacters() do
+		if character ~= agent._character then
+			table.insert(exclusions, character)
 		end
 	end
 
-	for _part in _passThrough do
-		table.insert(_exclusions, _part)
+	for part in passThroughParts do
+		table.insert(exclusions, part)
 	end
 
-	local _raycast = RaycastParams.new()
-	_raycast.FilterType = Enum.RaycastFilterType.Exclude
-	_raycast.FilterDescendantsInstances = _exclusions
-	_raycast.RespectCanCollide = true
-	_raycast.IgnoreWater = true
-	_raycast.CollisionGroup = _agent._collisionGroup
+	local raycast = RaycastParams.new()
+	raycast.FilterType = Enum.RaycastFilterType.Exclude
+	raycast.FilterDescendantsInstances = exclusions
+	raycast.RespectCanCollide = true
+	raycast.IgnoreWater = true
+	raycast.CollisionGroup = agent._collisionGroup
 
-	local _overlap = OverlapParams.new()
-	_overlap.FilterType = Enum.RaycastFilterType.Exclude
-	_overlap.FilterDescendantsInstances = _exclusions
-	_overlap.RespectCanCollide = true
-	_overlap.CollisionGroup = _agent._collisionGroup
+	local overlap = OverlapParams.new()
+	overlap.FilterType = Enum.RaycastFilterType.Exclude
+	overlap.FilterDescendantsInstances = exclusions
+	overlap.RespectCanCollide = true
+	overlap.CollisionGroup = agent._collisionGroup
 
-	local _forbiddenParams: OverlapParams? = nil
+	local forbidden: OverlapParams? = nil
 
-	if next(_forbidden) then
-		local _parts: {Instance} = {}
+	if next(forbiddenParts) then
+		local parts: { Instance } = {}
 
-		for _part in _forbidden do
-			table.insert(_parts, _part)
+		for part in forbiddenParts do
+			table.insert(parts, part)
 		end
 
-		local _params = OverlapParams.new()
-		_params.FilterType = Enum.RaycastFilterType.Include
-		_params.FilterDescendantsInstances = _parts
-		_params.RespectCanCollide = false
-		_forbiddenParams = _params
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = parts
+		params.RespectCanCollide = false
+		forbidden = params
 	end
 
 	return {
-		Raycast = _raycast,
-		Overlap = _overlap,
-		Forbidden = _forbiddenParams,
-		Revision = _revision,
+		Raycast = raycast,
+		Overlap = overlap,
+		Forbidden = forbidden,
+		Revision = revision,
 	}
 end
 
--- Agent Methods
-
 function Agent.GetContext(self: Agent): ProbeContext
-	local _context = self._context
+	local context = self._context
 
-	if not _context or _context.Revision ~= _revision then
-		_context = _buildContext(self)
-		self._context = _context
+	if not context or context.Revision ~= revision then
+		context = buildContext(self)
+		self._context = context
 	end
 
-	return _context
+	return context
 end
 
 function Agent.Destroy(self: Agent)
-	self._destroyed = true
 	self._context = nil
 end
 
--- Public Methods
-
-function NavigationWorld.CreateAgent(_character: Model, _collisionGroup: string?): Agent
-	_start()
+function NavigationWorld.CreateAgent(character: Model, collisionGroup: string?): Agent
+	start()
 
 	return setmetatable({
-		_character = _character,
-		_collisionGroup = _collisionGroup or "Default",
+		_character = character,
+		_collisionGroup = collisionGroup or "Default",
 		_context = nil,
-		_destroyed = false,
 	}, Agent) :: any
-end
-
-function NavigationWorld.GetRevision(): number
-	_start()
-	return _revision
-end
-
-function NavigationWorld.IsPassThrough(_part: BasePart): boolean
-	return _passThrough[_part] ~= nil
-end
-
-function NavigationWorld.IsForbidden(_part: BasePart): boolean
-	return _forbidden[_part] ~= nil
-end
-
-function NavigationWorld.HasForbiddenParts(): boolean
-	return next(_forbidden) ~= nil
 end
 
 return table.freeze(NavigationWorld)

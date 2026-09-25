@@ -1,30 +1,11 @@
 --!strict
---[[
-	The Roblox player-list leaderboard (Tab / the top-right roster), built from the profile:
-
-		Time      -> StringValue lifetime playtime, "3h 12m" / "12m"
-		Currency  -> IntValue    profile.Currency
-		Escapes   -> IntValue    profile.Stats.Escapes
-
-	Not to be confused with LeaderboardService, which drives the physical global
-	OrderedDataStore boards in the world.
-
-	Update model — POLLED once per TICK_INTERVAL, not written per change. leaderstats lives
-	under the Player, so every write replicates to EVERY client in the server (see the
-	MIRROR_KEYS note in DataManager). The tick coalesces bursts into at most one broadcast,
-	and writing a Value that did not change is a no-op in Roblox.
-
-	Playtime is LIFETIME: profile.Playtime is only committed on release
-	(DataManager.onPlayerRemoving), so the live value is that plus the current session,
-	measured from LastTimeJoined. No double counting.
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 
--- How often every player's stats are recomputed and pushed, in seconds.
+-- Polled rather than written per change: leaderstats replicate to every client, so a tick
+-- coalesces bursts into at most one broadcast.
 local TICK_INTERVAL = 1
 
 local LeaderstatsService = {}
@@ -61,7 +42,7 @@ function LeaderstatsService:_push(player: Player)
 	local escapes = if type(data.Stats) == "table" then tonumber(data.Stats.Escapes) else nil
 	entry.escapes.Value = math.max(0, math.floor(escapes or 0))
 
-	-- Lifetime = banked playtime + this session (LastTimeJoined is stamped on load).
+	-- profile.Playtime is only banked on release, so the current session is added on top.
 	local lifetime = math.max(0, tonumber(data.Playtime) or 0)
 	local joined = tonumber(data.LastTimeJoined) or 0
 	if joined > 0 then
@@ -70,9 +51,8 @@ function LeaderstatsService:_push(player: Player)
 	entry.time.Value = formatTime(lifetime)
 end
 
--- Get-or-create a child of the right class, so re-running against a player who
--- already has a leaderstats folder (place-file leftovers, a hot reload) reuses the
--- existing instances instead of stacking duplicate stat columns.
+-- Reuses an existing leaderstats folder (place-file leftovers, a hot reload) instead of
+-- stacking duplicate stat columns.
 local function ensureChild(parent: Instance, name: string, className: string): any
 	local existing = parent:FindFirstChild(name)
 	if existing and existing.ClassName == className then
@@ -90,7 +70,7 @@ function LeaderstatsService:_build(player: Player)
 
 	local folder = ensureChild(player, "leaderstats", "Folder") :: Folder
 
-	-- Order of creation = left-to-right column order in the player list.
+	-- Creation order is the column order in the player list.
 	local time = ensureChild(folder, "Time", "StringValue") :: StringValue
 	local currency = ensureChild(folder, "Currency", "IntValue") :: IntValue
 	local escapes = ensureChild(folder, "Escapes", "IntValue") :: IntValue
@@ -113,7 +93,6 @@ function LeaderstatsService:_onPlayerAdded(player: Player)
 	self:_build(player)
 end
 
--- Force an immediate refresh instead of waiting for the next tick.
 function LeaderstatsService:Refresh(player: Player)
 	self:_push(player)
 end

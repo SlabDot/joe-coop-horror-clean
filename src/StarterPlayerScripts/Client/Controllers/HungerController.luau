@@ -200,8 +200,7 @@ function HungerController:Start()
 		end
 		receive(data.hunger, data.max, data.starving == true)
 		answered = true
-		-- Shown as soon as the server answers rather than only in a round: RoundService never
-		-- puts anyone in a match yet, so the round gate hid the bar permanently.
+		-- Not gated on being in a round: RoundService doesn't put anyone in a match yet.
 		refreshChrome()
 	end)
 

@@ -1,19 +1,4 @@
 --!strict
---[[
-	Permanent purchased boost tiers. profile.Boosts.CurrencyBoost / .XPBoost hold a TIER
-	INDEX (0 = not owned); the multiplier for that index comes from
-	Shared.Config.BoostConfig. Storing the index means a balance change to a tier's
-	multiplier applies to everyone who owns it without a data migration.
-
-	MonetizationService calls :GrantByProductId on a receipt.
-
-	PUBLIC API (Loader.BoostService):
-		:GetTier(player, boostName)        -> number
-		:GetMultiplier(player, boostName)  -> number
-		:GetNextTier(player, boostName)    -> (index?, tier?)
-		:ApplyTier(player, boostName, index) -> boolean
-		:GrantByProductId(player, productId) -> boolean
---]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -52,7 +37,7 @@ function BoostService:GetNextTier(player: Player, boostName: string): (number?, 
 	return BoostConfig.GetNextTier(boostName, self:GetTier(player, boostName))
 end
 
--- Raise the owned tier. Never lowers it, so a re-delivered receipt is harmless.
+-- Never lowers the tier, so a re-delivered receipt is harmless.
 function BoostService:ApplyTier(player: Player, boostName: string, tierIndex: number): boolean
 	if typeof(tierIndex) ~= "number" then return false end
 	if not BoostConfig.Tiers(boostName)[tierIndex] then return false end

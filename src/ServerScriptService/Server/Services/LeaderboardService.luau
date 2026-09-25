@@ -1,20 +1,4 @@
 --!strict
---[[
-	Global OrderedDataStore leaderboards + their physical display.
-	Periodically writes each player's stat to ordered datastores AND renders the
-	top players onto the physical boards at:
-		Workspace.Leaderboards.<BoardName>.Surface.Leaderboard.PlayerList
-	using the templates inside that PlayerList (FirstPlayerTemplate / Second /
-	Third for ranks 1-3, PlayerTemplate for the rest). Each row template has
-	PlayerIcon (Frame), PlayerName (TextLabel), Value (TextLabel).
-
-	Boards (board model name -> profile stat):
-		Currency  -> TotalCurrency (number)
-		Playtime  -> Playtime      (seconds -> Xh Ym)
-
-	Studio-safe: every DataStore/thumbnail/name call is pcall-wrapped.
---]]
-
 local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -27,13 +11,10 @@ local RENDER_INTERVAL = 30
 local MAX_DISPLAYED = 25
 local BOARDS_FOLDER = "Leaderboards"
 
--- Donate prompt reach, in studs. Playtest report: "donate ui pops up even if u r far
--- away" — the prompt was authored at 25-50 studs. Roblox's default is 10; this is
--- deliberately just above it so the prompt is findable without following you around.
--- Enforced at runtime so a re-authored board can't silently undo it.
+-- Just above Roblox's default of 10, and enforced at runtime so a re-authored board can't
+-- make the donate prompt follow players around again.
 local DONATE_PROMPT_DISTANCE = 12
 
--- board model name -> stat config
 local BOARDS = {
 	Currency = { ProfilePath = "TotalCurrency", StoreScope = "TotalCurrency_v1", Format = "short" },
 	Playtime = { ProfilePath = "Playtime", StoreScope = "Playtime_v1", Format = "time" },
@@ -43,12 +24,9 @@ local LeaderboardService = {}
 
 local DataManager
 local dataStores: { [string]: any } = {}
--- per board: captured template frames + the PlayerList container
 local boardCache: { [string]: { list: Instance, templates: { [number]: Instance }, default: Instance } } = {}
--- per board: signature of the standings last rendered, so an unchanged tick can skip
--- the (expensive) destroy+clone of every row. Leaderboards change slowly, so most
--- 30s render ticks become no-ops instead of re-cloning ~25 rows x every board copy
--- (which also re-replicates all those GUI frames to every client).
+-- Skips the destroy+clone of every row when standings are unchanged; each rebuilt row
+-- re-replicates to every client.
 local lastRenderSig: { [string]: string } = {}
 
 local function dataReady(player: Player): boolean
@@ -100,16 +78,8 @@ function LeaderboardService:_saveAll()
 	end
 end
 
--- Standings for the players currently in THIS server, read straight from their live
--- profiles. Used to fill in for the ordered store, which is empty or unreachable in
--- three ordinary situations:
---   * Studio without API access ("StudioAccessToApisNotAllowed") — the boards would
---     otherwise be permanently blank while developing,
---   * a brand-new game whose store has never been written,
---   * the gap between joining and the first SAVE_INTERVAL tick, during which a player
---     would not see themselves on a board they should already be topping.
--- Live values are also FRESHER than the store (which lags up to SAVE_INTERVAL), so
--- they win on conflict in the merge below.
+-- Fills in for the ordered store when it is empty or unreachable (Studio without API
+-- access, a new game, the gap before the first save), and is fresher than it.
 function LeaderboardService:_liveStandings(boardName: string)
 	local cfg = BOARDS[boardName]
 	if not cfg then return {} end
@@ -133,8 +103,6 @@ function LeaderboardService:GetTop(boardName: string, n: number?)
 	if not cfg then return {} end
 	local count = math.clamp(n or MAX_DISPLAYED, 1, MAX_DISPLAYED)
 
-	-- Ordered-store standings (global, all servers). Any failure degrades to an empty
-	-- list rather than an error, so the live merge below still produces a usable board.
 	local results = {}
 	local store = self:_getStore(boardName)
 	if store then
@@ -152,7 +120,6 @@ function LeaderboardService:GetTop(boardName: string, n: number?)
 		end
 	end
 
-	-- Merge in this server's players, overwriting the stored (staler) value.
 	local index = {}
 	for i, e in ipairs(results) do index[e.UserId] = i end
 	for _, live in ipairs(self:_liveStandings(boardName)) do
@@ -166,7 +133,7 @@ function LeaderboardService:GetTop(boardName: string, n: number?)
 	end
 
 	table.sort(results, function(a, b)
-		if a.Value == b.Value then return a.UserId < b.UserId end -- stable ordering
+		if a.Value == b.Value then return a.UserId < b.UserId end
 		return a.Value > b.Value
 	end)
 	while #results > count do
@@ -184,9 +151,7 @@ local function getUserName(userId: number): string
 	return result
 end
 
--- Cache thumbnails per user so the render loop never re-fetches the same icon.
--- Without this, GetUserThumbnailAsync was called for every row on every render,
--- which yields on the network and hits the thumbnail rate limit as more users appear.
+-- GetUserThumbnailAsync yields and is rate limited, so the render loop must not call it per row.
 local iconCache: { [number]: string } = {}
 local function setIcon(iconFrame: Instance?, userId: number)
 	if not iconFrame then return end
@@ -207,7 +172,6 @@ local function setIcon(iconFrame: Instance?, userId: number)
 	end
 end
 
--- Build a render-cache for one physical board UI (pulls + stashes its row templates).
 local function buildBoardCache(board: Instance)
 	local gui = board:FindFirstChild("Leaderboard", true)
 	local list = gui and gui:FindFirstChild("PlayerList")
@@ -225,7 +189,6 @@ local function buildBoardCache(board: Instance)
 	end
 	if not default then return nil end
 
-	-- Pull templates out of the list (keep refs) and clear sample rows.
 	for _, tmpl in pairs(templates) do tmpl.Parent = nil end
 	default.Parent = nil
 	for _, child in ipairs(list:GetChildren()) do
@@ -255,10 +218,6 @@ function LeaderboardService:_renderBoard(boardName: string)
 
 	local top = self:GetTop(boardName, MAX_DISPLAYED)
 
-	-- Dirty-check: if the standings are identical to what we last rendered, skip the
-	-- whole row rebuild. Signature is the ordered "userId:value" list — any change in
-	-- membership, order, or a value busts it. GetTop() itself is cheap (one cached
-	-- GetSortedAsync); the costly part we're guarding is the destroy+clone below.
 	local parts = table.create(#top)
 	for i, e in ipairs(top) do
 		parts[i] = e.UserId .. ":" .. e.Value
@@ -267,7 +226,6 @@ function LeaderboardService:_renderBoard(boardName: string)
 	if lastRenderSig[boardName] == sig then return end
 
 	for _, cache in ipairs(caches) do
-		-- clear previous rows
 		for _, child in ipairs(cache.list:GetChildren()) do
 			if child:IsA("Frame") and child.Name == "Row" then child:Destroy() end
 		end
@@ -279,8 +237,7 @@ function LeaderboardService:_renderBoard(boardName: string)
 			row.LayoutOrder = rank
 			row.Visible = true
 
-			-- The row art carries a dedicated rank field, so the name stays clean.
-			-- Falls back to prefixing the name on older templates that lack it.
+			-- Older templates have no rank field, so the rank goes into the name instead.
 			local rankLabel = row:FindFirstChild("PlayerPosition", true)
 			local hasRankField = rankLabel ~= nil and rankLabel:IsA("TextLabel")
 			if hasRankField then
@@ -315,8 +272,6 @@ function LeaderboardService:_renderAll()
 	end
 end
 
--- Clamp every donate ProximityPrompt under the leaderboards folder to
--- DONATE_PROMPT_DISTANCE. Returns how many it touched.
 function LeaderboardService:_normalizeDonatePrompts(): number
 	local n = 0
 	local folder = workspace:FindFirstChild(BOARDS_FOLDER)
@@ -353,9 +308,8 @@ function LeaderboardService:Start()
 		end
 	end)
 
-	-- render loop
 	task.spawn(function()
-		task.wait(3) -- let stores warm
+		task.wait(3)
 		while true do
 			self:_renderAll()
 			task.wait(RENDER_INTERVAL)

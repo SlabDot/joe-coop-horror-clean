@@ -1,16 +1,4 @@
 --!strict
---[[
-	AdminHighlightService (server) — ModuleLoader framework (NOT Knit).
-	Puts a permanent glowing Highlight on the characters of the players listed in
-	GameConfig.HighlightedUserIds, so staff/VIPs stand out in-world. Applied
-	server-side so EVERY client sees the glow (a Highlight parented to the character
-	replicates like any instance).
-
-	Re-applied on every CharacterAdded (respawn destroys the old character + its
-	Highlight), and cleaned up nowhere — it dies with the character.
-
-	No public API; it just wires itself up in Start().
---]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,9 +6,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 
 local HIGHLIGHT_NAME = "AdminGlow"
-local FILL_COLOR = Color3.fromRGB(255, 215, 0)     -- gold
-local OUTLINE_COLOR = Color3.fromRGB(255, 245, 180) -- pale gold rim
-local FILL_TRANSPARENCY = 0.7                        -- subtle body glow, not a solid blob
+local FILL_COLOR = Color3.fromRGB(255, 215, 0)
+local OUTLINE_COLOR = Color3.fromRGB(255, 245, 180)
+local FILL_TRANSPARENCY = 0.7
 
 local AdminHighlightService = {}
 
@@ -41,7 +29,7 @@ local function applyHighlight(character: Model)
 	hl.OutlineColor = OUTLINE_COLOR
 	hl.FillTransparency = FILL_TRANSPARENCY
 	hl.OutlineTransparency = 0
-	hl.DepthMode = Enum.HighlightDepthMode.Occluded -- normal glow (not visible through walls)
+	hl.DepthMode = Enum.HighlightDepthMode.Occluded
 	hl.Adornee = character
 	hl.Parent = character
 end

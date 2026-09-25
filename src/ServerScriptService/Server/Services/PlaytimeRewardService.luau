@@ -1,20 +1,4 @@
 --!strict
---[[
-	PlaytimeRewardService.luau — ModuleLoader framework (NOT Knit).
-	Session-playtime rewards. A reward becomes claimable once enough session time
-	has elapsed; the client requests it with ClaimPlaytimeReward and the server
-	validates eligibility before granting and advancing the index. Every reward is
-	currency.
-
-	Data: Loader.DataManager — PlaytimeRewards = { CurrentRewardIndex,
-	      TimePlayedThisSession }. (TimePlayedThisSession resets each join.)
-	Currency: Loader.CurrencyService — :Grant.
-	Packets:
-		PlaytimeRewardUpdate server -> client
-		ClaimPlaytimeReward  client -> server
-		RequestPlaytimeData  client -> server
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local PacketGuard = require(ServerScriptService.Modules.PacketGuard)
@@ -42,7 +26,6 @@ local REWARDS = {
 	[4] = { Time = 30 * 60, Currency = 800, Icon = CURRENCY_ICON },
 }
 
--- Short "+250K" style label for a currency amount.
 local function abbrevCash(n: number): string
 	if n >= 1e12 then return string.format("+%.1fT", n / 1e12):gsub("%.0T", "T") end
 	if n >= 1e9 then return (string.format("+%.1fB", n / 1e9):gsub("%.0B", "B")) end
@@ -56,14 +39,12 @@ local PlaytimeRewardService = {}
 local DataManager
 local CurrencyService
 
--- session-elapsed seconds, authoritative on the server: [player] = seconds
 local playerTimers: { [Player]: number } = {}
 
 local function rewardCash(reward: any): number
 	return (reward and tonumber(reward.Currency)) or 0
 end
 
--- "1,500 Scrap" style text for the notification + the reward card.
 local function rewardDescription(amount: number): string
 	local s = tostring(math.floor(amount))
 	local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
@@ -109,17 +90,16 @@ function PlaytimeRewardService:ClaimReward(player: Player): boolean
 
 	local idx = getIndex(player)
 	local reward = REWARDS[idx]
-	if not reward then return false end -- already completed all
+	if not reward then return false end
 
 	local elapsed = playerTimers[player] or 0
 	if elapsed < reward.Time then
-		return false -- not eligible yet
+		return false
 	end
 
 	local amount = rewardCash(reward)
 	if amount > 0 then
 		CurrencyService:Grant(player, "Currency", amount, "Playtime")
-		-- Economy analytics: session-length reward, kept out of the gameplay streams.
 		do
 			local Analytics = Loader.AnalyticsService
 			if Analytics then
@@ -161,7 +141,6 @@ end
 function PlaytimeRewardService:_beginTracking(player: Player)
 	if not waitForData(player) then return end
 
-	-- Fresh session each join (TimePlayedThisSession is session-scoped).
 	DataManager:SetValue(player, "PlaytimeRewards.TimePlayedThisSession", 0)
 	if type(DataManager:GetValue(player, "PlaytimeRewards.CurrentRewardIndex")) ~= "number" then
 		DataManager:SetValue(player, "PlaytimeRewards.CurrentRewardIndex", 1)
@@ -176,7 +155,6 @@ function PlaytimeRewardService:_beginTracking(player: Player)
 		playerTimers[player] = (playerTimers[player] or 0) + 1
 		local elapsed = playerTimers[player]
 
-		-- Persist session time + lifetime Playtime periodically.
 		if elapsed % 10 == 0 then
 			DataManager:SetValue(player, "PlaytimeRewards.TimePlayedThisSession", elapsed)
 			DataManager:AdjustValue(player, "Playtime", 10)
@@ -190,9 +168,7 @@ function PlaytimeRewardService:_beginTracking(player: Player)
 end
 
 function PlaytimeRewardService:Start()
-	-- ⚠ RATE LIMITED (PacketGuard). Beyond the usual reason (a pull endpoint the
-	-- client hits once), this handler spawns a THREAD PER PACKET that can sit in a
-	-- 30s DataLoaded wait — so spam here accumulates live threads, not just work.
+	-- Each packet spawns a thread that can wait 30s for DataLoaded, so spam would pile up threads.
 	PacketGuard.connect(RequestPlaytimeDataPacket, "RequestPlaytimeData", 5, function(player)
 		task.spawn(function()
 			if waitForData(player) then

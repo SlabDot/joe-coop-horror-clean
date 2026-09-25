@@ -1,19 +1,4 @@
 --!strict
---[[
-	StreamingPauseController (client) — custom "loading area" indicator.
-	Workspace.StreamingIntegrityMode = PauseOutsideLoadedArea (place setting —
-	it's NotScriptable) freezes the character when it enters a region that
-	hasn't streamed in yet, instead of letting them fall through the world.
-	When that happens Roblox shows a default pause modal; we suppress it and
-	show a small bottom-center pill instead, styled like ours.
-
-	Player.GameplayPaused is a Hidden property — watch it via
-	GetPropertyChangedSignal (regular .Changed doesn't fire for it).
-
-	Harmless no-op if the place setting isn't enabled: GameplayPaused simply
-	never flips true.
-]]
-
 local Players = game:GetService("Players")
 local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
@@ -25,7 +10,6 @@ local StreamingPauseController = {}
 function StreamingPauseController:Init() end
 
 function StreamingPauseController:Start()
-	-- Replace the default pause notification with our own indicator.
 	pcall(function()
 		GuiService:SetGameplayPausedNotificationEnabled(false)
 	end)
@@ -64,7 +48,6 @@ function StreamingPauseController:Start()
 
 	gui.Parent = playerGui
 
-	-- Gentle pulse while visible so it reads as "working", not frozen.
 	local pulse = TweenService:Create(label, TweenInfo.new(0.7, Enum.EasingStyle.Sine,
 		Enum.EasingDirection.InOut, -1, true), { TextTransparency = 0.45 })
 
@@ -78,6 +61,7 @@ function StreamingPauseController:Start()
 		if paused then pulse:Play() else pulse:Cancel() end
 	end
 
+	-- GameplayPaused is Hidden, so .Changed never fires for it.
 	player:GetPropertyChangedSignal("GameplayPaused"):Connect(apply)
 	apply()
 end

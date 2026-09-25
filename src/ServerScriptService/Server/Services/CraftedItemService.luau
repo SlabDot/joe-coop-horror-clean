@@ -1,18 +1,5 @@
 --!strict
---[[
-	What a crafted item actually does. Effects are registered, not hard-coded, so a new item
-	is a config block plus (only if its effect is new) one handler:
 
-		CraftedItemService:DefineUse(Enums.ItemUse.Heal, function(player, context)
-			return true
-		end)
-
-	A handler returns `ok, reason?`. Returning false leaves the charge unspent, so a use that
-	could not land never costs the player anything.
-
-	Resolution order is item id first, then the recipe's Use, so one item can opt out of the
-	shared behaviour without a branch inside it.
---]]
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 

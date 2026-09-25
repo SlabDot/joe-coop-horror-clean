@@ -1,16 +1,4 @@
 --!strict
---[[
-	The single soft currency ("Scrap"), over one WalletKit wallet backed by
-	ProfileTemplate.Currency. DataManager:AdjustValue auto-tracks TotalCurrency, so the
-	lifetime total and the leaderboard board follow every grant for free.
-
-	PUBLIC API (Loader.CurrencyService):
-		:Get(player, "Currency")                    -> number
-		:CanAfford(player, "Currency", amount)      -> boolean
-		:Grant(player, "Currency", amount, source)  -> boolean
-		:Spend(player, "Currency", amount, reason)  -> boolean
-		:SpendCost(player, cost, reason)            -> (boolean, string?)
---]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

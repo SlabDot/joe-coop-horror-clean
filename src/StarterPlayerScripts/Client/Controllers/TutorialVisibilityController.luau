@@ -1,16 +1,4 @@
 --!strict
---[[
-	TutorialVisibilityController (client) — ModuleLoader framework (NOT Knit).
-	Hides TopbarPlus icons AND a list of HUD frames while the player has not
-	completed the tutorial, then shows them once the TutorialCompleted attribute
-	flips true. TopbarPlus IS vendored, so the icon side works; the require is
-	pcall-guarded all the same.
-
-	If the player never gets a TutorialCompleted
-	attribute (e.g. the server tutorial isn't wired up yet) we time out after
-	30s and reveal everything so the UI is never permanently hidden.
---]]
-
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -118,8 +106,6 @@ function TutorialVisibilityController:Init()
 end
 
 function TutorialVisibilityController:Start()
-	-- Only hide if the server actually tracks a tutorial; if the attribute is
-	-- already absent-and-stays-absent we won't trap the UI (timeout below).
 	apply(false)
 
 	-- The HUD replicates in asynchronously and can be recreated on respawn —

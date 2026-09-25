@@ -1,29 +1,12 @@
 --!strict
---[[
-	BGMusicController (client) — ModuleLoader framework (NOT Knit).
-	Plays the SoundService.Bgmusic tracks in a continuous shuffled loop.
-
-	* Respects PlayerData.Settings.Music (BoolValue): when false, the current
-	  track is paused (Ended won't fire while paused, so the playlist loop simply
-	  waits); when toggled back to true the track resumes. Default is TRUE.
-	* Shuffles the track order each full pass so it isn't always 1 -> 2 -> 1.
-
-	Defensive: no tracks / no settings => warn + graceful behaviour, never errors.
---]]
-
 local SoundService = game:GetService("SoundService")
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 local ClientReady = require(ReplicatedStorage.Shared.Util.ClientReady)
 
-local player = Players.LocalPlayer
-
 local BGMusicController = {}
 
--- Report what's playing to the central SoundManager (SFXController) so the F9
--- sound-debug overlay can show music + ambience. Nil-guarded — purely cosmetic.
 local function reportMusic(name: string?)
 	local mgr = Loader.SFXController
 	if mgr and typeof(mgr.SetMusic) == "function" then
@@ -64,7 +47,6 @@ function BGMusicController:Start()
 		return
 	end
 
-	-- Resolve the Music setting (non-blocking with a fallback default of true).
 	local musicValue: BoolValue? = nil
 	do
 		-- Event-driven, no 30s give-up: a slow load binds the toggle late, not never.
@@ -80,8 +62,6 @@ function BGMusicController:Start()
 		return musicValue == nil or musicValue.Value == true
 	end
 
-	-- Low-volume ocean ambience: loops quietly under everything so it sits as a bed,
-	-- not a foreground sound. Follows the Music toggle like the tracks do.
 	do
 		local ocean = Instance.new("Sound")
 		ocean.Name = "OceanAmbience"
@@ -123,9 +103,7 @@ function BGMusicController:Start()
 				song.Looped = false
 				song:Play()
 				reportMusic(musicOn() and song.Name or nil)
-				-- If music is disabled when the track starts, pause immediately.
-				-- Ended won't fire while paused, so Ended:Wait() blocks until the
-				-- user toggles music back on.
+				-- Ended never fires while paused, so Ended:Wait() below waits for music to be toggled back on.
 				if not musicOn() then
 					song:Pause()
 				end

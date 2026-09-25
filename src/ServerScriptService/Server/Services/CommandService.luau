@@ -1,31 +1,4 @@
 --!strict
---[[
-	CommandService (server) — chat-driven TEST/ADMIN commands, ModuleLoader.
-	Lets an authorised player type chat commands to set up test scenarios.
-	Authorisation comes from GameConfig.Admins: anyone in Studio (AllowInStudio) or
-	a listed UserId/Name in a live server.
-
-	Commands (prefix "/"; self-targeted):
-		/help                       list commands
-		/currency <n>               add n currency
-		/setcurrency <n>            set currency to exactly n
-		/resettutorial              wipe tutorial progress & replay it from step 1
-		/results [kind] [secs]      fake an end-of-round screen at yourself: caught (default),
-		                            escaped, team, timeup, or "off" to close it early
-		/spectate [off]             fake being caught mid-round, so the spectate camera and its
-		                            strip come up over the other players in the server
-		/hide [off]                 climb into the nearest hiding spot without being in a round
-		/joedebug [on|off]          toggle Joe's debug overlay (also F7). Hidden in a live server
-		                            while you are alive in a round
-		/reset [name|all]           WIPE data to defaults + kick (rejoin = fresh).
-		                            No args = you; a name = that player; "all confirm"
-		                            = everyone in the server. Alias: /wipe
-
-	Also driven by the on-screen Admin Panel (AdminPanelController) which just
-	fires these same command strings over the AdminCommand packet.
-
-	Everything is pcall-guarded; unknown/!admin chat is ignored silently.
---]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -59,13 +32,8 @@ local function reply(player: Player, text: string, kind: string?)
 	print("[CommandService] " .. player.Name .. ": " .. text)
 end
 
--- This is the ONLY gate that matters — the client panel mirrors it to decide what to
--- SHOW, but every command is re-checked here before it runs.
---
--- In Studio: anyone, while AllowInStudio is on (that's the whole point of Studio).
--- In a LIVE server: only an explicitly listed UserId/Name. This used to be a blanket
--- `if not IsStudio() then return false end`, which made GameConfig.Admins.UserIds dead
--- code in production; it now honours the list, so that list IS production access.
+-- The only gate that matters: the client panel mirrors it to decide what to show, but every
+-- command is re-checked here. In a live server the Admins list is production access.
 local function isAdmin(player: Player): boolean
 	if RunService:IsStudio() and ADMINS.AllowInStudio then return true end
 	for _, id in ipairs(ADMINS.UserIds or {}) do
@@ -91,9 +59,7 @@ handlers["currency"] = function(player, args)
 	local Currency = Loader.CurrencyService
 	if not Currency then reply(player, "CurrencyService unavailable", "error") return end
 	Currency:Grant(player, "Currency", math.floor(n), "Admin")
-	-- Economy analytics: admin-granted currency. Logged on PURPOSE — this is money entering
-	-- the economy from nowhere, and if a dev account's /currency is invisible it silently
-	-- pollutes every average built from this data. Its own sku so it can be excluded.
+	-- Money from nowhere; its own sku so economy averages can exclude it.
 	do
 		local Analytics = Loader.AnalyticsService
 		if Analytics then
@@ -111,37 +77,19 @@ handlers["setcurrency"] = function(player, args)
 	reply(player, "Currency set to " .. tostring(math.floor(n)), "success")
 end
 
---[[
-	/reset  (alias /wipe) — WIPE a save back to ProfileTemplate defaults.
-
-		/reset               your own save
-		/reset <name>        another player in this server (partial name is fine)
-		/reset all confirm   EVERY player in this server
-
-	`all` demands the literal word `confirm` because one typo in a live server is
-	not recoverable — ProfileService writes the fresh defaults on release, over the
-	real save.
-
-	The target is always KICKED afterwards, and that is not politeness: the wiped
-	Data only reaches the datastore on profile:Release(), and every service and
-	controller is still holding state built from the OLD save (the PlayerData
-	mirror, the HUD, cached snapshots). Rejoining re-runs the whole join path off
-	the defaults, which is the state you actually want to test.
-]]
 local function resolvePlayer(token: string): Player?
 	local low = token:lower()
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p.Name:lower() == low or p.DisplayName:lower() == low then return p end
 	end
-	-- Prefix match, so "/reset cat" finds Catalinz9.
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p.Name:lower():sub(1, #low) == low then return p end
 	end
 	return nil
 end
 
--- Wipe one profile and kick its owner. Returns false (with a reason) when there is
--- no loaded profile to wipe — a player still on the loading screen, typically.
+-- The kick is required: the wipe only saves on profile release, and every service still holds
+-- state built from the old save. Rejoining re-runs the join path off the defaults.
 local function wipeOne(target: Player): (boolean, string?)
 	if not target.Parent then return false, "left the server" end
 	local ok = DataManager:ResetData(target)
@@ -160,6 +108,7 @@ local function doReset(player: Player, args: { string })
 	local mode = (args and args[1] or ""):lower()
 
 	if mode == "all" then
+		-- ProfileService writes the defaults over the real save on release, so a typo is unrecoverable.
 		if (args[2] or ""):lower() ~= "confirm" then
 			reply(player, "This wipes EVERY player in this server. Type: /reset all confirm", "error")
 			return
@@ -202,8 +151,6 @@ local function doReset(player: Player, args: { string })
 end
 
 handlers["reset"] = doReset
--- Same command, the other word for it. Muscle memory says "wipe" at least as often
--- as "reset", and a dev command you cannot remember the name of is a dead command.
 handlers["wipe"] = doReset
 
 -- The end-of-round screen is fed by RoundResult plus the Ending phase of RoundState, so this
@@ -365,7 +312,6 @@ function CommandService:Init()
 end
 
 function CommandService:Start()
-	-- Primary path: the client relays "/" chat over this packet (TextChatService).
 	AdminCommandPacket.OnServerEvent:Connect(function(player, data)
 		if typeof(data) == "table" and type(data.text) == "string" then
 			onChat(player, data.text)

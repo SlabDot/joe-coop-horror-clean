@@ -1,11 +1,4 @@
 --!strict
---[[
-	MonetizationService (server) — ModuleLoader. Gamepass ownership + the permanent
-	currency multiplier, MarketplaceService.ProcessReceipt for every dev product
-	(currency packs and boost tiers), and the client prompt requests. Mock ids (0) are
-	inert: prompts -> "Coming soon!" Notify, receipts ignored.
---]]
-
 local Players = game:GetService("Players")
 local MarketplaceService = game:GetService("MarketplaceService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,7 +9,6 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local PremiumConfig = require(ReplicatedStorage.Shared.Config.PremiumShopConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 
--- DEV: grant Robux items for free when they have no real dev-product id yet.
 local FAKE_PURCHASES = (GameConfig.Monetization and GameConfig.Monetization.FakePurchases) == true
 
 local MonetizationService = {}
@@ -33,10 +25,7 @@ local function notify(player: Player, text: string, kind: string?)
 	if NotifyPacket then NotifyPacket:FireClient(player, { text = text, kind = kind }) end
 end
 
--- Persist a gamepass perk into profile.Data.GamePasses[DataKey] so perk consumers
--- that read the saved profile see ownership immediately and forever. We only ever
--- WRITE true here — gamepasses can't be revoked, so this never needs to clear, and
--- never clobbers a freshly-granted pass.
+-- Only ever writes true: gamepasses can't be revoked.
 function MonetizationService:_persistPass(player: Player, dataKey: string?)
 	if not dataKey then return end
 	local DataManager = self.DataManager or Loader.DataManager
@@ -51,14 +40,9 @@ end
 function MonetizationService:_refresh(player: Player)
 	if not player then return end
 	local owned = {}
-	-- DEV (FakePurchases): gamepasses are granted via the fake-buy path and stored in
-	-- the profile. Derive ownership ONLY from the profile here — never re-query
-	-- Marketplace and never re-persist — so an admin /reset (which wipes
-	-- profile.GamePasses) actually clears them instead of them snapping back to the
-	-- tester's real ownership. Prod path below queries Marketplace as normal.
+	-- With fake purchases, ownership comes only from the profile, so an admin /reset really
+	-- clears passes instead of snapping back to the tester's real Marketplace ownership.
 	if FAKE_PURCHASES then
-		-- _refresh fires on PlayerAdded; the profile may not be loaded yet. Wait for
-		-- DataLoaded so persisted fake-buys from a prior session are reflected.
 		if not player:GetAttribute("DataLoaded") then
 			local t = 0
 			while player.Parent and not player:GetAttribute("DataLoaded") and t < 15 do
@@ -84,8 +68,6 @@ function MonetizationService:_refresh(player: Player)
 		else
 			owned[passKey] = false
 		end
-		-- Mirror real ownership into the saved profile so perks gated on
-		-- profile.Data.GamePasses activate on join and after a mid-session buy.
 		if owned[passKey] then self:_persistPass(player, pass.DataKey) end
 	end
 	self._owns[player.UserId] = owned
@@ -116,9 +98,7 @@ function MonetizationService:_grantProduct(player: Player, key: string): boolean
 	local CurrencyService = self.CurrencyService or Loader.CurrencyService
 	if not CurrencyService then return false end
 	CurrencyService:Grant(player, "Currency", amount, "RobuxPack:" .. tostring(key))
-	-- Economy analytics: currency bought with Robux. Its own sku so the dashboard can
-	-- separate "earned the economy" from "bought past it" — the two must never be summed
-	-- into one income figure when tuning.
+	-- Its own sku so bought currency is never summed with earned currency when tuning.
 	local Analytics = Loader.AnalyticsService
 	if Analytics then
 		pcall(function() Analytics:LogCurrencySource(player, amount, "RobuxPack:" .. tostring(key)) end)
@@ -139,7 +119,6 @@ function MonetizationService:_processReceipt(receiptInfo: any)
 		if productIdToKey[pid] then granted = self:_grantProduct(player, productIdToKey[pid])
 		elseif productIdToItem[pid] then granted = self:_grantItem(player, productIdToItem[pid])
 		else
-			-- Progressive currency/XP boost tiers.
 			local BoostService = self.BoostService or Loader.BoostService
 			if BoostService and typeof(BoostService.GrantByProductId) == "function" then
 				granted = BoostService:GrantByProductId(player, pid)
@@ -151,9 +130,8 @@ function MonetizationService:_processReceipt(receiptInfo: any)
 	return Enum.ProductPurchaseDecision.NotProcessedYet
 end
 
--- Which dev product a PromptProduct payload means. Kind-tagged shapes are matched
--- first; a bare `key` is the fallback, because a kind-tagged payload can also carry a
--- `key` and would otherwise be misread as a consumable.
+-- Kind-tagged shapes are matched before a bare `key`, because a kind-tagged payload can also
+-- carry a `key` and would otherwise be misread as a consumable.
 function MonetizationService:_resolveProductId(data: any): number
 	if type(data) ~= "table" then return 0 end
 	if data.kind == "item" and data.id then
@@ -166,8 +144,6 @@ function MonetizationService:_resolveProductId(data: any): number
 	return 0
 end
 
--- DEV "fake purchase": grant a Robux product for free when it has no real
--- dev-product id yet. Mirrors the receipt grant routing in _processReceipt.
 function MonetizationService:_fakeGrant(player: Player, data: any): boolean
 	if type(data) ~= "table" then return false end
 	if data.kind == "item" and data.id then return self:_grantItem(player, data.id) end
@@ -175,15 +151,12 @@ function MonetizationService:_fakeGrant(player: Player, data: any): boolean
 	return false
 end
 
--- Progressive boost purchase: the product to prompt depends on the player's
--- CURRENT tier, so it can't go through the static _resolveProductId map.
+-- The product depends on the player's current tier, so it can't use _resolveProductId.
 function MonetizationService:_onPromptBoost(player: Player, boostName: string)
 	local BoostService = self.BoostService or Loader.BoostService
 	if not BoostService then notify(player, "Something went wrong.", "error"); return end
 	local tierIndex, tier = BoostService:GetNextTier(player, boostName)
 	if not tierIndex or not tier then notify(player, "Already maxed out!", "info"); return end
-	-- DEV: when FakePurchases is on, grant the next tier free even if it has a real
-	-- product id, so the whole upgrade loop is testable in Studio.
 	if FAKE_PURCHASES then
 		local applied = BoostService:ApplyTier(player, boostName, tierIndex)
 		if applied then
@@ -208,8 +181,6 @@ function MonetizationService:_onPromptProduct(player: Player, data: any)
 		local ok, err = pcall(function() MarketplaceService:PromptProductPurchase(player, productId) end)
 		if not ok then warn("[MonetizationService] product prompt failed: " .. tostring(err)) notify(player, "Something went wrong.", "error") end
 	elseif FAKE_PURCHASES then
-		-- No real product id yet → simulate a successful purchase so the whole shop
-		-- is exercisable before dev products are published.
 		local ok, granted = pcall(function() return self:_fakeGrant(player, data) end)
 		if ok and granted then
 			notify(player, "Purchased! (dev free)", "success")
@@ -225,9 +196,7 @@ function MonetizationService:_onPromptGamepass(player: Player, data: any)
 	local key = type(data) == "table" and data.key or nil
 	local pass = key and PremiumConfig.GamePasses[key]
 	local id = (pass and pass.Id) or 0
-	-- ⚠️ FakePurchases is checked BEFORE the id, not after: Studio cannot complete a
-	-- real Robux purchase, so checking the id first made the dev grant unreachable for
-	-- every pass that has one. FakePurchases is false in production.
+	-- Checked before the id because Studio cannot complete a real Robux purchase.
 	if FAKE_PURCHASES and key and pass then
 		local owned = self._owns[player.UserId]
 		if not owned then owned = {}; self._owns[player.UserId] = owned end

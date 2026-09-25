@@ -1,17 +1,4 @@
 --!strict
---[[
-	HUD currency counter.
-
-	Currencys.Bananas.Quantity <- player.PlayerData.Currency (NumberValue). Those HUD
-	frames keep their kit instance names until the Studio lane renames them; the value
-	behind them is Currency.
-
-	The label is a kit two-layer pair (shadow + front face), so every write goes through
-	UIKit.SetText — setting .Text directly leaves the old value stacked behind the new one.
-
-	Defensive throughout: every lookup is nil-guarded (warn + continue).
---]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -26,8 +13,7 @@ local player = Players.LocalPlayer
 
 local CurrencyController = {}
 
--- TEXT-only feedback (a size pop read badly): a gain flashes the label green, a spend
--- flashes it red, then it fades back. Throttled so a burst of changes reads as one flash.
+-- Throttled so a burst of changes reads as one flash.
 local POP_THROTTLE = 0.25
 local GAIN_COLOR = Color3.fromRGB(120, 255, 120)
 local SPEND_COLOR = Color3.fromRGB(255, 120, 110)
@@ -48,10 +34,8 @@ local function setupJuice(label: TextLabel)
 	baseTextColor = front and front.TextColor3 or nil
 end
 
--- First time this SESSION the balance crosses a round number going up: confetti + toast
--- + jingle. Thresholds at or below the join balance are marked done at bind so returning
--- players aren't congratulated for what they already had; only the HIGHEST newly-crossed
--- milestone celebrates when several land at once.
+-- Per session. Thresholds already met at join are seeded as done so returning players aren't
+-- congratulated for what they already had.
 local MILESTONES = { 1e3, 5e3, 15e3, 40e3, 100e3 }
 local milestoneDone: { [number]: boolean } = {}
 
@@ -114,17 +98,13 @@ function CurrencyController:Start()
 		return
 	end
 
+	-- The kit's "Bananas" frame names stay until the Studio lane renames them.
 	local currencyLabel = UIKit.ResolveLabel(hud, { "Currencys", "Bananas", "Quantity" })
 	if not currencyLabel then
 		warn("[CurrencyController] Currencys.Bananas.Quantity label not found")
 	end
 
-	--[[
-		The kit authors this icon at a fixed 90x90 OFFSET while everything else in the
-		block is scale-sized under a UIAspectRatioConstraint, so it kept its 90 pixels
-		while the pill around it shrank with the viewport. Re-size it in scale off the
-		row's HEIGHT with an aspect constraint so it stays square at any resolution.
-	]]
+	-- The kit authors this icon at a fixed pixel size inside a scale-sized pill, so it overflowed on small viewports.
 	local currencyIcon = UIKit.Resolve(hud, { "Currencys", "Bananas", "Icon" })
 	if currencyIcon and currencyIcon:IsA("ImageLabel") then
 		currencyIcon.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -139,8 +119,6 @@ function CurrencyController:Start()
 		juiceIcon = currencyIcon
 	end
 
-	-- Event-driven and never gives up: a slow profile load binds late instead of leaving
-	-- the counter blank all session.
 	local playerData = ClientReady.GetPlayerData() :: Instance?
 	if not playerData then
 		return
@@ -156,16 +134,13 @@ function CurrencyController:Start()
 	local lastValue = currencyValue.Value
 	seedMilestones(lastValue)
 
-	--[[
-		A gain COUNTS UP to its new value over ROLL_TIME instead of snapping. Spending
-		still snaps: a price must read as paid the instant you press the button, and
-		watching your balance drain slowly after a purchase is the wrong feeling.
-	]]
+	-- Gains count up; spends snap so a price reads as paid the instant you press the button.
 	local ROLL_TIME = 0.75
 	local displayed = lastValue
 	local rollFrom, rollTo, rollStart = lastValue, lastValue, 0
 	local rollConn: RBXScriptConnection? = nil
 
+	-- Always through UIKit.SetText: the label is a shadow + face pair, and .Text alone leaves the old value behind.
 	local function draw(value: number)
 		UIKit.SetText(currencyLabel, Format.Short(math.floor(value + 0.5)))
 	end

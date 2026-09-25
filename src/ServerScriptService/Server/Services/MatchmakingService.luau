@@ -90,8 +90,6 @@ local function broadcast()
 	end
 end
 
--- Both countdowns are restarted from scratch whenever the queue's shape changes, so a player
--- joining at the last second cannot inherit a nearly-expired fill window.
 local function refreshTimers()
 	local size = #queued
 	if size >= RoundConfig.Party.MinPlayers then

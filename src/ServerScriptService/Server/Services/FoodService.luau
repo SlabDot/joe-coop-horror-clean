@@ -1,7 +1,4 @@
 --!strict
--- Food the players find in the house. Any authored Model named after a `Found` recipe is a
--- pickup and a round arms a random subset of them; on top of that, meals from
--- ReplicatedStorage.Assets.Food are spawned on random JoeFoodSpawn points.
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")

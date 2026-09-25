@@ -1,18 +1,4 @@
 --!strict
---[[
-	Counts how many of each player's Roblox friends are currently in the same
-	server and exposes a stacking earnings multiplier (+5% per friend present).
-
-	Pushes FriendBoostUpdate { FriendCount = n } to each player on join / friend
-	change, and answers the RequestFriendBoostData pull endpoint (the client
-	controller fires it once its OnClientEvent listener is connected, which
-	closes the load-order race where a PlayerAdded push could arrive first).
-
-	PUBLIC API (Loader.FriendBoostService):
-		:GetMultiplier(player)  -> number   (1 + 0.05 * friendsInServer)
-		:GetFriendCount(player) -> number
-		:RecalculateAll()       -> ()
---]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,7 +16,6 @@ local BOOST_PER_FRIEND = 0.05
 
 local FriendBoostService = {}
 
--- [player] = friendCount
 local friendCounts: { [Player]: number } = {}
 
 local function pushTo(player: Player)
@@ -71,14 +56,8 @@ function FriendBoostService:Init()
 end
 
 function FriendBoostService:Start()
-	-- Pull endpoint: client asks once its listener is up. Wait for DataLoaded so
-	-- a fast-clicking fresh joiner still gets a consistent push.
-	-- ⚠ RATE LIMITED, and this one matters more than most: RecalculateAll is an
-	-- O(players²) sweep of IsFriendsWith WEB CALLS over everyone in the server, and
-	-- each packet also spawns a thread that can sit in the 30s wait below. Unguarded,
-	-- one modified client holding this endpoint down trips the engine-wide friends-API
-	-- throttle and silently zeroes EVERY player's friend boost. A real client fires it
-	-- once, when its listener comes up. See ServerScriptService.Modules.PacketGuard.
+	-- Heavily rate limited: each request is an O(players²) sweep of IsFriendsWith web calls, and
+	-- spamming it would trip the friends-API throttle and zero every player's boost.
 	PacketGuard.connect(RequestFriendBoostData, "RequestFriendBoostData", 10, function(player)
 		task.spawn(function()
 			local t = 0

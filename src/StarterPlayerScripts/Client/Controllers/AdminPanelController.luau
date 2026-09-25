@@ -1,17 +1,4 @@
 --!strict
---[[
-	A built-from-code admin/test panel. Each button just fires a command string
-	over the AdminCommand packet — the server CommandService re-validates admin
-	rights (GameConfig.Admins / Studio) and executes, so this UI adds no new
-	trust surface. Mirrors the same admin gate client-side only to decide whether
-	to SHOW the panel.
-
-	Toggle: the on-screen "🛠 ADMIN" button, or the RightShift key.
-
-	Commands used (defined in CommandService): /currency, /skipdaily, /resetdaily,
-	/resettutorial, /results, /spectate, /hide, /reset.
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -27,9 +14,7 @@ local player = Players.LocalPlayer
 
 local AdminPanelController = {}
 
--- Admin gate, mirroring CommandService.isAdmin. Decides only whether to SHOW the panel/button. A client can lie about this — it
--- buys nothing, because CommandService.isAdmin re-checks every command server-side.
--- Keep the two in sync: Studio while AllowInStudio, otherwise listed UserIds/Names only.
+-- Only decides whether to SHOW the panel; CommandService.isAdmin re-checks every command. Keep the two in sync.
 local function isAdmin(): boolean
 	local admins = GameConfig.Admins or {}
 	if RunService:IsStudio() and admins.AllowInStudio then return true end
@@ -46,7 +31,6 @@ local function run(cmd: string)
 	pcall(function() AdminCommandPacket:Fire({ text = cmd }) end)
 end
 
--- { kind="header", text } OR { kind="cmd", text, cmd, color, confirm? }
 local GREEN = Color3.fromRGB(56, 168, 86)
 local PURPLE = Color3.fromRGB(135, 86, 220)
 local ORANGE = Color3.fromRGB(220, 140, 40)
@@ -205,7 +189,6 @@ local function build(playerGui: Instance)
 	end
 	toggle.Activated:Connect(function() setOpen(not frame.Visible) end)
 
-	-- RightShift toggles too (ignored while typing in a text box).
 	UserInputService.InputBegan:Connect(function(input, gpe)
 		if gpe then return end
 		if input.KeyCode == Enum.KeyCode.RightShift then

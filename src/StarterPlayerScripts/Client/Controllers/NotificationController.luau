@@ -1,44 +1,7 @@
 --!strict
---[[
-	NotificationController (client) — ported onto the ModuleLoader framework (NOT Knit).
-	Listens on the Notify packet (server -> client { text, kind? }) and shows a
-	transient toast under the HUD ScreenGui.
-
-	THE TOAST IS A CLONE OF AN AUTHORED HUD TEMPLATE.
-	This used to build its own label: a grey `GothamBold` pill at TextSize 15 with a
-	black UIStroke, invented here and matching nothing else in the game. Every message
-	the server sends — "Joe is heading your way", "Not enough materials", a quest
-	payout — came out looking like debug output pasted over the HUD, which is
-	what the 2026-08-28 playtest meant by the notification UI being ugly.
-
-	`HUD.Toast` is that template: a purpose-built notification plate authored in the
-	same language as `HUD.OfflineText` (feathered dark band, two-layer FredokaOne
-	label with the face drawn 0.05 higher) but shaped for arbitrary server text rather
-	than one fixed sentence. Nothing about its look lives here: restyle it in Studio
-	and every toast in the game follows, exactly like the panels do.
-
-	`HUD.OfflineText` is kept as the SECOND choice, so a place that has not picked up
-	the Toast template yet still gets the game's look rather than the code fallback.
-
-	⚠️ WHY TOAST HAS NO UIAspectRatioConstraint AND OfflineText DOES. OfflineText is
-	locked to ratio 10.68, which is right for its one authored sentence and wrong for
-	a toast: the constraint drives height from width, so re-basing the clone into the
-	toast container makes short and long messages come out at different heights and
-	the stack goes ragged. Do not add one to Toast.
-
-	A PRISTINE clone is cached at first use, NOT the live instance. That matters most
-	for the OfflineText fallback, which is real HUD art whose position and visibility
-	other systems drive (the tutorial nudges it down a step; its own controller
-	shows/hides it on the offline payout) — cloning it later would bake whatever state
-	it happened to be in into every toast.
-
-	If the banner is missing the code fallback below still runs, but it is now built
-	from the same tokens as the rest of the game's text (see Shared/Util/WorldLabel)
-	rather than from a fourth invented style.
-
-	`kind` ("info" | "error" | "success" | ...) selects the SOUND and nothing else -
-	see the note on FALLBACK_TEXT_COLOR below. The toast never recolours itself.
---]]
+-- Toasts are clones of the authored HUD.Toast template (HUD.OfflineText as a fallback), so restyling the
+-- template in Studio restyles every notification. Toast must not get a UIAspectRatioConstraint: it would
+-- drive height from width and make short and long messages stack at different heights.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -46,9 +9,6 @@ local TweenService = game:GetService("TweenService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
--- Not for world text here — this is a screen toast — but WorldLabel is where the
--- game's text tokens (face, ink, accent) now live, and the code fallback below must
--- not invent its own set.
 local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
 
 require(ReplicatedStorage.Shared.PacketSync)
@@ -56,52 +16,19 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 
 local player = Players.LocalPlayer
 
---[[
-	NO PER-KIND TINT.
-
-	`kind` used to recolour the toast text: white for info, red for error, a bright
-	green for success/purchase. That green is the reason this looked wrong against the
-	banner - the authored art already has its own colour scheme, and painting the text
-	over it made every "success" toast clash with the plate it was sitting on.
-
-	`kind` now decides ONE thing: which sound plays. The toast always looks exactly
-	like HUD.OfflineText, because it IS HUD.OfflineText. If a kind ever needs to read
-	differently, author a second banner rather than tinting this one.
-
-	Kept for the code fallback only, where there is no authored colour to respect.
-]]
+-- `kind` only picks the sound. Tinting the text clashed with the authored plate, so the colour is used
+-- by the code fallback alone.
 local FALLBACK_TEXT_COLOR = Color3.fromRGB(255, 255, 255)
 
--- The dedicated top layer toasts are drawn on. See _ensureContainer.
 local LAYER_NAME = "Notifications"
 local DISPLAY_ORDER = 5000
 
---[[
-	HOW MANY TOASTS MAY BE ON SCREEN, AND FOR HOW LONG.
-
-	The 2026-09-05 playtest: a burst of server messages (a quest completing while a
-	craft finishes and a purchase lands) left 5-10 plates stacked down the middle of
-	the screen for seconds at a time, which is not a notification any more, it is an
-	obstruction. Two knobs fix it:
-
-	  * HOLD_SECONDS - how long a toast sits at full opacity before it fades. Was 3.
-	  * MAX_VISIBLE  - the stack is a QUEUE, not a pile. Showing an 4th toast retires
-	    the oldest one early (it fades out normally, so it never pops) so the player
-	    is only ever reading the three most recent things the game said.
-
-	Countdown toasts are PINNED: they own their own lifetime and are never
-	retired early by an unrelated notification, though they still count toward the cap
-	so the stack can't grow past three either way.
-]]
+-- The stack is a queue: a toast past MAX_VISIBLE retires the oldest unpinned one through its normal fade.
 local HOLD_SECONDS = 1.8
 local MAX_VISIBLE = 3
 
 local NotificationController = {}
 
--- Build (once) a vertically-stacked container for toasts under the HUD.
--- `bottom` = anchor near the bottom of the screen (used for blocked-action warnings);
--- otherwise the default top-centre stack — but sitting a bit LOWER than before so
--- it no longer overshadows the top HUD (cash / level bar).
 function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 	self._containers = self._containers or {}
 	local key = bottom and "bottom" or "top"
@@ -113,20 +40,8 @@ function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 	local playerGui = player:WaitForChild("PlayerGui", 30) :: Instance?
 	if not playerGui then return nil end
 
-	--[[
-		TOASTS GET THEIR OWN ScreenGui, ABOVE EVERYTHING.
-
-		They used to live inside the HUD ScreenGui. ZIndex cannot save you there:
-		ordering between two ScreenGuis is decided by DisplayOrder, and only WITHIN one
-		does ZIndex apply. A panel that is its own ScreenGui sits at a higher
-		DisplayOrder, so a toast fired while one was open —
-		"Not enough cash!", "Coming soon!", a purchase confirmation, i.e. exactly the
-		moments a shop IS open — was painted over no matter how high its ZIndex went.
-
-		DISPLAY_ORDER is deliberately far above anything the kit authors. A notification
-		is the one thing that must never be occluded; it is the game answering something
-		the player just did.
-	]]
+	-- Toasts get their own ScreenGui far above everything: ZIndex cannot lift them over a panel that is its
+	-- own ScreenGui with a higher DisplayOrder, and toasts fire exactly while shops are open.
 	local layer = playerGui:FindFirstChild(LAYER_NAME)
 	if not (layer and layer:IsA("ScreenGui")) then
 		local gui = Instance.new("ScreenGui")
@@ -135,8 +50,6 @@ function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 		gui.IgnoreGuiInset = true
 		gui.ResetOnSpawn = false
 		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-		-- Never eat input: a toast is read, not clicked, and it sits over the shop the
-		-- player is still using.
 		gui.Enabled = true
 		layer = gui
 		gui.Parent = playerGui
@@ -155,15 +68,13 @@ function NotificationController:_ensureContainer(bottom: boolean?): Frame?
 	container.BackgroundTransparency = 1
 	container.Size = UDim2.fromScale(0.5, 0.35)
 	container.ZIndex = 50
-	-- Not Active: this sits over whatever panel is open, and a transparent frame that
-	-- swallowed clicks would make the shop under it unusable while a toast was up.
+	-- Not Active: an input-swallowing frame over an open shop would make the shop unusable.
 	container.Active = false
 	if bottom then
-		-- Just above the bottom edge (clears the hotbar / action buttons).
 		container.AnchorPoint = Vector2.new(0.5, 1)
 		container.Position = UDim2.fromScale(0.5, 0.86)
 	else
-		-- Lower than the old 0.08 so it doesn't cover the top HUD.
+		-- Low enough to clear the top HUD bar.
 		container.AnchorPoint = Vector2.new(0.5, 0)
 		container.Position = UDim2.fromScale(0.5, 0.2)
 	end
@@ -185,8 +96,6 @@ function NotificationController:Show(text: string, kind: string?, bottom: boolea
 	local container = self:_ensureContainer(bottom)
 	if not container then return end
 
-	-- optional sound feedback through SFXController (nil-guarded). Maps the toast
-	-- kind to one of our real SoundEffects: ErrorSound / Success / Notification.
 	local SFXController = Loader.SFXController
 	if SFXController and typeof(SFXController.Play) == "function" then
 		local soundKey
@@ -207,29 +116,12 @@ function NotificationController:Show(text: string, kind: string?, bottom: boolea
 	end)
 end
 
--- ── The authored template ──
-
--- In preference order. The first one present in the HUD wins.
 local TEMPLATE_NAMES = { "Toast", "OfflineText" }
 local pristine: GuiObject? = nil
 local warnedMissing = false
 
---[[
-	A pristine copy of the first authored template found, taken ONCE.
-
-	Deliberately not re-read per toast: the live banner is driven by other systems
-	(TutorialController nudges its Position for a step and restores it after; its own
-	controller toggles Visible on the offline payout), so a late clone would inherit
-	whatever state it happened to be in. Taken at first use rather than at Start, so
-	the HUD has had time to replicate.
-
-	⚠️ A MISS IS NOT CACHED. Toasts fire early — a join notification can easily beat
-	the HUD into the tree — and latching "not found" on the first attempt would drop
-	the whole game onto the fallback style for the rest of the session over a few
-	milliseconds of timing. Only a HIT is remembered; a miss just retries next toast,
-	and the warning is printed once so a genuinely missing banner is still visible in
-	the log without spamming it.
-]]
+-- A pristine copy is cached on first hit because other systems move and hide the live banner. A miss is
+-- not cached: early toasts can beat the HUD into the tree.
 local function template(): GuiObject?
 	if pristine then return pristine end
 
@@ -256,9 +148,7 @@ local function template(): GuiObject?
 	return nil
 end
 
--- Every transparency-ish property on a subtree, with its AUTHORED value. A fade has
--- to return to these rather than to 0: the banner's layers are authored at different
--- transparencies, and fading them all to 0 would flatten its design.
+-- Fades return to each layer's authored transparency, not 0, so the banner's design survives a fade.
 type Fade = { inst: Instance, prop: string, value: number }
 
 local function collectFades(root: Instance): { Fade }
@@ -285,8 +175,7 @@ local function collectFades(root: Instance): { Fade }
 	return out
 end
 
--- `alpha` 0 = fully authored, 1 = fully invisible. Every property is driven from its
--- OWN authored value toward 1, so the design holds together mid-fade.
+-- `alpha` 0 = fully authored, 1 = fully invisible.
 local function applyFade(fades: { Fade }, alpha: number, seconds: number?)
 	local info = TweenInfo.new(seconds or 0.25)
 	for _, f in ipairs(fades) do
@@ -299,29 +188,14 @@ local function applyFade(fades: { Fade }, alpha: number, seconds: number?)
 	end
 end
 
--- The text label inside a cloned banner. Kit labels are two-layer pairs, so this is
--- the OUTER one -- UIKit.SetText writes it and its face together.
+-- The OUTER label of the kit's shadow + face pair; UIKit.SetText writes both.
 local function bannerLabel(root: GuiObject): TextLabel?
 	if root:IsA("TextLabel") then return root end
 	return root:FindFirstChildWhichIsA("TextLabel", true)
 end
 
---[[
-	Write a toast's text, honouring rich-text markup.
-
-	Callers that mark up their copy (the tutorial colours the noun to find and the
-	button to press) hand us a string with <font> tags in it. UIKit.SetText alone would
-	print those tags literally, because the authored labels are not RichText.
-
-	The two layers are NOT written the same way. A kit label is a dark outer label with
-	the coloured face parented inside it, and the outer one exists only to be an offset
-	shadow: giving it the tags too would paint the shadow gold and the outline would
-	disappear. So the FACE gets the marked-up string and the SHADOW gets the same
-	sentence with its tags stripped, which is exactly the silhouette it is meant to be.
-
-	Plain text takes the ordinary path (RichText off), so a server message that happens
-	to contain a "<" is never reinterpreted as markup.
-]]
+-- Marked-up text goes to the face; the shadow gets the same sentence stripped of tags, or it would be
+-- painted in the markup colour. Plain text keeps RichText off so a stray "<" is never read as markup.
 local function setToastText(label: TextLabel?, text: string)
 	if not label then return end
 	text = tostring(text)
@@ -343,17 +217,13 @@ local function setToastText(label: TextLabel?, text: string)
 			child.Text = text
 		end
 	end
-	-- A lone label (the code fallback has no face layer) has to carry the colour itself.
+	-- The code fallback has no face layer, so its lone label carries the markup itself.
 	if not label:FindFirstChildWhichIsA("TextLabel", true) then
 		label.Text = text
 	end
 end
 
--- ── Toast construction ──
-
--- Arrival is a pop with a little overshoot (Back/Out, the kit's entrance ease
--- everywhere else); departure is a quiet shrink on Quad/In, matched to the 0.4s fade
--- so the two finish together.
+-- Back/Out pop in; Quad/In shrink out, timed to finish with the 0.4s fade.
 local TOAST_IN_SCALE = 0.82
 local TOAST_OUT_SCALE = 0.92
 local TOAST_IN_EASE = TweenInfo.new(0.30, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
@@ -368,17 +238,7 @@ export type Toast = {
 	done: boolean?,
 }
 
---[[
-	Register a new toast on its container's stack and retire whatever no longer fits.
-
-	Dead entries (already faded and destroyed) are dropped on the way through, so the
-	list only ever holds what is actually on screen. Overflow is retired OLDEST-FIRST
-	and through the normal fade, so the stack visibly rolls rather than blinking.
-
-	A pinned toast (a countdown) is skipped when choosing what to retire, but it still
-	occupies a slot: if the cap is entirely pinned there is simply nothing to retire
-	and the newest toast rides along until the countdown ends on its own.
-]]
+-- Pinned toasts are never retired early but still take a slot, so the stack never grows past the cap.
 function NotificationController:_track(key: string, toast: Toast)
 	self._live = self._live or {}
 	local list = self._live[key]
@@ -409,10 +269,6 @@ function NotificationController:_track(key: string, toast: Toast)
 	end
 end
 
---[[
-	Build one toast and fade it in. Shared by Show and ShowCountdown, so every toast
-	in the game looks identical wherever it came from.
-]]
 function NotificationController:_makeToast(container: Frame, text: string, kind: string?, pinned: boolean?): Toast
 	local root: GuiObject
 	local label: TextLabel?
@@ -422,50 +278,26 @@ function NotificationController:_makeToast(container: Frame, text: string, kind:
 		root = proto:Clone()
 		root.Name = "Toast"
 		root.Visible = true
-		-- ZIndex is left exactly as authored. The template stacks its own layers
-		-- (backdrop under label under face), and overwriting the root here would put
-		-- it below children it is supposed to sit with. The container's own ZIndex is
-		-- what lifts the whole stack above the rest of the HUD.
-		--[[
-			SIZE, TRANSLATED INTO THE CONTAINER'S SPACE.
-
-			The banner is authored in SCALE against the whole HUD, and the toast
-			container is a fraction of the screen (0.5 x 0.35). Dropping the clone in
-			as-authored would therefore render it at half its intended width. Dividing
-			by the container's own scale reproduces its real on-screen size, whatever
-			that container is later resized to.
-		]]
+		-- ZIndex stays as authored. The template is sized in scale against the whole HUD, so divide by the
+		-- container's scale to keep its real on-screen size.
 		local cs = container.Size
 		local sx = (cs.X.Scale > 0) and (root.Size.X.Scale / cs.X.Scale) or root.Size.X.Scale
 		local sy = (cs.Y.Scale > 0) and (root.Size.Y.Scale / cs.Y.Scale) or root.Size.Y.Scale
 		root.Size = UDim2.new(sx, root.Size.X.Offset, sy, root.Size.Y.Offset)
-		-- The UIListLayout owns placement; anything authored here fights it.
 		root.AnchorPoint = Vector2.new(0.5, 0)
 		root.Position = UDim2.fromScale(0.5, 0)
 
 		label = bannerLabel(root)
 		if label then
-			--[[
-				A toast carries arbitrary server text and the banner is authored around
-				one fixed sentence, so the text has to scale to the plate rather than run
-				off it. A very long message just renders small — the tradeoff of reusing
-				a fixed-width banner.
-
-				BOTH LAYERS. A kit label is a pair (dark shadow + light face on top), and
-				setting TextScaled on the outer one alone leaves the face at its authored
-				TextSize: the shadow shrinks to fit while the face overflows, which reads
-				as two different strings printed over each other.
-			]]
+			-- Arbitrary text has to scale to the plate, on BOTH layers, or the face overflows its shadow.
 			label.TextScaled = true
 			for _, child in ipairs(label:GetDescendants()) do
 				if child:IsA("TextLabel") then child.TextScaled = true end
 			end
-			-- Text only. The banner's colours are authored and stay authored.
 			setToastText(label, tostring(text))
 		end
 	else
-		-- FALLBACK: no authored banner. Built from the game's own text tokens rather
-		-- than a bespoke look, so it is merely plainer than the banner, not foreign.
+		-- No authored banner yet: a plain plate built from the game's WorldLabel text tokens.
 		local plate = Instance.new("Frame")
 		plate.Name = "Toast"
 		plate.AutomaticSize = Enum.AutomaticSize.X
@@ -514,18 +346,11 @@ function NotificationController:_makeToast(container: Frame, text: string, kind:
 
 	root.Parent = container
 
-	-- Fade in: snap to invisible, then tween back to the authored look.
 	local fades = collectFades(root)
 	applyFade(fades, 1)
 	applyFade(fades, 0, 0.25)
 
-	-- ...and a pop on top of the fade. A toast that only fades has no arrival: it is
-	-- simply there one moment having not been there the moment before, and a player
-	-- mid-action never catches the change. The scale is what the eye actually notices.
-	--
-	-- SCALE, not position: toasts are stacked by a UIListLayout, which rewrites their
-	-- Position every frame — a slide-in would animate nothing and fight the layout
-	-- while doing it. UIScale is the one transform a layout leaves alone.
+	-- UIScale, not Position: the UIListLayout rewrites Position every frame.
 	local scale = Instance.new("UIScale")
 	scale.Name = "ToastScale"
 	scale.Scale = TOAST_IN_SCALE
@@ -538,15 +363,10 @@ function NotificationController:_makeToast(container: Frame, text: string, kind:
 end
 
 function NotificationController:_fadeOutToast(toast: Toast)
-	-- Guarded: a toast retired early by the MAX_VISIBLE cap still has its own
-	-- HOLD_SECONDS timer in flight, and re-entering here would start a second fade
-	-- and a second destroy on something already on its way out.
+	-- An early-retired toast still has its HOLD_SECONDS timer in flight.
 	if toast.done or not toast.root.Parent then return end
 	toast.done = true
 	applyFade(toast.fades, 1, 0.4)
-	-- Shrink slightly as it goes, so the toast reads as receding rather than as the
-	-- screen forgetting it. Not to 0 — it is already fading, and a simultaneous
-	-- collapse to nothing looks like a glitch.
 	if toast.scale then
 		TweenService:Create(toast.scale, TOAST_OUT_EASE, { Scale = TOAST_OUT_SCALE }):Play()
 	end
@@ -555,10 +375,7 @@ function NotificationController:_fadeOutToast(toast: Toast)
 	end)
 end
 
--- Countdown toast: same look and stack as a normal toast, but it lives
--- `duration` secs and rewrites itself with the remaining time (via `format`,
--- called with whole seconds left) — for timed events instead of bespoke UI.
--- Plays NO automatic sound; the caller owns its own fanfare.
+-- `format` gets whole seconds left. No sound: the caller owns its own fanfare.
 function NotificationController:ShowCountdown(format: (number) -> string, kind: string?, duration: number)
 	local container = self:_ensureContainer(false)
 	if not container then return end
@@ -569,8 +386,6 @@ function NotificationController:ShowCountdown(format: (number) -> string, kind: 
 		while toast.root.Parent do
 			local remain = math.ceil(endsAt - os.clock())
 			if remain <= 0 then break end
-			-- Through UIKit so BOTH layers of a kit label are rewritten; setting .Text
-			-- on the outer one alone leaves the face reading the previous second.
 			setToastText(toast.label, format(remain))
 			task.wait(0.25)
 		end
@@ -578,8 +393,7 @@ function NotificationController:ShowCountdown(format: (number) -> string, kind: 
 	end)
 end
 
--- Bottom-of-screen variant (blocked-action warnings etc.). Debounced so repeated
--- clicks on the same blocked target don't stack duplicate popups.
+-- Debounced so repeated clicks on the same blocked target don't stack duplicates.
 function NotificationController:ShowBottom(text: string, kind: string?)
 	local now = os.clock()
 	if self._lastBottom == text and now - (self._lastBottomAt or 0) < 1.5 then
@@ -590,40 +404,20 @@ function NotificationController:ShowBottom(text: string, kind: string?)
 	self:Show(text, kind, true)
 end
 
---[[
-	A toast that stays up until the caller takes it down.
-
-	This exists so features with something to SAY — the tutorial, chiefly — say it in
-	the same plate as everything else instead of building a second notification UI of
-	their own. Before this, the tutorial drew a hand-built ink card with its own
-	corners, stroke, padding and progress pips: a whole second notification style,
-	visible only during the one minute a new player is least able to absorb a second
-	style. Now it is a toast that happens not to expire.
-
-	PINNED, so the MAX_VISIBLE cap never retires it: an instruction the player has not
-	carried out yet must not be pushed off screen by a cash notification. It still
-	occupies one of the three slots, so the stack cannot grow past the cap either way.
-
-	No sound. A persistent toast is rewritten every time the caller changes its mind,
-	and dinging on each rewrite turns a six-step walkthrough into six chimes.
-
-	Returns nil only if the PlayerGui never arrived; callers should treat that as
-	"no prompt shown" and carry on.
-]]
+-- Stays up until HidePersistent. Pinned, and silent because callers rewrite it often. Returns nil if the
+-- PlayerGui never arrived.
 function NotificationController:ShowPersistent(text: string, kind: string?, bottom: boolean?): Toast?
 	local container = self:_ensureContainer(bottom)
 	if not container then return nil end
 	return self:_makeToast(container, text, kind, true)
 end
 
--- Rewrite a persistent toast in place. Silently does nothing once it has been hidden,
--- so a caller does not have to track its lifetime.
+-- A no-op once hidden, so callers don't have to track its lifetime.
 function NotificationController:UpdatePersistent(toast: Toast?, text: string)
 	if not (toast and toast.root.Parent) then return end
 	setToastText(toast.label, text)
 end
 
--- Take a persistent toast down through the normal fade.
 function NotificationController:HidePersistent(toast: Toast?)
 	if not toast then return end
 	self:_fadeOutToast(toast)

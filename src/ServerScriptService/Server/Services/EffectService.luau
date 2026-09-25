@@ -1,22 +1,4 @@
 --!strict
---[[
-	EffectService (server) — the server half of the VFX/SFX system.
-	The client EffectController owns the actual rendering (sound / particle
-	burst / confetti / camera shake) and reads ReplicatedStorage.Shared.
-	EffectRegistry to know WHAT to play. This service is the server-side
-	trigger: it fires the "PlayEffect" packet with an effect id + world
-	position so the client(s) render it.
-
-	This mirrors how a one-shot client effect is driven (server fires a
-	packet, the client controller renders) — just generalised over the whole
-	EffectRegistry instead of one bespoke packet per effect.
-
-	PUBLIC API (Loader.EffectService):
-		:PlayAt(effectId, where)          -> broadcast to ALL clients
-		:PlayFor(player, effectId, where) -> just that player
-
-	`where` may be a Vector3, CFrame, BasePart or Model (pivot is used).
---]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -44,7 +26,6 @@ local function resolvePosition(where: any): Vector3?
 	return nil
 end
 
--- Fire a one-shot effect at a world location for EVERY client to render.
 function EffectService:PlayAt(effectId: string, where: any?)
 	if type(effectId) ~= "string" then return end
 	if not EffectRegistry.Effects[effectId] then
@@ -55,7 +36,6 @@ function EffectService:PlayAt(effectId: string, where: any?)
 	pcall(function() PlayEffectPacket:Fire(payload) end)
 end
 
--- Fire a one-shot effect for a SINGLE player (e.g. private economy/UI feedback).
 function EffectService:PlayFor(player: Player, effectId: string, where: any?)
 	if not player or type(effectId) ~= "string" then return end
 	if not EffectRegistry.Effects[effectId] then return end

@@ -1,18 +1,4 @@
 --!strict
---[[
-	FriendBoostController (client) — ModuleLoader framework (NOT Knit).
-	Wires the "invite friends" button to SocialService:PromptGameInvite and
-	displays the current friends-in-server boost.
-
-	THE HUD SHIPS ONE WIDGET FOR BOTH: HUD.FriendBoost.FriendBoost is an ImageButton
-	whose only child is the "Boost" label. So the invite prompt and the boost readout
-	are the SAME instance — press it to invite, read it to see what your friends are
-	worth.
-
-	The label is a two-layer pair like everything else in this kit — written through
-	UIKit.SetText, never `.Text` (which leaves the old string stacked behind).
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService     = game:GetService("SocialService")
 local Players           = game:GetService("Players")
@@ -24,9 +10,8 @@ local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 local FriendBoostController = {}
 
 local player = Players.LocalPlayer
--- Mirrors FriendBoostService.BOOST_PER_FRIEND (0.05). The server owns the actual
--- multiplier; this is display only, so keep the two in step by hand.
-local BOOST_PER_FRIEND = 5 -- percent
+-- Percent, display only; keep in step with FriendBoostService.BOOST_PER_FRIEND by hand.
+local BOOST_PER_FRIEND = 5
 
 local boostLabel: Instance? = nil
 
@@ -43,9 +28,7 @@ function FriendBoostController:Start()
 	local hud = playerGui:WaitForChild("HUD", 15)
 	if not hud then return end
 
-	-- HUD.FriendBoost.FriendBoost — one ImageButton that is both the invite prompt
-	-- and the boost readout. ButtonInvite is accepted as a fallback for any layout
-	-- that still authors a separate invite button.
+	-- One ImageButton is both the invite prompt and the boost readout.
 	local frame = hud:FindFirstChild("FriendBoost")
 	local inviteButton = (frame and frame:FindFirstChildWhichIsA("GuiButton"))
 		or hud:FindFirstChild("ButtonInvite", true)
@@ -62,13 +45,11 @@ function FriendBoostController:Start()
 		warn("[FriendBoostController] no invite button under HUD.FriendBoost; invite prompt unbound")
 	end
 
-	-- The boost readout: the "Boost" label on that same widget.
 	local labelRoot = frame or inviteButton
 	boostLabel = labelRoot and (labelRoot:FindFirstChild("Boost", true)
 		or labelRoot:FindFirstChildWhichIsA("TextLabel", true))
 	updateDisplay(0)
 
-	-- Guarded packet wiring (not registered — degrade gracefully).
 	local ok, updatePacket = pcall(function() return Packet("FriendBoostUpdate") end)
 	if ok and updatePacket then
 		updatePacket.OnClientEvent:Connect(function(data)

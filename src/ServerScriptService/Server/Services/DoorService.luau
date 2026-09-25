@@ -46,7 +46,6 @@ function DoorService:IsLocked(door: Instance): boolean
 	return door:GetAttribute(LOCKED_ATTRIBUTE) == true
 end
 
--- What a player is told when they try the handle.
 function DoorService:LockedHint(door: Instance): string
 	local key = door:GetAttribute(KEY_ATTRIBUTE)
 	if type(key) == "string" and key ~= "" then

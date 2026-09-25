@@ -1,8 +1,5 @@
 --!strict
 --!optimize 2
-
--- // Roblox Services
-
 local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -11,46 +8,13 @@ local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
--- // Imports
-
 local Config = require(ReplicatedStorage.SharedModules.InteractionConfig)
 local ThrowPhysics = require(ReplicatedStorage.SharedModules.ThrowPhysics)
 local InteractionGeometry = require(ReplicatedStorage.SharedModules.InteractionGeometry)
 local Awareness = require(script.Parent.JoeAI.Awareness)
+local CarryRecord = require(script.Parent.CarryRecord)
 
--- // Types
-
-type PartState = {
-	part: BasePart,
-	anchored: boolean,
-	collide: boolean,
-	touch: boolean,
-	query: boolean,
-	massless: boolean,
-	group: string,
-}
-type CarryRecord = {
-	model: Model,
-	root: BasePart,
-	parts: { PartState },
-	prompt: ProximityPrompt,
-	homeParent: Instance,
-	homePivot: CFrame,
-	boundsToPivot: CFrame,
-	rotation: CFrame,
-	size: Vector3,
-	weight: number,
-	noise: number,
-	owner: Player?,
-	tool: Tool?,
-	toolConnection: RBXScriptConnection?,
-	impacts: { RBXScriptConnection },
-	revision: number,
-	availableAt: number,
-	returnAt: number?,
-}
-
--- // Variables
+type CarryRecord = CarryRecord.CarryRecord
 
 local records: { [Model]: CarryRecord } = {}
 local held: { [Player]: CarryRecord } = {}
@@ -60,11 +24,7 @@ local mainRemote: RemoteEvent
 local storage: Folder
 local started = false
 
--- // Main
-
 local WorldInteractions = {}
-
--- // Local Methods
 
 local function feedback(player: Player, message: string)
 	mainRemote:FireClient(player, "world/feedback", message)
@@ -155,43 +115,11 @@ local function returnHome(record: CarryRecord)
 		state.part.CollisionGroup = state.group
 	end
 	record.model:PivotTo(record.homePivot)
-	record.model.Parent = record.homeParent:IsDescendantOf(Workspace) and record.homeParent or Workspace
+	record.model.Parent = CarryRecord.WorldParent(record)
 	for _, state in record.parts do
 		state.part.Anchored = state.anchored
 	end
 	record.prompt.Enabled = true
-end
-
-local function makeTool(record: CarryRecord): Tool
-	local tool = Instance.new("Tool")
-	tool.Name = record.prompt.ObjectText
-	tool.CanBeDropped = false
-	tool:SetAttribute("WorldCarry", true)
-	tool:SetAttribute("CarrySize", record.size)
-	tool:SetAttribute("CarryRotation", record.rotation)
-	tool.ToolTip = "Q: aim / click: throw / G: drop"
-	local model = record.model:Clone()
-	CollectionService:RemoveTag(model, Config.CarryTag)
-	local root = model.PrimaryPart :: BasePart
-	for _, instance in model:GetDescendants() do
-		if instance:IsA("ProximityPrompt") or instance:IsA("NoCollisionConstraint") then
-			instance:Destroy()
-		elseif instance:IsA("BasePart") then
-			instance.Anchored = false
-			instance.CanCollide = false
-			instance.CanTouch = false
-			instance.CanQuery = false
-			instance.Massless = true
-		end
-	end
-	root.Name = "Handle"
-	root.Parent = tool
-	model.Parent = tool
-	local weight = Instance.new("NumberValue")
-	weight.Name = "Weight"
-	weight.Value = record.weight
-	weight.Parent = tool
-	return tool
 end
 
 local function pickUp(player: Player, record: CarryRecord)
@@ -219,7 +147,7 @@ local function pickUp(player: Player, record: CarryRecord)
 	record.returnAt = nil
 	stopImpacts(record)
 	record.prompt.Enabled = false
-	local ok, result = pcall(makeTool, record)
+	local ok, result = pcall(CarryRecord.MakeTool, record)
 	if not ok then
 		returnHome(record)
 		warn("[WorldInteractions] Cannot carry " .. record.model.Name .. ": " .. tostring(result))
@@ -289,84 +217,15 @@ local function registerObject(instance: Instance)
 	if not instance:IsA("Model") or not instance:IsDescendantOf(Workspace) or records[instance] then
 		return
 	end
-	local parts: { PartState } = {}
-	local root: BasePart? = nil
-	for _, child in instance:GetDescendants() do
-		if child:IsA("BaseScript") or child:IsA("Humanoid") then
-			return
-		end
-		if child:IsA("BasePart") then
-			table.insert(
-				parts,
-				{
-					part = child,
-					anchored = child.Anchored,
-					collide = child.CanCollide,
-					touch = child.CanTouch,
-					query = child.CanQuery,
-					massless = child.Massless,
-					group = child.CollisionGroup,
-				}
-			)
-			if not root or child.Size.Magnitude > root.Size.Magnitude then
-				root = child
-			end
-		end
-	end
-	if not root or #parts > Config.MaximumPartCount then
+	local record = CarryRecord.FromModel(instance)
+	if not record then
 		return
 	end
-	local bounds, size = instance:GetBoundingBox()
-	if math.max(size.X, size.Y, size.Z) > Config.MaximumObjectSize then
-		return
-	end
-	instance.PrimaryPart = root
-	for _, state in parts do
-		if state.part ~= root then
-			local weld = Instance.new("WeldConstraint")
-			weld.Name = "WorldCarryWeld"
-			weld.Part0, weld.Part1 = root, state.part
-			weld.Parent = state.part
-		end
-	end
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "WorldPickup"
-	prompt.ActionText = "Pick up"
-	prompt.ObjectText = instance:GetAttribute("InteractionName") or instance.Name
-	prompt.KeyboardKeyCode = Enum.KeyCode.E
-	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
-	prompt.MaxActivationDistance = Config.InteractionRange
-	prompt.RequiresLineOfSight = true
-	prompt.HoldDuration = 0.15
-	prompt.Parent = root
-	local pivot = instance:GetPivot()
-	local record: CarryRecord = {
-		model = instance,
-		root = root,
-		parts = parts,
-		prompt = prompt,
-		homeParent = instance.Parent :: Instance,
-		homePivot = pivot,
-		boundsToPivot = bounds:ToObjectSpace(pivot),
-		rotation = bounds.Rotation,
-		size = size,
-		weight = math.clamp(instance:GetAttribute("CarryWeight") or 1, 0.5, 4),
-		noise = math.clamp(instance:GetAttribute("ImpactNoise") or 0.8, 0.1, 1),
-		owner = nil,
-		tool = nil,
-		toolConnection = nil,
-		impacts = {},
-		revision = 0,
-		availableAt = 0,
-		returnAt = nil,
-	}
 	records[instance] = record
-	prompt.Triggered:Connect(function(player)
+	record.prompt.Triggered:Connect(function(player)
 		pickUp(player, record)
 	end)
 end
-
--- // Public Methods
 
 function WorldInteractions.OwnsTool(player: Player, tool: any): boolean
 	local record = held[player]
@@ -428,7 +287,7 @@ function WorldInteractions.Release(
 		state.part.Massless = false
 		state.part.CollisionGroup = "Default"
 	end
-	record.model.Parent = record.homeParent:IsDescendantOf(Workspace) and record.homeParent or Workspace
+	record.model.Parent = CarryRecord.WorldParent(record)
 	-- Ignore the thrower's body briefly, without allowing the object through walls.
 	for _, bodyPart in character:GetChildren() do
 		if bodyPart:IsA("BasePart") then

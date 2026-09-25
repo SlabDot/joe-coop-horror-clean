@@ -2,22 +2,24 @@
 --!optimize 2
 
 local Workspace = game:GetService("Workspace")
+
 local Config = require(script.Parent.Parent.Config)
 local Math = require(script.Parent.RouteMath)
+
 local Follower = {}
 Follower.__index = Follower
 
 function Follower.new(humanoid, root, planner)
-	local clearance = root.Size.Y * 0.5 + humanoid.HipHeight
-	local leg = root.Parent:FindFirstChild("Left Leg")
-	if humanoid.RigType == Enum.HumanoidRigType.R6 and leg then
-		clearance += leg.Size.Y
-	end
-	return setmetatable(
-		{ humanoid = humanoid, root = root, planner = planner, clearance = clearance,
-			plan = nil, connections = {}, blockedByIndex = {}, lastJump = -math.huge },
-		Follower
-	)
+	return setmetatable({
+		humanoid = humanoid,
+		root = root,
+		planner = planner,
+		clearance = Math.RootClearance(humanoid, root),
+		plan = nil,
+		connections = {},
+		blockedByIndex = {},
+		lastJump = -math.huge,
+	}, Follower)
 end
 
 function Follower:Airborne()
@@ -33,11 +35,7 @@ function Follower:HasSupport()
 	if not character then
 		return false
 	end
-	local clearance = root.Size.Y * 0.5 + humanoid.HipHeight
-	local leg = character:FindFirstChild("Left Leg")
-	if humanoid.RigType == Enum.HumanoidRigType.R6 and leg then
-		clearance += leg.Size.Y
-	end
+	local clearance = Math.RootClearance(humanoid, root)
 	local params = self.supportParams
 	if not params then
 		params = RaycastParams.new()

@@ -1,14 +1,4 @@
 --!strict
---[[
-	Client setting toggles. The client fires the "ToggleSetting" packet with
-	{ setting = <a Shared.Config.SettingsConfig key>, value = boolean }. We validate the
-	key, then write through Loader.DataManager, which mirrors the change into
-	player.PlayerData.Settings.<key> (a BoolValue) for the client to read.
-
-	The server is the single source of truth. If the packet omits `value`, the current
-	boolean is flipped instead.
---]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
@@ -39,7 +29,6 @@ function SettingsService:SetSetting(player: Player, key: string, value: boolean?
 	if type(value) == "boolean" then
 		newValue = value
 	else
-		-- No explicit value supplied -> toggle.
 		newValue = not current
 	end
 

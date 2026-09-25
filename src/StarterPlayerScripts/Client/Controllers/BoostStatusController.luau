@@ -1,16 +1,4 @@
 --!strict
---[[
-	Shows a badge in HUD.Boosts for each boost the local player currently has.
-
-	Two kinds of badge, both driven by data the server already replicates, so this
-	controller never asks for anything:
-	  - a child frame named after a permanent boost shows while that player attribute
-	    reads above 1x, and labels the multiplier;
-	  - a child frame carrying a GamePassId attribute shows while the player owns it.
-
-	Expects: HUD.Boosts (frame) with one child frame per badge.
---]]
-
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 
@@ -20,8 +8,7 @@ local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
 local BoostStatusController = {}
 
--- HUD.Boosts frame name -> the player attribute holding the current multiplier
--- (synced by the server BoostService). Shown whenever the multiplier is above 1.
+-- HUD.Boosts frame name -> player attribute synced by BoostService.
 local PERMANENT_BOOSTS: { [string]: string } = {
 	Currency = "CurrencyBoost",
 	XP = "XPBoost",
@@ -31,12 +18,7 @@ local boostFrame: Instance? = nil
 local frames: { [string]: GuiObject } = {}
 local gamepassOwned: { [string]: boolean } = {}
 
---[[
-	Animated rather than a bare `.Visible` flip: these badges are the game telling the
-	player a multiplier just started, in the corner of the screen where an instant
-	change is easiest to miss. Scale and fade, never Position: the badges are stacked
-	by the rail's layout, which owns their Position outright.
-]]
+-- Scale and fade, never Position: the rail's layout owns the badges' Position.
 local function setVisible(name: string, visible: boolean)
 	local frame = frames[name]
 	if not frame or frame.Visible == visible then return end
