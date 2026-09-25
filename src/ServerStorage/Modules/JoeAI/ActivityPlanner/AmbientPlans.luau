@@ -219,7 +219,7 @@ function AmbientPlans.BuildStagingPlan(self: any, intent: StrategicIntent): Ambi
 	return nil
 end
 
-function AmbientPlans.BuildAmbientPlan(self: any): AmbientPlan?
+function AmbientPlans.BuildAmbientPlan(self: any, routeIds: {string}?): AmbientPlan?
 	-- Choose a nearby entry point first. Cycling route names before considering
 	-- reachability regularly selected another floor or the far side of the map,
 	-- leaving Joe stationary while several doomed paths were evaluated.
@@ -227,7 +227,8 @@ function AmbientPlans.BuildAmbientPlan(self: any): AmbientPlan?
 	local seenRoutes: {[string]: boolean} = {}
 	local minimumDistance = Config.WaypointArrivalRadius * 2
 
-	for _, routeId in AMBIENT_ROUTE_SEQUENCE do
+	local sequence: {string} = routeIds or AMBIENT_ROUTE_SEQUENCE
+	for _, routeId in sequence do
 		if seenRoutes[routeId] then
 			continue
 		end

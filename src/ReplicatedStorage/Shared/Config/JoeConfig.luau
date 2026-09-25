@@ -136,7 +136,11 @@ JoeConfig.Routine = {
 	RecencyPenalty = 0.15,
 	RecencyRecoveryPerVisit = 0.25,
 	-- Chance Joe abandons the current activity early on any given second, so dwell times are not readable.
+	-- Also applies to the walk there: he can give up on a destination halfway and pick another.
 	AbandonChancePerSecond = 0.015,
+	-- A room's pick weight is divided by (1 + distance / this), so nearby rooms are likelier without
+	-- the far side of the house ever being ruled out.
+	RoomDistanceFalloff = 140,
 	-- Chance per second that Joe closes a door he walks through behind him.
 	CloseDoorChance = 0.35,
 }

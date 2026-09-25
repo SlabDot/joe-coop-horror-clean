@@ -74,8 +74,9 @@ function Diversions.SelectEvent(self: any, intent: StrategicIntent?): ActivityCh
 	return nil
 end
 
-function Diversions.SelectSpot(self: any, intent: StrategicIntent?): ActivityChoice?
-	if self.random:NextNumber() >= Config.ActivitySpotChance then
+-- `chosen` skips the ActivitySpotChance roll, for when the routine has already decided on furniture.
+function Diversions.SelectSpot(self: any, intent: StrategicIntent?, chosen: boolean?): ActivityChoice?
+	if not chosen and self.random:NextNumber() >= Config.ActivitySpotChance then
 		return nil
 	end
 	local now = os.clock()
