@@ -114,6 +114,20 @@ CraftingConfig.Carry = {
 	DropFractionOnDown = 0.5,
 }
 
+-- Ready-made tools lying around the house, placed on tagged JoeItemSpawn points by ItemSpawnService.
+-- The progression tools (Crowbar, FuseCoupler, Cutters) are never found: they have to be crafted.
+CraftingConfig.ItemSpawning = {
+	-- Items placed per round, each on a different random point.
+	Count = 4,
+	Weights = {
+		Lockpick = 4,
+		NoiseMaker = 3,
+		SmokeCan = 2,
+		Medkit = 2,
+		Tracker = 1,
+	} :: { [string]: number },
+}
+
 -- Spawn nodes are tagged in the map; MaterialService fills them at round start by rarity weight.
 -- Counts are per round for a 4-player house.
 CraftingConfig.Spawning = {

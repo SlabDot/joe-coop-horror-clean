@@ -96,7 +96,8 @@ function JoeTripService:_roll()
 	if elapsed < JoeConfig.Trip.EarliestSeconds or elapsed > JoeConfig.Trip.LatestSeconds then
 		return
 	end
-	if Loader.JoeService:IsHunting() then
+	-- The car is in the garage; Joe does not drive off from underneath the house.
+	if Loader.JoeService:IsHunting() or Loader.BasementService:JoeInBasement() then
 		return
 	end
 	if math.random() < JoeConfig.Trip.ChancePerCheck then

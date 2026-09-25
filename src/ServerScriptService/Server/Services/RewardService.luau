@@ -1,10 +1,12 @@
 --!strict
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local PlayerProfile = require(ServerScriptService.Modules.PlayerProfile)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
@@ -24,6 +26,8 @@ type Ledger = {
 	crafts: number,
 	stuns: number,
 	secrets: number,
+	-- Secrets this player had never found before; only these pay currency.
+	newSecrets: number,
 	escaped: boolean,
 	caught: boolean,
 	survivedUntil: number?,
@@ -64,6 +68,7 @@ function RewardService:_open(players: { Player })
 			crafts = 0,
 			stuns = 0,
 			secrets = 0,
+			newSecrets = 0,
 			escaped = false,
 			caught = false,
 			survivedUntil = nil,
@@ -86,7 +91,7 @@ function RewardService:Settle(player: Player, outcome: GameEvents.RoundOutcome, 
 		+ ledger.materials * payouts.MaterialCollected
 		+ ledger.crafts * payouts.ItemCrafted
 		+ ledger.stuns * payouts.JoeStunned
-		+ ledger.secrets * payouts.Secret
+		+ ledger.newSecrets * payouts.Secret
 		+ math.min(survived, payouts.SurvivalCapSeconds) * payouts.SurvivalPerSecond
 	if ledger.escaped then
 		currency += payouts.Escape
@@ -119,6 +124,7 @@ function RewardService:Settle(player: Player, outcome: GameEvents.RoundOutcome, 
 	addStat(player, "MaterialsCollected", ledger.materials)
 	addStat(player, "ItemsCrafted", ledger.crafts)
 	addStat(player, "JoeStuns", ledger.stuns)
+	addStat(player, "SecretsFound", ledger.secrets)
 	if ledger.escaped then
 		addStat(player, "Escapes", 1)
 		if RoundConfig.Scoring.EscapeCountsAsWin then
@@ -171,10 +177,17 @@ function RewardService:Start()
 		end
 	end)
 
-	GameEvents.SecretFound:Connect(function(player: Player)
+	GameEvents.SecretFound:Connect(function(player: Player, secretId: string)
 		local ledger = ledgerOf(player)
-		if ledger then
-			ledger.secrets += 1
+		if not ledger then
+			return
+		end
+		ledger.secrets += 1
+		local data = PlayerProfile.Get(player)
+		local known = data and type(data.SecretsFound) == "table" and data.SecretsFound[secretId] == true
+		if data and not known then
+			ledger.newSecrets += 1
+			Loader.DataManager:SetValue(player, `SecretsFound.{secretId}`, true)
 		end
 	end)
 

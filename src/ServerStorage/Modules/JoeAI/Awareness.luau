@@ -16,7 +16,7 @@ local noiseEvent = Instance.new("BindableEvent")
 
 -- // Public Methods
 
-function Awareness.ReportNoise(player: Player, position: Vector3, strength: number)
+function Awareness.ReportNoise(player: Player, position: Vector3, strength: number, global: boolean?)
 	if strength ~= strength or strength <= 0 or strength == math.huge
 		or not (position.Magnitude < math.huge) then
 		return
@@ -27,6 +27,7 @@ function Awareness.ReportNoise(player: Player, position: Vector3, strength: numb
 		position = position,
 		strength = math.clamp(strength, 0, 1),
 		timestamp = os.clock(),
+		global = global,
 	}
 	noiseEvent:Fire(cue)
 end

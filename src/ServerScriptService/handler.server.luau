@@ -17,6 +17,7 @@ local Awareness = require(ServerStorage.Modules.JoeAI.Awareness)
 local ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistry)
 local JoeConfig = require(ServerStorage.Modules.JoeAI.Config)
 local JoeReplication = require(ServerStorage.Modules.JoeAI.Replication)
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 
@@ -98,13 +99,7 @@ mainRemote.OnServerEvent:Connect(function(player, action, arg1, arg2, arg3)
 
 		local currentlyHolding = General.IsHolding(arg1, player)
 		if not currentlyHolding and arg1:GetAttribute("Locked") == true then
-			local key = arg1:GetAttribute("KeyItem")
-			Notify:FireClient(player, {
-				text = if type(key) == "string" and key ~= ""
-					then `It's locked. It needs a {key}.`
-					else "It's locked. A Lockpick or Crowbar would open it.",
-				kind = "error",
-			})
+			Notify:FireClient(player, { text = Loader.DoorService:LockedHint(arg1), kind = "error" })
 			Awareness.ReportNoise(player, clickPart.Position, JoeConfig.DoorNoiseStrength * LOCKED_RATTLE_FRACTION)
 			return
 		end

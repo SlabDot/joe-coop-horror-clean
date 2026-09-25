@@ -18,6 +18,8 @@ local ID_ATTRIBUTE = "DoorId"
 local LOCKED_ATTRIBUTE = "Locked"
 local KEY_ATTRIBUTE = "KeyItem"
 local UNIVERSAL_KEY = "MasterKey"
+-- KeyItem of the EXIT door: no item opens it, only finding every house key.
+local HOUSE_KEYS = "HouseKeys"
 -- Forcing a door is loud; picking one is not.
 local UNLOCK_NOISE: { [string]: string } = {
 	Crowbar = "Break",
@@ -48,6 +50,9 @@ end
 
 function DoorService:LockedHint(door: Instance): string
 	local key = door:GetAttribute(KEY_ATTRIBUTE)
+	if key == HOUSE_KEYS then
+		return "The EXIT is locked. Find all the house keys."
+	end
 	if type(key) == "string" and key ~= "" then
 		return `It's locked. It needs a {key}.`
 	end
@@ -59,7 +64,8 @@ function DoorService:Unlock(player: Player, door: Model, itemId: string): (boole
 		return false, "NotLocked"
 	end
 	local key = door:GetAttribute(KEY_ATTRIBUTE)
-	if type(key) == "string" and key ~= "" and key ~= itemId and itemId ~= UNIVERSAL_KEY then
+	local wrongKey = type(key) == "string" and key ~= "" and key ~= itemId and itemId ~= UNIVERSAL_KEY
+	if key == HOUSE_KEYS or wrongKey then
 		Notify:FireClient(player, { text = self:LockedHint(door), kind = "error" })
 		return false, "WrongKey"
 	end
@@ -74,6 +80,38 @@ function DoorService:Unlock(player: Player, door: Model, itemId: string): (boole
 	Notify:FireClient(player, { text = "Unlocked.", kind = "success" })
 	log:Info("%s unlocked '%s' with %s", player.Name, doorId, itemId)
 	return true, nil
+end
+
+-- Unlocks without an item, for doors a puzzle opens.
+function DoorService:Release(door: Model)
+	if not self:IsLocked(door) then
+		return
+	end
+	door:SetAttribute(LOCKED_ATTRIBUTE, false)
+	local doorId = tostring(door:GetAttribute(ID_ATTRIBUTE) or door.Name)
+	DoorState:Fire({ uid = doorId, open = false, locked = false })
+	log:Info("'%s' released", doorId)
+end
+
+function DoorService:ReleaseById(doorId: string): boolean
+	local door = self:FindDoor(doorId)
+	if not door then
+		log:Warn("no door '%s' to release", doorId)
+		return false
+	end
+	self:Release(door)
+	return true
+end
+
+function DoorService:ReleaseExitDoors(): number
+	local count = 0
+	for door in lockedAtStart do
+		if door.Parent and door:GetAttribute(KEY_ATTRIBUTE) == HOUSE_KEYS then
+			self:Release(door)
+			count += 1
+		end
+	end
+	return count
 end
 
 function DoorService:_resetDoors()

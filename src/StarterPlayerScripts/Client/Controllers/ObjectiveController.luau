@@ -148,18 +148,15 @@ local function render(data: { [string]: any })
 		return
 	end
 
-	local completed = if type(data.completed) == "number" then data.completed else 0
-	local required = if type(data.required) == "number" then data.required else 0
-	addRow(`Objectives {completed}/{required}`, WorldLabel.Accent, 0)
+	local keysFound = if type(data.keysFound) == "number" then data.keysFound else 0
+	local keysRequired = if type(data.keysRequired) == "number" then data.keysRequired else 0
+	addRow(`Keys {keysFound}/{keysRequired}`, WorldLabel.Accent, 0)
 
 	for index, row in objectives do
 		if type(row) ~= "table" or type(row.name) ~= "string" then
 			continue
 		end
-		if index > required and row.state ~= "Done" then
-			continue
-		end
-		local text = row.name
+		local text = if row.key == true then `[Key] {row.name}` else row.name
 		local color = LOCKED_COLOR
 		if row.state == "Done" then
 			text = "✓ " .. text
@@ -175,7 +172,7 @@ local function render(data: { [string]: any })
 
 	local exitsOpen = data.exitsOpen == true
 	if exitsOpen then
-		addRow("Exits open! Reach an exit", WorldLabel.Good, 100)
+		addRow("Balcony EXIT open! Get out", WorldLabel.Good, 100)
 	end
 	setExitHighlights(exitsOpen)
 end
