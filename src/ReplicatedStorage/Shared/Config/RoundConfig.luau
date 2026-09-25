@@ -11,15 +11,23 @@ export type Difficulty = {
 	graceSeconds: number,
 }
 
+-- "Hold" completes on a timed prompt hold; "Code" opens a keypad whose answer is generated each round.
+export type ObjectiveKind = "Hold" | "Code"
+
 export type Objective = {
 	id: string,
 	name: string,
 	room: string,
+	kind: ObjectiveKind,
 	requires: { string },
 	requiresItem: string?,
 	holdSeconds: number,
 	noise: string,
 	currency: number,
+	-- Counts toward the house keys; the EXIT door opens when every key objective is done.
+	key: boolean?,
+	-- DoorId that DoorService unlocks when this objective completes.
+	unlocksDoor: string?,
 }
 
 local RoundConfig = {}
@@ -57,10 +65,10 @@ RoundConfig.Timing = {
 
 -- Per player count, so a 2-player round is not a 4-player round with fewer hands.
 RoundConfig.HouseScaling = {
-	[1] = { objectivesRequired = 2, materialNodeMultiplier = 0.7, joeSpeedMultiplier = 0.92 },
-	[2] = { objectivesRequired = 3, materialNodeMultiplier = 0.85, joeSpeedMultiplier = 0.96 },
-	[3] = { objectivesRequired = 4, materialNodeMultiplier = 1.0, joeSpeedMultiplier = 1.0 },
-	[4] = { objectivesRequired = 5, materialNodeMultiplier = 1.15, joeSpeedMultiplier = 1.04 },
+	[1] = { materialNodeMultiplier = 0.7, joeSpeedMultiplier = 0.92 },
+	[2] = { materialNodeMultiplier = 0.85, joeSpeedMultiplier = 0.96 },
+	[3] = { materialNodeMultiplier = 1.0, joeSpeedMultiplier = 1.0 },
+	[4] = { materialNodeMultiplier = 1.15, joeSpeedMultiplier = 1.04 },
 }
 
 -- How forgiving Joe's grab is. `healthAfterCatch[n]` is the fraction of max health a player is
@@ -110,64 +118,122 @@ RoundConfig.Scoring = {
 }
 
 -- Objectives are authored per house layout; `room` is a RoomGraph node name. `requires` lists
--- objective ids that must be complete first, which is what makes the house a chain rather than
--- five parallel buttons.
+-- objective ids that must be complete first. The keys can be found in any order: one behind the
+-- Button Room chain, one down the basement hatch.
 RoundConfig.Objectives = {
 	{
-		id = "FindKeys",
-		name = "Find the basement keys",
-		room = "SecretKeyRoom",
+		id = "SecondKey",
+		name = "Take the key from the upstairs table",
+		room = "SecondKeyRoom",
+		kind = "Hold",
 		requires = {},
-		holdSeconds = 2,
+		holdSeconds = 1.5,
 		noise = "Drop",
 		currency = 40,
+		key = true,
 	},
 	{
-		id = "OpenBasement",
-		name = "Open the basement door",
-		room = "Hallway",
-		requires = { "FindKeys" },
-		requiresItem = "Lockpick",
-		holdSeconds = 6,
+		id = "ThirdKey",
+		name = "Pry open the box in the attic room",
+		room = "ThirdKeyRoom",
+		kind = "Hold",
+		requires = {},
+		requiresItem = "Crowbar",
+		holdSeconds = 4,
+		noise = "Break",
+		currency = 50,
+		key = true,
+	},
+	{
+		id = "ClassroomCode",
+		name = "Crack the classroom code",
+		room = "ClassRoom",
+		kind = "Code",
+		requires = {},
+		holdSeconds = 0,
 		noise = "Door",
 		currency = 40,
+		unlocksDoor = "Button Room - WatchRoom1",
 	},
 	{
-		id = "RestorePower",
-		name = "Restore the fuse box",
-		room = "Deposit Room",
-		requires = { "OpenBasement" },
-		requiresItem = "FuseCoupler",
-		holdSeconds = 10,
-		noise = "Break",
-		currency = 60,
-	},
-	{
-		id = "DisableAlarm",
-		name = "Cut the alarm wiring",
+		id = "LaserButton",
+		name = "Power the panel and kill the lasers",
 		room = "Button Room",
-		requires = { "RestorePower" },
-		requiresItem = "Cutters",
-		holdSeconds = 8,
-		noise = "Craft",
+		kind = "Hold",
+		requires = {},
+		requiresItem = "FuseCoupler",
+		holdSeconds = 5,
+		noise = "Scripted",
 		currency = 50,
 	},
 	{
-		id = "UnlockGate",
-		name = "Unlock the perimeter gate",
-		room = "Outside",
-		requires = { "DisableAlarm" },
-		requiresItem = "Crowbar",
-		holdSeconds = 8,
-		noise = "Break",
+		id = "BasementKey",
+		name = "Take the key from the basement PC room",
+		room = "Basement",
+		kind = "Hold",
+		requires = {},
+		holdSeconds = 2,
+		noise = "Drop",
 		currency = 60,
+		key = true,
+	},
+	{
+		id = "SecretKey",
+		name = "Take the key from the laser room",
+		room = "SecretKeyRoom",
+		kind = "Hold",
+		requires = { "LaserButton" },
+		holdSeconds = 2,
+		noise = "Drop",
+		currency = 60,
+		key = true,
 	},
 } :: { Objective }
 
--- Exits open only once this many objectives are complete; HouseScaling sets the count per party size.
+-- The house puzzles around the objectives.
+RoundConfig.Puzzles = {
+	-- The classroom code is the answers to two sums on the board, each addend 1..CodeAddendMax.
+	CodeAddendMax = 9,
+	-- Seconds a player waits after a wrong code, so the keypad cannot be brute-forced.
+	CodeRetrySeconds = 3,
+	-- Seconds between alarms from one player walking through the laser beams.
+	LaserAlarmCooldown = 6,
+	-- Seconds the alarm lights flash after the lasers are killed or tripped.
+	AlarmFlashSeconds = 8,
+}
+
+-- The basement is a separate level under the house, reached through the Deposit Room hatch. Joe
+-- cannot path to it, so he takes the hatch too.
+RoundConfig.Basement = {
+	-- Anything below this height is in the basement.
+	DepthY = -50,
+	HatchHoldSeconds = 1,
+	HatchCooldownSeconds = 3,
+	-- Joe follows a player he is hunting through the hatch when he is this close to it.
+	JoeFollowRadius = 40,
+	-- Seconds between an alarm or a chase reaching the hatch and Joe coming through it.
+	JoeFollowDelay = 4,
+	-- Seconds Joe spends calm in the basement before he climbs back up.
+	JoeReturnCalmSeconds = 12,
+}
+
+-- The basement's sliding security doors. They open for anyone nearby, Joe included; a player
+-- opening an armed one sets off its alarm.
+RoundConfig.SecurityDoors = {
+	OpenRadius = 9,
+	-- The basement's two storeys are stacked, so a door only opens for someone on its own floor.
+	OpenHeight = 8,
+	CloseDelay = 1.5,
+	SlideSeconds = 0.35,
+	SlideDistance = 6.5,
+	-- Doors armed at random each round; their alarm light shows red.
+	ArmedPerRound = 4,
+}
+
+-- The exit is the balcony EXIT door; it unlocks once every key objective is complete.
 RoundConfig.Exits = {
-	-- Exit nodes in the map, tagged "JoeEscape". More exits than required, so the ending is a choice.
-	Count = 3,
+	-- Escape zones in the map, tagged "JoeEscape", past the EXIT door.
+	Count = 1,
 	-- Studs of the exit zone a player must stay inside for EscapeHoldSeconds.
 	ZoneRadius = 8,
 	-- Exits glow for everyone once unlocked; hiding the ending from teammates is not fun.

@@ -260,7 +260,7 @@ function Perception.ForgetTarget(self: any)
 end
 
 function Perception.HearNoise(self: any, cue: NoiseCue): boolean
-	if (cue.position - self.rootPart.Position).Magnitude > self.profile.HearingRange * cue.strength then
+	if not cue.global and (cue.position - self.rootPart.Position).Magnitude > self.profile.HearingRange * cue.strength then
 		return false
 	end
 	local current = self:GetNoiseCue()

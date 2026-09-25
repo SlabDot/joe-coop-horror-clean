@@ -243,6 +243,22 @@ function Controller.Stun(self: any, seconds: number): boolean
 	return true
 end
 
+-- Moves Joe between parts of the map a path cannot join, such as down the basement hatch. `floor`
+-- is the point he stands on; any calm or hunting state drops to idle so he re-plans from there.
+function Controller.Relocate(self: any, floor: Vector3): boolean
+	if not self:CanBeStunned() then
+		return false
+	end
+	self.navigation:Cancel()
+	local standHeight = self.humanoid.HipHeight + self.rootPart.Size.Y * 0.5
+	local rootCFrame = CFrame.new(floor + Vector3.new(0, standHeight, 0)) * self.rootPart.CFrame.Rotation
+	self.rig:PivotTo(rootCFrame * self.rootPart.CFrame:ToObjectSpace(self.rig:GetPivot()))
+	self.rootPart.AssemblyLinearVelocity = Vector3.zero
+	self.humanoid:MoveTo(rootCFrame.Position)
+	self:SetState("idle", "relocate")
+	return true
+end
+
 -- A trip is the car event with a real wait at the far end, so it only starts from a calm state.
 function Controller.StartTrip(self: any, awaySeconds: number): boolean
 	if self.destroyed or (self.state ~= "roaming" and self.state ~= "idle" and self.state ~= "activity") then

@@ -14,6 +14,7 @@ local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
 local RoomGraph = require(ReplicatedStorage.Shared.Config.RoomGraph)
+local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 
 local MaterialSnapshot = Packet("MaterialSnapshot")
 local RequestMaterials = Packet("RequestMaterials")
@@ -60,6 +61,11 @@ end
 
 local function roomIdOf(part: BasePart): string?
 	return Loader.HouseService:RoomAt(part.Position)
+end
+
+-- The basement has no room bounds, but everything down the hatch is as deep as the house goes.
+local function isDeep(part: BasePart): boolean
+	return part.Position.Y < RoundConfig.Basement.DepthY or isDeepRoom(roomIdOf(part))
 end
 
 local function assetFor(materialId: string): Model?
@@ -178,8 +184,8 @@ local function weightedNodesByRarity(): { [string]: { BasePart } }
 			local aScore = (if type(aw) == "number" then aw else 1) * math.random()
 			local bScore = (if type(bw) == "number" then bw else 1) * math.random()
 			if deepOnly then
-				aScore += if isDeepRoom(roomIdOf(a)) then 100 else 0
-				bScore += if isDeepRoom(roomIdOf(b)) then 100 else 0
+				aScore += if isDeep(a) then 100 else 0
+				bScore += if isDeep(b) then 100 else 0
 			end
 			return aScore > bScore
 		end)

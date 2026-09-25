@@ -132,5 +132,6 @@ Packet("LeaveMatch", Packet.Any) -- client -> server {} quit the round early, ba
 
 Packet("JoeDebug", Packet.Any) -- server -> admin client { enabled, notice?, rig?, joe?, layers?, items? }, see JoeDebugService
 Packet("HidePeek", Packet.Any) -- client -> server { peeking } lean out of a hiding spot
+Packet("SubmitCode", Packet.Any) -- client -> server { objectiveId, code } keypad answer for a Code objective
 
 return {}

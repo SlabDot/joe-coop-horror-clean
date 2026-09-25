@@ -50,6 +50,8 @@ export type NoiseCue = {
 	position: Vector3,
 	strength: number,
 	timestamp: number,
+	-- Heard at any distance: alarms and other house-wide events.
+	global: boolean?,
 }
 
 export type InvestigationCue = {
@@ -59,6 +61,7 @@ export type InvestigationCue = {
 	strength: number,
 	timestamp: number,
 	expiresAt: number,
+	global: boolean?,
 }
 
 export type RouteNode = {

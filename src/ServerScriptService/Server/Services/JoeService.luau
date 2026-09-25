@@ -17,6 +17,8 @@ local ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistr
 local JoeStunnedPacket = Packet("JoeStunned")
 
 local REACH_SLACK = 4
+-- Alarms and objective machinery: Joe hears these wherever he is.
+local GLOBAL_NOISE = "Scripted"
 
 local JoeService = {}
 
@@ -139,7 +141,7 @@ function JoeService:Start()
 	GameEvents.NoiseEmitted:Connect(function(player: Player?, kind: string, position: Vector3, loudness: number)
 		if player then
 			local strength = noiseStrength(kind, loudness) * Loader.ClassService:Perk(player, "NoiseMul")
-			Awareness.ReportNoise(player, position, strength)
+			Awareness.ReportNoise(player, position, strength, kind == GLOBAL_NOISE)
 		end
 	end)
 
