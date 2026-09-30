@@ -7,7 +7,6 @@ local Config = require(script.Parent.Config)
 local Diagnostics = require(script.Parent.Diagnostics)
 local Diversions = require(script.Diversions)
 local PressurePlans = require(script.PressurePlans)
-local RoomPlans = require(script.RoomPlans)
 local Types = require(script.Parent.Types)
 
 type ActivityChoice = Types.ActivityChoice
@@ -25,7 +24,7 @@ local getPathResult = Common.GetPathResult
 local ActivityPlanner = {}
 ActivityPlanner.__index = ActivityPlanner
 
-for _, methods in {AmbientPlans, Diversions, PressurePlans, RoomPlans} :: {{[string]: any}} do
+for _, methods in {AmbientPlans, Diversions, PressurePlans} :: {{[string]: any}} do
 	for name, method in methods do
 		ActivityPlanner[name] = method
 	end
@@ -57,10 +56,6 @@ function ActivityPlanner.new(
 		lastUsed = {},
 		failedUntilByNode = {},
 		spotUsedAt = setmetatable({}, {__mode = "k"}),
-		rooms = nil,
-		roomRecency = {},
-		roomFailedUntil = {},
-		routineSpot = nil,
 		random = configuredSeed and Random.new(configuredSeed + 101) or Random.new(),
 	}, ActivityPlanner)
 end
@@ -198,13 +193,6 @@ function ActivityPlanner.Select(self: any): ActivityChoice?
 			state = eventChoice.state,
 		})
 		return eventChoice
-	end
-	local routineChoice = self:SelectRoutine(intent)
-	if self.destroyed or self.generation ~= generation then
-		return nil
-	end
-	if routineChoice then
-		return routineChoice
 	end
 	local ambientPlan = self:BuildAmbientPlan()
 	return ambientPlan and self:GetAmbientChoice(ambientPlan) or nil
@@ -403,9 +391,6 @@ function ActivityPlanner.Destroy(self: any)
 	table.clear(self.lastNodeIds)
 	table.clear(self.lastUsed)
 	table.clear(self.failedUntilByNode)
-	table.clear(self.roomRecency)
-	table.clear(self.roomFailedUntil)
-	self:DestroyRoutine()
 end
 
 return ActivityPlanner
