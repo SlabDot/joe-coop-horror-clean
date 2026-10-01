@@ -17,11 +17,15 @@ local Notify = Packet("Notify")
 -- basement beyond its first corridor). A point inside one whose OpensAtStage is above the round's
 -- stage is sealed.
 local ZONE_TAG = "JoeStageZone"
+-- Parts that block players in stages before their OpensAtStage (a grate over the basement pit)
+-- and vanish from it on. Authored in the PlayerBarrier collision group so Joe walks through.
+local SEAL_TAG = "JoeStageSeal"
 local BASEMENT_FLOOR = "basement"
 
 local StageService = {}
 
 local log = Log.new("StageService")
+local sealLooks: { [BasePart]: { transparency: number, canCollide: boolean } } = {}
 
 local function contains(part: BasePart, position: Vector3): boolean
 	local offset = part.CFrame:PointToObjectSpace(position)
@@ -118,11 +122,29 @@ function StageService:_onEscaped(player: Player)
 	end
 end
 
+function StageService:_applySeals(stageId: number?)
+	for _, part in Maps.TaggedParts(SEAL_TAG) do
+		local look = sealLooks[part] or { transparency = part.Transparency, canCollide = part.CanCollide }
+		sealLooks[part] = look
+		local opensAt = part:GetAttribute("OpensAtStage")
+		local sealed = stageId == nil or not (type(opensAt) == "number" and stageId >= opensAt)
+		part.Transparency = if sealed then look.transparency else 1
+		part.CanCollide = sealed and look.canCollide
+		part.CanQuery = sealed
+	end
+end
+
 function StageService:Init() end
 
 function StageService:Start()
 	GameEvents.PlayerEscaped:Connect(function(player: Player)
 		self:_onEscaped(player)
+	end)
+	GameEvents.RoundStarted:Connect(function()
+		self:_applySeals(self:Current().id)
+	end)
+	GameEvents.RoundEnded:Connect(function()
+		self:_applySeals(nil)
 	end)
 end
 

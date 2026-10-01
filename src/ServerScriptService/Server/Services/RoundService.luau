@@ -150,6 +150,10 @@ function RoundService:Leave(player: Player): boolean
 	return true
 end
 
+function RoundService:SendToLobby(player: Player)
+	sendToLobby(player)
+end
+
 function RoundService:GetDifficulty(): RoundConfig.Difficulty
 	return RoundConfig.Difficulty.Tiers[self:GetStage().catchTier] or DEFAULT_DIFFICULTY
 end
@@ -419,7 +423,7 @@ function RoundService:Start()
 		player:SetAttribute(LOBBY_READY_ATTRIBUTE, false)
 		player.CharacterAdded:Connect(function()
 			local entry = matchPlayers[player]
-			if not entry or entry.status ~= "Alive" then
+			if (not entry or entry.status ~= "Alive") and not Loader.TutorialService:IsActive(player) then
 				task.defer(sendToLobby, player)
 			end
 		end)

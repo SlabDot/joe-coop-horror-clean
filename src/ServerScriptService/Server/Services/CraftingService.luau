@@ -184,8 +184,7 @@ function CraftingService:_complete(player: Player)
 end
 
 function CraftingService:Begin(player: Player, recipeId: string): boolean
-	local RoundService = Loader.RoundService
-	if not RoundService or not RoundService:IsInRound(player) then
+	if not Loader.RoundService:IsInRound(player) and not Loader.TutorialService:IsActive(player) then
 		reject(player, recipeId, "NotInRound")
 		return false
 	end

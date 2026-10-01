@@ -26,6 +26,8 @@ local PLANK_COLOR = Color3.fromRGB(120, 85, 55)
 local PLANK_THICKNESS = 0.4
 local PLANK_HEIGHT = 0.9
 local PLANKS = 3
+-- Collides with players only (COLLISION.server.luau), so Joe walks through his own boards.
+local BARRIER_GROUP = "PlayerBarrier"
 
 type Boards = {
 	id: string,
@@ -129,7 +131,11 @@ function BoardsService:BoardUp(boardsId: string, box: CFrame, size: Vector3, onC
 	blocker.CFrame = facing
 	blocker.Transparency = 1
 	blocker.Anchored = true
+	blocker.CollisionGroup = BARRIER_GROUP
 	blocker.Parent = model
+	local passThrough = Instance.new("PathfindingModifier")
+	passThrough.PassThrough = true
+	passThrough.Parent = blocker
 	for index = 1, PLANKS do
 		local plank = Instance.new("Part")
 		plank.Name = "Plank"

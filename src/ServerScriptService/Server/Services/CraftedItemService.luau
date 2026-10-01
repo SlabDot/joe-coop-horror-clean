@@ -180,8 +180,7 @@ local function nearestTeammate(player: Player, from: Vector3): Player?
 end
 
 function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, targetUserId: any): boolean
-	local RoundService = Loader.RoundService
-	if not RoundService or not RoundService:IsInRound(player) then
+	if not Loader.RoundService:IsInRound(player) and not Loader.TutorialService:IsActive(player) then
 		reply(player, itemId, false, "NotInRound")
 		return false
 	end

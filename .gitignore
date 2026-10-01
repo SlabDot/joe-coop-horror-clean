@@ -46,3 +46,6 @@ $RECYCLE.BIN/
 
 # Logs
 *.log
+
+# Studio-only map backups that Argon syncs out of ServerStorage
+src/ServerStorage/MapBackup_*/

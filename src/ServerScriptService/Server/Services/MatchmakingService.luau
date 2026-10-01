@@ -170,6 +170,10 @@ local function clearQueue(queue: Queue)
 	queue.soloTimer = nil
 end
 
+function MatchmakingService:QueueZones(): { BasePart }
+	return queueZones()
+end
+
 function MatchmakingService:IsQueued(player: Player): boolean
 	return queuedStage[player] ~= nil
 end
@@ -184,7 +188,7 @@ end
 
 -- With no stage, the player joins the highest stage they have unlocked.
 function MatchmakingService:Add(player: Player, stage: number?): boolean
-	if not open or queuedStage[player] then
+	if not open or queuedStage[player] or Loader.TutorialService:IsActive(player) then
 		return false
 	end
 	local StageService = Loader.StageService

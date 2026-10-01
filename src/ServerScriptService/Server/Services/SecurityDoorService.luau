@@ -20,6 +20,8 @@ local TICK_SECONDS = 0.15
 local ALARM_NOISE = "Scripted"
 local ARMED_COLOR = Color3.fromRGB(255, 40, 40)
 local SAFE_COLOR = Color3.fromRGB(60, 220, 90)
+-- A door this stage keeps shut shows no light at all.
+local SEALED_COLOR = Color3.fromRGB(20, 20, 24)
 local FLASH_SECONDS = 6
 local FLASH_PERIOD = 0.3
 
@@ -41,6 +43,9 @@ type Door = {
 	lastOccupied: number,
 	armed: boolean,
 	neverArmed: boolean,
+	-- First stage the door opens for players in; before it, only Joe gets through.
+	opensAt: number,
+	sealed: boolean,
 }
 
 local SecurityDoorService = {}
@@ -97,6 +102,7 @@ local function buildDoor(model: Model): Door?
 	end
 
 	local id = model:GetAttribute("DoorId")
+	local opensAt = model:GetAttribute("OpensAtStage")
 	return {
 		model = model,
 		id = if type(id) == "string" then id else model:GetFullName(),
@@ -108,6 +114,8 @@ local function buildDoor(model: Model): Door?
 		lastOccupied = 0,
 		armed = false,
 		neverArmed = model:GetAttribute("NeverArmed") == true,
+		opensAt = if type(opensAt) == "number" then opensAt else 1,
+		sealed = false,
 	}
 end
 
@@ -197,6 +205,9 @@ function SecurityDoorService:_tick()
 		local opener: Player? = nil
 		local occupied = false
 		for _, person in people do
+			if door.sealed and person.player then
+				continue
+			end
 			local offset = person.position - door.center
 			if math.abs(offset.Y) <= settings.OpenHeight
 				and Vector3.new(offset.X, 0, offset.Z).Magnitude <= settings.OpenRadius
@@ -218,10 +229,12 @@ function SecurityDoorService:_tick()
 end
 
 function SecurityDoorService:_arm()
+	local stage = Loader.RoundService:GetStageId()
 	local candidates: { Door } = {}
 	for _, door in doors do
 		door.armed = false
-		if not door.neverArmed and #door.lights > 0 then
+		door.sealed = stage < door.opensAt
+		if not door.neverArmed and not door.sealed and #door.lights > 0 then
 			table.insert(candidates, door)
 		end
 	end
@@ -230,7 +243,7 @@ function SecurityDoorService:_arm()
 		door.armed = true
 	end
 	for _, door in doors do
-		paintLights(door, if door.armed then ARMED_COLOR else SAFE_COLOR)
+		paintLights(door, if door.armed then ARMED_COLOR elseif door.sealed then SEALED_COLOR else SAFE_COLOR)
 	end
 end
 

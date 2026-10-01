@@ -94,6 +94,9 @@ end
 -- The pad starts a round at once for the player and anyone already queued, skipping the countdown
 -- so the press visibly does something. Outside the lobby phase it falls back to a plain teleport.
 local function enterHouse(player: Player)
+	if Loader.TutorialService:IsActive(player) then
+		return
+	end
 	local RoundService = Loader.RoundService
 	if RoundService:IsInRound(player) or not RoundService:CanStart() then
 		SpawnService:SendToHouse(player)

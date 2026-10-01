@@ -148,7 +148,8 @@ function JoeService:Init() end
 
 function JoeService:Start()
 	GameEvents.NoiseEmitted:Connect(function(player: Player?, kind: string, position: Vector3, loudness: number)
-		if player then
+		-- Only the round's players can draw Joe; the tutorial's noises belong to its own puppet.
+		if player and Loader.RoundService:IsInRound(player) then
 			local strength = noiseStrength(kind, loudness) * Loader.ClassService:Perk(player, "NoiseMul")
 			Awareness.ReportNoise(player, position, strength, kind == GLOBAL_NOISE)
 		end
