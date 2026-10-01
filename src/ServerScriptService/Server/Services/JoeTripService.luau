@@ -92,7 +92,7 @@ function JoeTripService:_roll()
 	if tripsThisRound >= JoeConfig.Trip.MaxPerRound then
 		return
 	end
-	local elapsed = RoundConfig.Phases.Active - RoundService:SecondsRemaining()
+	local elapsed = RoundService:ActiveSeconds() - RoundService:SecondsRemaining()
 	if elapsed < JoeConfig.Trip.EarliestSeconds or elapsed > JoeConfig.Trip.LatestSeconds then
 		return
 	end

@@ -87,7 +87,11 @@ function Diversions.SelectSpot(self: any, intent: StrategicIntent?): ActivityCho
 			continue
 		end
 		local weight = ActivitySpot.Weight(spot)
-		if weight <= 0 or (spot.Position - self.rootPart.Position).Magnitude > Config.ActivitySpotMaxDistance then
+		if
+			weight <= 0
+			or (spot.Position - self.rootPart.Position).Magnitude > Config.ActivitySpotMaxDistance
+			or not self:AllowsPlace(spot.Position)
+		then
 			continue
 		end
 		totalWeight += weight

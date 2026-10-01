@@ -133,7 +133,7 @@ local function pickRoom(self: any, exclude: {[string]: boolean}): RoomBounds?
 	local candidates: {{room: RoomBounds, weight: number}} = {}
 	local total = 0
 	for id, room in rooms do
-		if id == here or exclude[id] or now < (self.roomFailedUntil[id] or 0) then
+		if id == here or exclude[id] or now < (self.roomFailedUntil[id] or 0) or not self:AllowsPlace(room.center) then
 			continue
 		end
 		local declared = RoomGraph.Rooms[id]

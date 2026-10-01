@@ -45,7 +45,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /currency n, /setcurrency n, /resettutorial, /results [kind], /spectate [off], /joedebug [on|off], /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /stage n, /resettutorial, /results [kind], /spectate [off], /joedebug [on|off], /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -226,7 +226,7 @@ handlers["spectate"] = function(player, args)
 		return
 	end
 
-	sendPhase(player, "Active", RoundConfig.Phases.Active, players)
+	sendPhase(player, "Active", RoundConfig.GetStage(1).activeSeconds, players)
 	reply(player, ("Spectating %d player(s) — /spectate off to stop"):format(#players - 1), "success")
 end
 
@@ -270,6 +270,18 @@ handlers["hide"] = function(player, args)
 	else
 		reply(player, "Could not enter " .. spotId .. " (full, on cooldown, or out of reach)", "error")
 	end
+end
+
+-- Sets which stages this account has unlocked: /stage 3 opens all three.
+handlers["stage"] = function(player, args)
+	local stage = math.floor(tonumber(args[1]) or 0)
+	local maxStage = #RoundConfig.Stages
+	if stage < 1 or stage > maxStage then
+		reply(player, `Usage: /stage 1-{maxStage}`, "error")
+		return
+	end
+	Loader.DataManager:SetValue(player, "HighestStage", stage - 1)
+	reply(player, `Stages 1-{stage} unlocked`, "success")
 end
 
 handlers["resettutorial"] = function(player)

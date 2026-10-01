@@ -53,6 +53,12 @@ export type GameEvents = {
 	RankChanged: Event<(Player, number, number)>,
 	QuestCompleted: Event<(Player, number)>,
 	ShopPurchase: Event<(Player, string, number)>,
+	DoorUsed: Event<(Player, string)>,
+	ShortcutUsed: Event<(Player, string)>,
+	SecretTaken: Event<(Player)>,
+	SecretDelivered: Event<(Player)>,
+	StageUnlocked: Event<(Player, number)>,
+	HouseChanged: Event<(string, string)>,
 }
 
 local function event(): any
@@ -92,6 +98,12 @@ local GameEvents: GameEvents = {
 	RankChanged = event(),
 	QuestCompleted = event(),
 	ShopPurchase = event(),
+	DoorUsed = event(),
+	ShortcutUsed = event(),
+	SecretTaken = event(),
+	SecretDelivered = event(),
+	StageUnlocked = event(),
+	HouseChanged = event(),
 }
 
 return GameEvents

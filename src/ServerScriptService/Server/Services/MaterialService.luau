@@ -21,6 +21,8 @@ local RequestMaterials = Packet("RequestMaterials")
 local CollectMaterial = Packet("CollectMaterial")
 
 local SPAWN_TAG = "JoeMaterialSpawn"
+local SPILL_PREFIX = "spill_"
+local SPILL_SPREAD = 2.5
 local ASSET_FOLDER = "Materials"
 local OUTSIDE_ROOM = "Outside"
 -- Stand-ins until ReplicatedStorage.Assets.Materials has real models, coloured so rarity reads.
@@ -48,6 +50,8 @@ local MaterialService = {}
 local log = Log.new("MaterialService")
 local nodes: { [string]: Node } = {}
 local warnedModel: { [string]: boolean } = {}
+local spillAnchors: { BasePart } = {}
+local spillCount = 0
 
 -- A node is "deep" when its room has no door to the outside; Rare and Secret materials are
 -- forced into those rooms so the good loot is never in the first room.
@@ -130,6 +134,10 @@ local function clearNodes()
 		end
 	end
 	table.clear(nodes)
+	for _, anchor in spillAnchors do
+		anchor:Destroy()
+	end
+	table.clear(spillAnchors)
 end
 
 local function placeNode(part: BasePart, materialId: string)
@@ -160,7 +168,11 @@ end
 local function weightedNodesByRarity(): { [string]: { BasePart } }
 	local byRarity: { [string]: { BasePart } } = {}
 
+	local StageService = Loader.StageService
 	for _, part in Maps.TaggedParts(SPAWN_TAG) do
+		if not StageService:IsOpenAt(part.Position) then
+			continue
+		end
 		local rarity = part:GetAttribute("Rarity")
 		if type(rarity) ~= "string" or not CraftingConfig.Spawning.RarityWeights[rarity] then
 			log:Warn("%s has Rarity='%s', expected one of Common, Uncommon, Rare, Secret",
@@ -194,14 +206,40 @@ local function weightedNodesByRarity(): { [string]: { BasePart } }
 	return byRarity
 end
 
+-- One Rare material on a garage node, so the Power Plant trip window is always worth using.
+local function seedGarage(byRarity: { [string]: { BasePart } }): number
+	local rares = CraftingConfig.MaterialsOfRarity("Rare" :: any, "Base" :: any)
+	if #rares == 0 then
+		return 0
+	end
+	for _, group in byRarity do
+		for _, part in group do
+			local uid = part:GetAttribute("SpawnId")
+			if roomIdOf(part) == CraftingConfig.Spawning.GarageRoom and type(uid) == "string" and not nodes[uid] then
+				placeNode(part, rares[math.random(#rares)])
+				return 1
+			end
+		end
+	end
+	return 0
+end
+
 function MaterialService:Populate()
 	clearNodes()
 
+	local stage = Loader.RoundService:GetStage()
 	local byRarity = weightedNodesByRarity()
 	local budget = CraftingConfig.Spawning.TotalNodes
 	local filled = 0
 
+	if table.find(stage.materialRarities, "Rare") then
+		filled += seedGarage(byRarity)
+	end
+
 	for rarity, guaranteed in CraftingConfig.Spawning.Guaranteed do
+		if not table.find(stage.materialRarities, rarity) then
+			continue
+		end
 		local group = byRarity[rarity]
 		local ids = CraftingConfig.MaterialsOfRarity(rarity :: any)
 		if not group or #ids == 0 then
@@ -210,10 +248,18 @@ function MaterialService:Populate()
 		end
 
 		local want = math.min(guaranteed, #group, budget - filled)
-		for index = 1, want do
-			placeNode(group[index], ids[math.random(#ids)])
-			filled += 1
+		local placed = 0
+		for _, part in group do
+			if placed >= want then
+				break
+			end
+			if nodes[part:GetAttribute("SpawnId") :: any] then
+				continue
+			end
+			placeNode(part, ids[math.random(#ids)])
+			placed += 1
 		end
+		filled += placed
 		if want < guaranteed then
 			log:Warn("wanted %d %s nodes but the house only offers %d", guaranteed, rarity, #group)
 		end
@@ -221,6 +267,37 @@ function MaterialService:Populate()
 
 	broadcast()
 	log:Info("populated %d material nodes", filled)
+end
+
+-- Materials a caught player dropped, laid in a loose ring where Joe grabbed them. They stay
+-- for the rest of the round for anyone to pick up.
+function MaterialService:Spill(position: Vector3, materials: { [string]: number })
+	local units: { string } = {}
+	for materialId, count in materials do
+		for _ = 1, count do
+			table.insert(units, materialId)
+		end
+	end
+	for index, materialId in units do
+		spillCount += 1
+		local angle = (index / #units) * math.pi * 2
+		local anchor = Instance.new("Part")
+		anchor.Name = "Spill"
+		anchor.Anchored = true
+		anchor.CanCollide = false
+		anchor.CanQuery = false
+		anchor.CanTouch = false
+		anchor.Transparency = 1
+		anchor.Size = Vector3.one
+		anchor.CFrame = CFrame.new(position + Vector3.new(math.cos(angle), 0, math.sin(angle)) * SPILL_SPREAD)
+		anchor:SetAttribute("SpawnId", `{SPILL_PREFIX}{spillCount}`)
+		anchor.Parent = Maps.Materials()
+		table.insert(spillAnchors, anchor)
+		placeNode(anchor, materialId)
+	end
+	if #units > 0 then
+		broadcast()
+	end
 end
 
 function MaterialService:GetNode(uid: string): Node?

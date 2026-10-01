@@ -7,7 +7,7 @@ local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 return {
 	Name = "Folding Ladder",
 	Icon = ImagesConfig.Craft("Wood"),
-	Description = "Reaches the attic hatch and the high windows.",
+	Description = "Set it at a ladder spot to open a climb for the whole team.",
 	Required = {
 		Plank = 4,
 		Scrap = 2,
@@ -16,7 +16,8 @@ return {
 	Level = 2,
 	CraftSeconds = 8,
 	Use = Enums.ItemUse.Reach,
-	Target = Enums.ItemTarget.Prop,
+	Target = Enums.ItemTarget.Self,
 	Charges = 1,
 	Cooldown = 0,
+	Stage = 3,
 }

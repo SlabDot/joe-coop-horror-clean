@@ -28,6 +28,10 @@ return {
 	-- { [recipeId] = true }. Recipes persist so a returning player keeps what they learned.
 	DiscoveredRecipes = {},
 
+	-- Highest house stage this account has escaped; the next stage is unlocked. The only thing
+	-- about a match that is saved.
+	HighestStage = 0,
+
 	Stats = {
 		Wins = 0,
 		Escapes = 0,

@@ -42,7 +42,7 @@ local phaseTimer: TimerKit.Timer = TimerKit.Start(0)
 local matchId = 0
 local matchPlayers: { [Player]: MatchPlayer } = {}
 local lobbyCooldown: TimerKit.Timer? = nil
-local difficulty: RoundConfig.DifficultyId = RoundConfig.Difficulty.Default
+local stageId = 1
 
 local function statusList(): { { userId: number, status: PlayerStatus } }
 	local list: { { userId: number, status: PlayerStatus } } = {}
@@ -58,6 +58,7 @@ local function broadcastState()
 		startedAt = phaseTimer.startedAt,
 		duration = phaseTimer.duration,
 		matchId = matchId,
+		stage = stageId,
 		players = statusList(),
 	})
 end
@@ -141,6 +142,7 @@ function RoundService:Leave(player: Player): boolean
 		return false
 	end
 
+	Loader.JoeSecretService:Drop(player)
 	matchPlayers[player] = nil
 	sendToLobby(player)
 	broadcastState()
@@ -149,7 +151,20 @@ function RoundService:Leave(player: Player): boolean
 end
 
 function RoundService:GetDifficulty(): RoundConfig.Difficulty
-	return RoundConfig.Difficulty.Tiers[difficulty] or DEFAULT_DIFFICULTY
+	return RoundConfig.Difficulty.Tiers[self:GetStage().catchTier] or DEFAULT_DIFFICULTY
+end
+
+function RoundService:GetStageId(): number
+	return stageId
+end
+
+function RoundService:GetStage(): RoundConfig.Stage
+	return RoundConfig.GetStage(stageId)
+end
+
+-- Seconds the stage's round clock runs for.
+function RoundService:ActiveSeconds(): number
+	return self:GetStage().activeSeconds
 end
 
 -- Seats the player back at their own house spawn, which is how a survivable catch puts them
@@ -209,11 +224,8 @@ function RoundService:CanStart(): boolean
 	return true
 end
 
-function RoundService:StartRound(
-	party: { Player },
-	difficultyId: RoundConfig.DifficultyId?,
-	countdownSeconds: number?
-): boolean
+-- With no stage, the party plays the highest stage every member has unlocked.
+function RoundService:StartRound(party: { Player }, stage: number?, countdownSeconds: number?): boolean
 	if not self:CanStart() then
 		return false
 	end
@@ -229,9 +241,7 @@ function RoundService:StartRound(
 	end
 
 	matchId += 1
-	difficulty = if difficultyId and RoundConfig.Difficulty.Tiers[difficultyId]
-		then difficultyId
-		else RoundConfig.Difficulty.Default
+	stageId = stage or self:_sharedStage(party)
 	table.clear(matchPlayers)
 	local seat = 0
 	for _, player in party do
@@ -245,6 +255,15 @@ function RoundService:StartRound(
 	Loader.MatchmakingService:SetOpen(false)
 	setPhase("Countdown", math.max(0, countdownSeconds or RoundConfig.Phases.Countdown))
 	return true
+end
+
+function RoundService:_sharedStage(party: { Player }): number
+	local StageService = Loader.StageService
+	local shared = StageService:MaxStage()
+	for _, player in party do
+		shared = math.min(shared, StageService:HighestUnlocked(player))
+	end
+	return math.max(1, shared)
 end
 
 -- Everyone left before the house opened. Nothing was played, so there is no result screen and
@@ -275,7 +294,7 @@ function RoundService:_beginActive()
 		entry.joinedAt = TimerKit.Now()
 	end
 
-	setPhase("Active", RoundConfig.Phases.Active)
+	setPhase("Active", self:ActiveSeconds())
 	GameEvents.RoundStarted:Fire(matchId, self:GetPlayers())
 end
 
@@ -326,7 +345,7 @@ function RoundService:EndRound(outcome: GameEvents.RoundOutcome)
 	end
 
 	GameEvents.RoundEnded:Fire(matchId, outcome, secondsLeft)
-	log:Info("match %d ended: %s", matchId, outcome)
+	log:Info("match %d (stage %d) ended: %s", matchId, stageId, outcome)
 end
 
 function RoundService:_returnToLobby()
@@ -379,6 +398,7 @@ function RoundService:Start()
 			startedAt = phaseTimer.startedAt,
 			duration = phaseTimer.duration,
 			matchId = matchId,
+			stage = stageId,
 			players = statusList(),
 		})
 	end)

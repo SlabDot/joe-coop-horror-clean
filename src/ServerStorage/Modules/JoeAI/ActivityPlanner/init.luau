@@ -49,6 +49,7 @@ function ActivityPlanner.new(
 		generation = 0,
 		destroyed = false,
 		upperFloorCheck = nil,
+		placeFilter = nil,
 		nextPlanId = 1,
 		lastAmbientRouteId = nil,
 		pressureDeferredUntilByMemberSector = {},
@@ -96,6 +97,11 @@ function ActivityPlanner.SetPhase(self: any, plan: PressurePlan, phase: Pressure
 	self:RecordPhase(plan, previous, phase)
 end
 
+function ActivityPlanner.AllowsPlace(self: any, position: Vector3): boolean
+	local filter = self.placeFilter
+	return filter == nil or filter(position)
+end
+
 function ActivityPlanner.GetReachableNode(
 	self: any,
 	nodes: {RouteNode},
@@ -109,6 +115,7 @@ function ActivityPlanner.GetReachableNode(
 		end
 		if self:IsNodeCooling(node.id)
 			or (not requireRetreatForGroupId and contains(self.lastNodeIds, node.id))
+			or not self:AllowsPlace(node.position)
 		then
 			continue
 		end

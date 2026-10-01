@@ -18,4 +18,5 @@ return {
 	Target = Enums.ItemTarget.Prop,
 	Charges = 4,
 	Cooldown = 1,
+	Stage = 2,
 }

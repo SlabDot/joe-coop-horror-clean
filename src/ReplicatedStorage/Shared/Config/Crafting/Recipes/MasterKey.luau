@@ -6,7 +6,7 @@ local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 return {
 	Name = "Master Key",
 	Icon = "",
-	Description = "Cut from the blank. Opens every lock in the house.",
+	Description = "Cut from the blank. Opens any one padlock or door.",
 	Required = {
 		KeyBlank = 1,
 		Gear = 2,
@@ -16,7 +16,7 @@ return {
 	CraftSeconds = 15,
 	Use = Enums.ItemUse.UnlockDoor,
 	Target = Enums.ItemTarget.Door,
-	Charges = 99,
+	Charges = 1,
 	Cooldown = 0,
-	RevealedBy = { "FuseCoupler" },
+	Stage = 3,
 }

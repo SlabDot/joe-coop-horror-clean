@@ -76,7 +76,7 @@ function PuzzleService:FlashAlarms()
 	end)
 end
 
-function PuzzleService:_raiseAlarm(player: Player, position: Vector3)
+function PuzzleService:RaiseAlarm(player: Player, position: Vector3)
 	local profile = JoeConfig.Hearing[ALARM_NOISE]
 	GameEvents.NoiseEmitted:Fire(player, ALARM_NOISE :: any, position, profile.loudness)
 	self:FlashAlarms()
@@ -98,7 +98,7 @@ function PuzzleService:_onLaserTouched(laser: BasePart, hit: BasePart)
 	end
 	lastTrip[player] = now
 
-	self:_raiseAlarm(player, laser.Position)
+	self:RaiseAlarm(player, laser.Position)
 	Notify:FireClient(player, { text = "You tripped the laser alarm! Joe heard that.", kind = "error" })
 	log:Info("%s tripped a laser", player.Name)
 end

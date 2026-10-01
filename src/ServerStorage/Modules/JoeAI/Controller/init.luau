@@ -208,6 +208,26 @@ function Controller.SetCaughtHandler(self: any, handler: ((Player) -> boolean?)?
 	self.caughtHandler = handler
 end
 
+-- Swaps every component onto another difficulty profile; they all read it live.
+function Controller.SetDifficulty(self: any, difficulty: Difficulty)
+	local profile = Config.Difficulties[difficulty]
+	assert(profile, "Invalid Joe difficulty: " .. tostring(difficulty))
+	self.difficulty = difficulty
+	self.profile = profile
+	self.context.difficulty = difficulty
+	self.context.profile = profile
+	self.perception.profile = profile
+	self.strategy.profile = profile
+	self.activityPlanner.profile = profile
+	self.rig:SetAttribute("AIDifficulty", difficulty)
+end
+
+-- Destinations the calm-state planner may pick. Points the filter rejects (a sealed floor) are
+-- never planned to, so the routine stays where the round is played.
+function Controller.SetPlaceFilter(self: any, filter: ((Vector3) -> boolean)?)
+	self.activityPlanner.placeFilter = filter
+end
+
 function Controller.Sleep(self: any)
 	if self.destroyed then
 		return

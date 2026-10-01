@@ -60,6 +60,14 @@ local function spawnPart(): BasePart?
 	return part
 end
 
+-- Joe's senses and speed come from the stage, and his calm routine stays on its open floors.
+local function applyStage(bound: any)
+	bound:SetDifficulty(Loader.RoundService:GetStage().joe)
+	bound:SetPlaceFilter(function(position: Vector3): boolean
+		return Loader.StageService:IsOpenAt(position)
+	end)
+end
+
 -- True means this grab ends the player's round, which is what tells the jumpscare to finish them.
 local function onCaught(player: Player): boolean
 	return Loader.CatchService:RegisterCatch(player)
@@ -71,6 +79,7 @@ local function bind(joeModel: Model, bound: any)
 	bound:SetTargetFilter(targetable)
 	bound:SetCaughtHandler(onCaught)
 	if Loader.RoundService:GetPhase() == "Active" then
+		applyStage(bound)
 		bound:Wake(spawnPart())
 	else
 		bound:Sleep()
@@ -150,6 +159,7 @@ function JoeService:Start()
 		table.clear(stunsByPlayer)
 		immuneUntil = nil
 		if controller then
+			applyStage(controller)
 			controller:Wake(spawnPart())
 		end
 	end)

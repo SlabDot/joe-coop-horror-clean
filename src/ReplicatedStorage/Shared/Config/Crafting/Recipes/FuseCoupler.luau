@@ -18,5 +18,5 @@ return {
 	Target = Enums.ItemTarget.Prop,
 	Charges = 1,
 	Cooldown = 0,
-	RevealedBy = { "Cutters" },
+	Stage = 2,
 }
