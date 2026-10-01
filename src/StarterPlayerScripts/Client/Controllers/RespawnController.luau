@@ -1,4 +1,5 @@
 --!strict
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -9,9 +10,12 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local ResultsConfig = require(ReplicatedStorage.Shared.Config.ResultsConfig)
+local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
+local RoundView = require(ReplicatedStorage.Shared.Util.RoundView)
 local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
+local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
 
 local RoundResult = Packet("RoundResult")
 local RoundState = Packet("RoundState")
@@ -23,6 +27,10 @@ local JoinQueue = Packet("JoinQueue")
 local BACKDROP_IN = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local BACKDROP_OUT = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 local COUNTDOWN_PULSE_FROM = 5
+-- The authored card has free space above the title and below the timer, in card scale.
+local STAGE_LINE_Y = 0.05
+local UNLOCK_LINE_Y = 0.93
+local EXTRA_LINE_HEIGHT = 0.08
 
 local RespawnController = {}
 
@@ -43,6 +51,14 @@ local wantsQueue = false
 local queueSize = 0
 local queued = false
 local hiddenHud: { GuiObject } = {}
+
+local stageLine: TextLabel? = nil
+local unlockLine: TextLabel? = nil
+local playedStage: number? = nil
+local trackedMatch: any = nil
+local highestEscaped: number? = nil
+local highestAtStart: number? = nil
+local unlockedStages: { [number]: boolean } = {}
 
 local function labelOf(parent: Instance?, name: string): TextLabel?
 	local found = parent and parent:FindFirstChild(name)
@@ -65,6 +81,43 @@ local function resultKey(outcome: string?, status: string?): string
 		return "TimeUp"
 	end
 	return "Caught"
+end
+
+local function extraLine(template: TextLabel, name: string, y: number): TextLabel
+	local line = template:Clone()
+	line.Name = name
+	line.Position = UDim2.fromScale(template.Position.X.Scale, y)
+	line.Size = UDim2.fromScale(template.Size.X.Scale, EXTRA_LINE_HEIGHT)
+	line.Text = ""
+	line.Parent = template.Parent
+	return line
+end
+
+local function unlockText(): string
+	local now, before = highestEscaped, highestAtStart
+	if not now or not before or now <= before then
+		return ""
+	end
+	local nextStage = RoundConfig.Stages[now + 1]
+	if not nextStage then
+		return "Every stage escaped!"
+	end
+	return string.format("Stage %d unlocked: %s!", nextStage.id, nextStage.name)
+end
+
+local function paintStage()
+	if stageLine then
+		local stage = playedStage and RoundConfig.Stages[playedStage]
+		UIKit.SetText(stageLine, if stage then string.format("STAGE %d · %s", stage.id, string.upper(stage.name)) else "")
+	end
+	if unlockLine then
+		UIKit.SetText(unlockLine, unlockText())
+	end
+end
+
+local function replayRequest(): { stage: number? }
+	local stage = playedStage
+	return if stage and unlockedStages[stage] then { stage = stage } else {}
 end
 
 local function paintPlayAgain()
@@ -145,6 +198,7 @@ function RespawnController:Show(outcome: string?, status: string?)
 	end
 	paintTimer()
 	paintPlayAgain()
+	paintStage()
 
 	if frame.Visible then
 		return
@@ -211,6 +265,12 @@ function RespawnController:Start()
 		titleLabel = labelOf(card, "Title")
 		quoteLabel = labelOf(card, "Quote")
 		timerLabel = labelOf(card, "Timer")
+		if quoteLabel then
+			stageLine = extraLine(quoteLabel, "StageLine", STAGE_LINE_Y)
+			local unlock = extraLine(quoteLabel, "UnlockLine", UNLOCK_LINE_Y)
+			unlock.TextColor3 = WorldLabel.Good
+			unlockLine = unlock
+		end
 
 		buttonRow = frameOf(card, "Frame")
 		playAgain = frameOf(buttonRow, "PlayAgain")
@@ -231,7 +291,7 @@ function RespawnController:Start()
 		-- an intent: it is sent now and re-sent the moment the queue reopens.
 		wantsQueue = true
 		paintPlayAgain()
-		JoinQueue:Fire({})
+		JoinQueue:Fire(replayRequest())
 	end)
 
 	RoundResult.OnClientEvent:Connect(function(data: any)
@@ -246,6 +306,14 @@ function RespawnController:Start()
 	RoundState.OnClientEvent:Connect(function(data: any)
 		if type(data) ~= "table" then
 			return
+		end
+		local inMatch = RoundView.InMatch(data, Players.LocalPlayer.UserId)
+		if inMatch and data.phase ~= "Lobby" and type(data.stage) == "number" then
+			playedStage = data.stage
+			if data.matchId ~= trackedMatch then
+				trackedMatch = data.matchId
+				highestAtStart = highestEscaped
+			end
 		end
 		if data.phase == "Ending" then
 			if type(data.startedAt) == "number" and type(data.duration) == "number" then
@@ -264,12 +332,24 @@ function RespawnController:Start()
 		end
 		queueSize = if type(data.size) == "number" then data.size else 0
 		queued = data.inQueue == true
+		if type(data.highestStage) == "number" then
+			highestEscaped = data.highestStage
+		end
+		if type(data.stages) == "table" then
+			table.clear(unlockedStages)
+			for _, row in data.stages do
+				if type(row) == "table" and type(row.id) == "number" then
+					unlockedStages[row.id] = row.unlocked == true
+				end
+			end
+		end
 		if queued then
 			wantsQueue = false
 		elseif wantsQueue and data.open == true then
-			JoinQueue:Fire({})
+			JoinQueue:Fire(replayRequest())
 		end
 		paintPlayAgain()
+		paintStage()
 	end)
 
 	local nextTick = 0

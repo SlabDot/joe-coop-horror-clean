@@ -1,46 +1,55 @@
 --!strict
---[[
-	TutorialSteps: step numbers and names for the tutorial part of the onboarding funnel,
-	shared by TutorialController, TutorialService and AnalyticsService.
+-- The solo tutorial in the practice house, played once before the first match. TutorialService
+-- runs the steps in this order; TutorialController shows `text` and points at the step's target
+-- when the player stands still for IdleArrowSeconds. Step ids are analytics keys: never rename one.
 
-	The steps are the first-session path from docs/ROADMAP.md: read the lobby, pick a class,
-	queue, find a material, craft, reach the exit.
-
-	A step fires when the player completes its action. Started is the exception: it fires
-	when the tutorial begins. The dashboard keys history by step name, so never rename a
-	live step.
---]]
+export type Step = {
+	id: string,
+	text: string,
+}
 
 local TutorialSteps = {}
 
--- Numbers must follow the order the player does the steps: TutorialService persists
--- Tutorial.Step as a high-water mark, so a step logged out of order blocks every lower one.
-TutorialSteps.Started = 1
-TutorialSteps.LobbyShown = 2
-TutorialSteps.ClassPicked = 3
-TutorialSteps.QueueEntered = 4
-TutorialSteps.MatchStarted = 5
-TutorialSteps.FirstMaterialPicked = 6
-TutorialSteps.FirstCraft = 7
-TutorialSteps.FirstEscape = 8
+TutorialSteps.Steps = {
+	{ id = "PickUp", text = "Pick up 3 Scrap and 1 Tape in the yard" },
+	{ id = "Craft", text = "Open crafting and make a Crowbar" },
+	{ id = "BreakIn", text = "Pry the boards off the back door with your Crowbar" },
+	{ id = "Trap", text = "Walk down the hall" },
+	{ id = "Hide", text = "The alarm called Joe! Hide in the locker until he leaves" },
+	{ id = "Sneak", text = "Take the key behind Joe. Sneak, or throw the Noise Maker to pull him away" },
+	{ id = "Escape", text = "Unlock the front door with the key and stand in the exit" },
+	{ id = "Done", text = "You escaped! Now go play with others" },
+} :: { Step }
 
--- Reaching this step completes the tutorial (a backstop; the client also fires an
--- explicit { Type = "Complete" }).
-TutorialSteps.Final = TutorialSteps.FirstEscape
+-- Seconds without moving before an arrow points at the next thing.
+TutorialSteps.IdleArrowSeconds = 20
+-- Scrap paid for finishing the first time. Skipping or replaying pays nothing.
+TutorialSteps.Reward = 100
+-- Seconds the "You escaped" step shows before the player lands in the lobby.
+TutorialSteps.DoneSeconds = 4
 
--- 0 is not a funnel step; it exists for the drop-off log's label lookup.
-local Names: { [number]: string } = {
-	[0] = "NotStarted",
-	[TutorialSteps.Started] = "Started",
-	[TutorialSteps.LobbyShown] = "Lobby_Shown",
-	[TutorialSteps.ClassPicked] = "Class_Picked",
-	[TutorialSteps.QueueEntered] = "Queue_Entered",
-	[TutorialSteps.MatchStarted] = "Match_Started",
-	[TutorialSteps.FirstMaterialPicked] = "First_Material_Picked",
-	[TutorialSteps.FirstCraft] = "First_Craft",
-	[TutorialSteps.FirstEscape] = "First_Escape",
+TutorialSteps.Materials = { Scrap = 3, Tape = 1 }
+TutorialSteps.Craft = "Crowbar"
+TutorialSteps.Distraction = "NoiseMaker"
+
+-- The scripted Joe. He does the same thing every time so the lesson cannot go wrong.
+TutorialSteps.Joe = {
+	WalkSpeed = 11,
+	-- Seconds he looks around the laser before going back to the TV.
+	SearchSeconds = 4,
+	-- Seconds he stands at a thrown Noise Maker before going back.
+	DistractedSeconds = 7,
+	-- Studs at which he grabs a player who is not hidden.
+	CatchRadius = 5,
+	-- Studs at which he notices a player in plain sight when he arrives at the laser.
+	SpotRadius = 30,
+	-- Seconds a MoveTo may take before he is placed at the target, so he never gets stuck.
+	WalkTimeout = 12,
 }
 
-TutorialSteps.Names = Names
+TutorialSteps.ExitHoldSeconds = 3
+TutorialSteps.ExitRadius = 7
+-- Studs between practice houses, one per player, along X from the template's position.
+TutorialSteps.HouseSpacing = 400
 
 return TutorialSteps

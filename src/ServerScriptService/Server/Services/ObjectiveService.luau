@@ -9,6 +9,7 @@ require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
 local PacketGuard = require(ServerScriptService.Modules.PacketGuard)
+local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
@@ -64,14 +65,15 @@ local codes: { [string]: Code } = {}
 local retryAt: { [Player]: number } = {}
 local savedLooks: { [BasePart]: SavedLook } = {}
 local active = false
-local keysRequired = 0
-local keysFound = 0
+local stageId = 1
+local holders: { [string]: Player } = {}
 
 for _, objective in RoundConfig.Objectives do
 	byId[objective.id] = objective
-	if objective.key then
-		keysRequired += 1
-	end
+end
+
+local function inStage(objective: RoundConfig.Objective): boolean
+	return objective.stage <= stageId
 end
 
 local function statusOf(objective: RoundConfig.Objective): ObjectiveStatus
@@ -89,20 +91,24 @@ end
 local function snapshot(): { [string]: any }
 	local list = {}
 	for _, objective in RoundConfig.Objectives do
+		if not inStage(objective) then
+			continue
+		end
 		table.insert(list, {
 			id = objective.id,
 			name = objective.name,
+			needs = objective.needs,
 			kind = objective.kind,
-			key = objective.key == true,
 			state = statusOf(objective),
 			requiresItem = objective.requiresItem,
 		})
 	end
+	local JoeSecretService = Loader.JoeSecretService
 	return {
 		active = active,
+		stage = stageId,
 		objectives = list,
-		keysFound = keysFound,
-		keysRequired = keysRequired,
+		secret = if JoeSecretService then JoeSecretService:Snapshot() else nil,
 		exitsOpen = ObjectiveService:ExitsOpen(),
 	}
 end
@@ -149,6 +155,11 @@ local function reject(player: Player, id: string, reason: string, text: string?)
 	if text then
 		Notify:FireClient(player, { text = text, kind = "error" })
 	end
+end
+
+local function itemName(itemId: string): string
+	local recipe = CraftingConfig.GetRecipe(itemId)
+	return if recipe then recipe.Name else itemId
 end
 
 -- Props are the world half of an objective: a key that vanishes when taken, lasers that go dark.
@@ -238,47 +249,107 @@ local function drawClue(part: BasePart, code: Code)
 	janitor:Add(gui, "Destroy")
 end
 
+-- Exits open once someone carries Joe's secret; that is the whole match's goal.
 function ObjectiveService:ExitsOpen(): boolean
-	return active and keysRequired > 0 and keysFound >= keysRequired
+	local JoeSecretService = Loader.JoeSecretService
+	return active and JoeSecretService ~= nil and JoeSecretService:ExitsOpen()
 end
 
 function ObjectiveService:IsComplete(objectiveId: string): boolean
 	return done[objectiveId] == true
 end
 
-function ObjectiveService:KeysFound(): number
-	return keysFound
+function ObjectiveService:IsInStage(objectiveId: string): boolean
+	local objective = byId[objectiveId]
+	return objective ~= nil and inStage(objective)
+end
+
+function ObjectiveService:Get(objectiveId: string): RoundConfig.Objective?
+	return byId[objectiveId]
+end
+
+function ObjectiveService:Broadcast()
+	if active then
+		broadcast()
+	end
+end
+
+-- For gates another system opens: boards, padlocks, ladders, the vault, the secret.
+function ObjectiveService:CompleteGate(player: Player, objectiveId: string, position: Vector3?): boolean
+	local objective = byId[objectiveId]
+	if not active or not objective or not inStage(objective) or done[objectiveId] then
+		return false
+	end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local at = position or (if root and root:IsA("BasePart") then root.Position else Vector3.zero)
+	self:_complete(player, objective, at)
+	return true
 end
 
 function ObjectiveService:_complete(player: Player, objective: RoundConfig.Objective, position: Vector3)
 	done[objective.id] = true
-	if objective.key then
-		keysFound += 1
-	end
 
 	local profile = JoeConfig.Hearing[objective.noise]
 	if profile then
 		GameEvents.NoiseEmitted:Fire(player, objective.noise :: any, position, profile.loudness)
 	end
+	if objective.alarmUnless and not done[objective.alarmUnless] then
+		Loader.PuzzleService:RaiseAlarm(player, position)
+		GameEvents.ShortcutUsed:Fire(player, objective.id)
+		Notify:FireClient(player, { text = "The alarm went off! Joe is coming.", kind = "error" })
+	end
 	applyProps(objective.id, true)
 	if objective.unlocksDoor then
 		Loader.DoorService:ReleaseById(objective.unlocksDoor)
 	end
+	local item = objective.grantsItem
+	if item then
+		local recipe = CraftingConfig.GetRecipe(item)
+		Loader.InventoryService:AddItem(player, item, if recipe then recipe.Charges else 1)
+		holders[objective.id] = player
+	end
 
-	GameEvents.ObjectiveCompleted:Fire(player, objective.id, keysFound)
+	GameEvents.ObjectiveCompleted:Fire(player, objective.id, 0)
 	ObjectiveResult:FireClient(player, { objectiveId = objective.id, ok = true })
-	log:Info("%s completed '%s' (keys %d/%d)", player.Name, objective.id, keysFound, keysRequired)
+	log:Info("%s completed '%s'", player.Name, objective.id)
 
 	refreshPrompts()
 	broadcast()
 
-	if objective.key and self:ExitsOpen() then
-		Loader.DoorService:ReleaseExitDoors()
-		notifyTeam(`All {keysRequired} keys! The balcony EXIT is open. Get out!`, "success")
-	elseif objective.key then
-		notifyTeam(`{player.DisplayName} found a key ({keysFound}/{keysRequired})`, "success")
+	if item then
+		notifyTeam(`{player.DisplayName} has the {itemName(item)}`, "success")
 	else
 		notifyTeam(`{player.DisplayName}: {objective.name}`, "success")
+	end
+end
+
+-- A player leaving the round with a key nobody has used yet would make the round unwinnable,
+-- so the key goes back where it was found.
+function ObjectiveService:ReturnItems(player: Player)
+	if not active then
+		return
+	end
+	local returned = false
+	for id, holder in holders do
+		local objective = byId[id]
+		if holder ~= player or not objective then
+			continue
+		end
+		holders[id] = nil
+		if objective.spentBy and done[objective.spentBy] then
+			continue
+		end
+		if objective.grantsItem and player.Parent then
+			Loader.InventoryService:RemoveItem(player, objective.grantsItem)
+		end
+		done[id] = nil
+		applyProps(id, false)
+		returned = true
+		notifyTeam(`The {itemName(objective.grantsItem or id)} is back where it was found.`, "info")
+	end
+	if returned then
+		refreshPrompts()
+		broadcast()
 	end
 end
 
@@ -289,9 +360,12 @@ function ObjectiveService:_onHoldBegan(player: Player, prompt: ProximityPrompt)
 	end
 	holds[player] = { prompt = prompt, startedAt = os.clock() }
 
-	local item = byId[id].requiresItem
+	local objective = byId[id]
+	local item = objective.requiresItem
 	if item and not Loader.InventoryService:FindItem(player, item) then
-		reject(player, id, "MissingItem", `You need a {item}`)
+		reject(player, id, "MissingItem", `You need a {itemName(item)}`)
+	elseif objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
+		reject(player, id, "NoItemSpace", "Your hands are full. Drop a tool first.")
 	end
 end
 
@@ -325,10 +399,14 @@ function ObjectiveService:_onTriggered(player: Player, prompt: ProximityPrompt)
 		reject(player, id, "OutOfReach")
 		return
 	end
+	if objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
+		reject(player, id, "NoItemSpace", "Your hands are full. Drop a tool first.")
+		return
+	end
 
 	local item = objective.requiresItem
 	if item and not Loader.InventoryService:ConsumeCharge(player, item) then
-		reject(player, id, "MissingItem", `You need a {item}`)
+		reject(player, id, "MissingItem", `You need a {itemName(item)}`)
 		return
 	end
 
@@ -365,12 +443,43 @@ function ObjectiveService:_onCode(player: Player, objectiveId: string, attempt: 
 	self:_complete(player, objective, part.Position)
 end
 
+-- A gate whose door was forced or picked is open, whatever opened it.
+function ObjectiveService:_onDoorOpened(player: Player?, doorId: string)
+	if not active or not player then
+		return
+	end
+	for _, objective in RoundConfig.Objectives do
+		local doorIds = objective.doorIds
+		if doorIds and table.find(doorIds, doorId) and inStage(objective) and not done[objective.id] then
+			local door = Loader.DoorService:FindDoor(doorId)
+			self:_complete(player, objective, if door then door:GetPivot().Position else Vector3.zero)
+		end
+	end
+end
+
+function ObjectiveService:_buildPrompt(id: string, part: BasePart)
+	local objective = byId[id]
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = PROMPT_NAME
+	prompt.ActionText = if objective.kind == "Code" then "Enter code" else objective.name
+	prompt.ObjectText = if objective.requiresItem then `Needs {itemName(objective.requiresItem)}` else ""
+	prompt.HoldDuration = objective.holdSeconds
+	prompt.MaxActivationDistance = GameConfig.Interaction.Reach
+	prompt.RequiresLineOfSight = false
+	prompt:SetAttribute(ID_ATTRIBUTE, id)
+	prompt:SetAttribute("ObjectiveKind", objective.kind)
+	prompt.Parent = part
+	janitor:Add(prompt, "Destroy")
+	prompts[prompt] = id
+end
+
 function ObjectiveService:_setup()
 	self:_teardown()
 	active = true
+	stageId = Loader.RoundService:GetStageId()
 
 	for _, objective in RoundConfig.Objectives do
-		if objective.kind == "Code" then
+		if objective.kind == "Code" and inStage(objective) then
 			codes[objective.id] = newCode()
 		end
 	end
@@ -379,6 +488,9 @@ function ObjectiveService:_setup()
 		local id = instance:GetAttribute(ID_ATTRIBUTE)
 		if type(id) ~= "string" or not byId[id] then
 			log:Warn("node '%s' at %s has no Objectives config row", tostring(id), instance:GetFullName())
+			continue
+		end
+		if not inStage(byId[id]) then
 			continue
 		end
 		if nodeParts[id] then
@@ -391,20 +503,7 @@ function ObjectiveService:_setup()
 			continue
 		end
 		nodeParts[id] = part
-
-		local objective = byId[id]
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = PROMPT_NAME
-		prompt.ActionText = if objective.kind == "Code" then "Enter code" else objective.name
-		prompt.ObjectText = if objective.requiresItem then `Needs {objective.requiresItem}` else objective.name
-		prompt.HoldDuration = objective.holdSeconds
-		prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-		prompt.RequiresLineOfSight = false
-		prompt:SetAttribute(ID_ATTRIBUTE, id)
-		prompt:SetAttribute("ObjectiveKind", objective.kind)
-		prompt.Parent = part
-		janitor:Add(prompt, "Destroy")
-		prompts[prompt] = id
+		self:_buildPrompt(id, part)
 	end
 
 	for _, clue in Maps.Tagged(CLUE_TAG) do
@@ -413,14 +512,13 @@ function ObjectiveService:_setup()
 		local part = firstPart(clue)
 		if code and part then
 			drawClue(part, code)
-		else
-			log:Warn("code clue %s names no Code objective", clue:GetFullName())
 		end
 	end
 
 	for _, objective in RoundConfig.Objectives do
 		applyProps(objective.id, false)
-		if not nodeParts[objective.id] then
+		local needsNode = objective.kind == "Hold" or objective.kind == "Code"
+		if needsNode and inStage(objective) and not nodeParts[objective.id] then
 			log:Warn("objective '%s' has no ObjectiveNode in the house", objective.id)
 		end
 	end
@@ -438,13 +536,47 @@ function ObjectiveService:_teardown()
 	table.clear(codes)
 	table.clear(retryAt)
 	table.clear(done)
+	table.clear(holders)
 	active = false
-	keysFound = 0
+end
+
+-- Pressing the needed tool's key at a gate does what holding its prompt would.
+function ObjectiveService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	if not active then
+		return nil
+	end
+	for prompt, id in prompts do
+		local objective = byId[id]
+		local part = prompt.Parent
+		if objective.requiresItem ~= itemId or not part or not part:IsA("BasePart") then
+			continue
+		end
+		if (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+			continue
+		end
+		if statusOf(objective) ~= "Available" then
+			return false, "Locked"
+		end
+		if objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
+			Notify:FireClient(player, { text = "Your hands are full. Drop a tool first.", kind = "error" })
+			return false, "NoItemSpace"
+		end
+		if not Loader.InventoryService:ConsumeCharge(player, itemId) then
+			return false, "NotCarried"
+		end
+		self:_complete(player, objective, part.Position)
+		return true
+	end
+	return nil
 end
 
 function ObjectiveService:Init() end
 
 function ObjectiveService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	PacketGuard.connect(RequestObjectives, "RequestObjectives", 1, function(player)
 		ObjectiveSnapshot:FireClient(player, snapshot())
 	end)
@@ -472,8 +604,16 @@ function ObjectiveService:Start()
 		end
 	end)
 
+	GameEvents.DoorOpened:Connect(function(player: Player?, doorId: string)
+		self:_onDoorOpened(player, doorId)
+	end)
+
+	-- Runs after the other house systems have reset, so the first snapshot already shows the
+	-- secret and the stage's padlocks.
 	GameEvents.RoundStarted:Connect(function()
-		self:_setup()
+		task.defer(function()
+			self:_setup()
+		end)
 	end)
 
 	GameEvents.RoundEnded:Connect(function()
@@ -481,7 +621,12 @@ function ObjectiveService:Start()
 		broadcast()
 	end)
 
+	GameEvents.PlayerCaught:Connect(function(player: Player)
+		self:ReturnItems(player)
+	end)
+
 	Players.PlayerRemoving:Connect(function(player)
+		self:ReturnItems(player)
 		holds[player] = nil
 		retryAt[player] = nil
 	end)

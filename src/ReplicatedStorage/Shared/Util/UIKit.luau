@@ -8,7 +8,7 @@
 	the light front face (usually with a UIGradient/UIStroke on it). Both carry
 	the SAME string.
 
-		Currencys.Bananas.Quantity            TextLabel  TextColor3 = black
+		Panel.Frame.Header.FrameName          TextLabel  TextColor3 = black
 		  └─ TextLabel                        TextLabel  TextColor3 = white  <- the one you read
 
 	Writing only the outer label leaves the old value visibly stacked on top of

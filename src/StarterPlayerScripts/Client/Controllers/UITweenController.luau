@@ -13,7 +13,6 @@ local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 local controllers = script.Parent
 local UIAnim = require(controllers:WaitForChild("UIAnim"))
 local parts = controllers:WaitForChild("UITweenParts")
-local GuiTree = require(parts:WaitForChild("GuiTree"))
 local Hover = require(parts:WaitForChild("Hover"))
 local Decor = require(parts:WaitForChild("Decor"))
 local IconLife = require(parts:WaitForChild("IconLife"))
@@ -24,7 +23,6 @@ local SHOP_FRAMES = {
 	PremiumShop = true,
 }
 
-local CURRENCY_ICON_PATH = { "Currencys", "Bananas", "Icon" }
 local ICON_RAILS = { "LeftButtons", "TopButtons", "ButtonDoubles" }
 
 -- Keep "Settings" in step with HUDController's PANEL_NAMES; the rest are non-panel
@@ -71,8 +69,6 @@ end
 
 -- Curated rather than blanket: these are the icons a player looks at all session.
 local function decorateHud(hud: Instance)
-	Decor.AddShine(GuiTree.Resolve(hud, CURRENCY_ICON_PATH))
-
 	for _, railName in ipairs(ICON_RAILS) do
 		local rail = hud:FindFirstChild(railName)
 		if rail then
@@ -83,7 +79,6 @@ local function decorateHud(hud: Instance)
 			end
 		end
 	end
-	IconLife.Register(GuiTree.Resolve(hud, CURRENCY_ICON_PATH))
 end
 
 local function hookPanelGuis()
@@ -113,11 +108,6 @@ local function hookPanelGuis()
 			hookBoth(gui)
 		end
 	end
-end
-
-function UITweenController:PopIcon(icon: Instance?)
-	if not icon then return end
-	IconLife.Pop(icon)
 end
 
 function UITweenController:OpenFrame(frame: Frame)

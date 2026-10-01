@@ -17,6 +17,7 @@ local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 local UseItem = Packet("UseItem")
 local DropItem = Packet("DropItem")
 local InteractResult = Packet("InteractResult")
+local Notify = Packet("Notify")
 
 local REACH_SLACK = 4
 -- How far a thrown distraction lands in front of the thrower when nothing is in the way.
@@ -53,11 +54,17 @@ export type UseContext = {
 
 export type UseHandler = (player: Player, context: UseContext) -> (boolean, string?)
 
+-- A system whose prompts take an item (boards, padlocks, ladder spots, the vault) answers here, so
+-- pressing the item's hotbar key in reach does what holding the prompt would. Returns nil when
+-- nothing of its own is in reach, true when it used the item, false and a reason when it refused.
+export type WorldUse = (player: Player, itemId: string, position: Vector3) -> (boolean?, string?)
+
 local CraftedItemService = {}
 
 local log = Log.new("CraftedItemService")
 local byUse: { [string]: UseHandler } = {}
 local byItem: { [string]: UseHandler } = {}
+local worldUses: { WorldUse } = {}
 local cooldowns: { [Player]: { [string]: TimerKit.Timer } } = {}
 local warnedMissing: { [string]: boolean } = {}
 
@@ -79,6 +86,10 @@ end
 
 function CraftedItemService:DefineUse(use: Enums.ItemUse, handler: UseHandler)
 	byUse[use] = handler
+end
+
+function CraftedItemService:DefineWorldUse(handler: WorldUse)
+	table.insert(worldUses, handler)
 end
 
 function CraftedItemService:DefineItem(itemId: string, handler: UseHandler)
@@ -180,8 +191,7 @@ local function nearestTeammate(player: Player, from: Vector3): Player?
 end
 
 function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, targetUserId: any): boolean
-	local RoundService = Loader.RoundService
-	if not RoundService or not RoundService:IsInRound(player) then
+	if not Loader.RoundService:IsInRound(player) and not Loader.TutorialService:IsActive(player) then
 		reply(player, itemId, false, "NotInRound")
 		return false
 	end
@@ -209,6 +219,20 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 		return false
 	end
 
+	for _, worldUse in worldUses do
+		local ok, used, reason = pcall(worldUse, player, itemId, root.Position)
+		if not ok then
+			log:Error("world use for '%s' errored: %s", itemId, tostring(used))
+		elseif used ~= nil then
+			reply(player, itemId, used, if used then nil else reason or "Failed")
+			if used then
+				startCooldown(player, itemId, recipe.Cooldown)
+				GameEvents.ObjectUsed:Fire(player, itemId, nil)
+			end
+			return used
+		end
+	end
+
 	local target, targetProblem = resolveTarget(recipe, targetUid, root.Position)
 	if targetProblem then
 		reply(player, itemId, false, targetProblem)
@@ -228,9 +252,10 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 
 	local targetPlayer: Player? = nil
 	if recipe.Target == Enums.ItemTarget.Player then
+		-- With nobody in reach the item is used on yourself, so a solo player can still use it.
 		targetPlayer = if type(targetUserId) == "number"
 			then Players:GetPlayerByUserId(targetUserId)
-			else nearestTeammate(player, root.Position)
+			else nearestTeammate(player, root.Position) or player
 		if not targetPlayer then
 			reply(player, itemId, false, "NoTarget")
 			return false
@@ -294,7 +319,10 @@ function CraftedItemService:Start()
 	self:DefineUse(Enums.ItemUse.Objective, function(player: Player, context: UseContext): (boolean, string?)
 		return false, "UseAtObjective"
 	end)
-	self:DefineUse(Enums.ItemUse.Reach, notImplemented("a placeable-prop system"))
+	-- A ladder is set up by holding the prompt at a ladder spot, where the hold is timed.
+	self:DefineUse(Enums.ItemUse.Reach, function(): (boolean, string?)
+		return false, "UseAtLadderSpot"
+	end)
 
 	-- A distraction is a noise at a chosen point rather than a bespoke system, so it works as
 	-- soon as anything listens to NoiseEmitted.
@@ -322,6 +350,9 @@ function CraftedItemService:Start()
 		if not target then
 			return false, "NoTarget"
 		end
+		if not Loader.CatchService:Heal(target) then
+			return false, "NotHurt"
+		end
 		GameEvents.PlayerRevived:Fire(target, player)
 		return true
 	end)
@@ -338,8 +369,20 @@ function CraftedItemService:Start()
 		return true
 	end)
 
-	-- Reveal is display-only: the client draws it from the state the server already sends.
-	self:DefineUse(Enums.ItemUse.Reveal, function()
+	-- A reveal names the room Joe is in right now; it never shows the player where that is.
+	self:DefineUse(Enums.ItemUse.Reveal, function(player)
+		local joe = Loader.JoeService:Position()
+		local controller = Loader.JoeService:Controller()
+		local text = "You can't pick up Joe's signal."
+		if controller and controller.state == "carEvent" then
+			text = "Joe is away from the house."
+		elseif joe then
+			local room = Loader.HouseService:RoomAt(joe)
+			text = if room then `Joe is in the {room}.`
+				elseif joe.Y < -50 then "Joe is in the basement."
+				else "Joe is outside."
+		end
+		Notify:FireClient(player, { text = text, kind = "info" })
 		return true
 	end)
 
@@ -356,6 +399,12 @@ function CraftedItemService:Start()
 		end
 		local RoundService = Loader.RoundService
 		if not RoundService or not RoundService:IsInRound(player) then
+			return
+		end
+		-- Keys and the keycard are one of a kind per round; dropping one would lose it for good.
+		local recipe = CraftingConfig.GetRecipe(data.itemId)
+		if recipe and recipe.Found and recipe.Use == Enums.ItemUse.Objective then
+			reply(player, data.itemId, false, "CannotDrop")
 			return
 		end
 		Loader.InventoryService:RemoveItem(player, data.itemId)

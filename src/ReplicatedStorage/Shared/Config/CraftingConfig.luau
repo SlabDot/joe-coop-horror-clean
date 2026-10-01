@@ -63,6 +63,8 @@ export type Recipe = {
 	Cooldown: number,
 	-- Hidden until the player has crafted one of these. Omit for a recipe known from the start.
 	RevealedBy: { string }?,
+	-- Known once the player has escaped the stage before this one (profile HighestStage >= Stage - 1).
+	Stage: number?,
 	-- Carried items this recipe consumes alongside Required materials, by item id.
 	RequiredItems: { [string]: number }?,
 	-- Hunger restored per charge. Required for Use = Eat and ignored for everything else.
@@ -110,12 +112,13 @@ end
 CraftingConfig.Carry = {
 	MaterialCapacity = 12,
 	ItemCapacity = 5,
-	-- Dropping half the stack on being downed is what makes a down cost the team something.
+	-- Share of carried materials dropped where Joe grabs a player; tools and keys are kept.
 	DropFractionOnDown = 0.5,
 }
 
 -- Ready-made tools lying around the house, placed on tagged JoeItemSpawn points by ItemSpawnService.
--- The progression tools (Crowbar, FuseCoupler, Cutters) are never found: they have to be crafted.
+-- The progression tools (Crowbar, FuseCoupler, Cutters, Ladder) are never found: they have to be
+-- crafted. Points on floors the stage seals are skipped.
 CraftingConfig.ItemSpawning = {
 	-- Items placed per round, each on a different random point.
 	Count = 4,
@@ -145,8 +148,12 @@ CraftingConfig.Spawning = {
 	RespawnSeconds = 0,
 	MaxRefillsPerNode = 0,
 	-- Guaranteed minimum of each rarity regardless of the weighted roll, so a round is never
-	-- uncraftable.
-	Guaranteed = { Common = 24, Uncommon = 14, Rare = 7, Secret = 3 },
+	-- uncraftable. Only rarities the stage allows spawn, and only on its open floors. Secret is
+	-- the Key Blank, one per house.
+	Guaranteed = { Common = 24, Uncommon = 14, Rare = 7, Secret = 1 },
+	-- The garage is the room Joe's Power Plant trip makes safe; it always holds one Rare material
+	-- in stages that spawn Rare at all.
+	GarageRoom = "Garage",
 }
 
 CraftingConfig.Materials = collect("Materials") :: { [string]: Material }
@@ -291,6 +298,10 @@ function CraftingConfig.Validate(): { string }
 
 		if recipe.Use == Enums.ItemUse.Eat and not (type(recipe.Nutrition) == "number" and recipe.Nutrition > 0) then
 			table.insert(problems, `recipe '{id}' is eaten but has Nutrition {tostring(recipe.Nutrition)}`)
+		end
+
+		if recipe.Stage ~= nil and not (type(recipe.Stage) == "number" and recipe.Stage >= 1) then
+			table.insert(problems, `recipe '{id}' has Stage {tostring(recipe.Stage)}`)
 		end
 
 		if type(recipe.Charges) == "number" and recipe.Charges < 1 then

@@ -125,9 +125,11 @@ function AnalyticsService:LogOnboardingStep(player: Player, step: number): boole
 	return true
 end
 
--- The tutorial's numbering is the funnel's first steps (see OnboardingFunnel).
-function AnalyticsService:LogTutorialStep(player: Player, step: number)
-	self:LogOnboardingStep(player, step)
+function AnalyticsService:LogTutorialStep(player: Player, stepId: string)
+	if not RobloxAnalytics or not player or not player.Parent then return end
+	safeLog(function()
+		RobloxAnalytics:LogCustomEvent(player, "TutorialStep_" .. stepId, 1)
+	end)
 end
 
 -- Returns true if the step was newly logged.
@@ -324,66 +326,6 @@ function AnalyticsService:Init()
 	end
 end
 
--- Where do players quit? Leave lines carry no UserId or name, only a bucket, and a per-server tally.
-local leaveTally: { [string]: number } = {}
-local leaveTotal = 0
-local TALLY_EVERY = 10
-
--- Attributes a leaver to the earliest thing that went wrong. Reads attributes and the funnel cache
--- because the profile is already released here.
-local function leaveBucket(player: Player): string
-	if player:GetAttribute("DataLoaded") ~= true then
-		return "Join:DuringProfileLoad"
-	end
-	if player:GetAttribute("TutorialCompleted") ~= true then
-		return "Tutorial:" .. Funnel.NameFor(funnelStep[player.UserId] or 0)
-	end
-	return "Playing"
-end
-
-local function dumpTally(reason: string)
-	if leaveTotal <= 0 then return end
-	local rows = {}
-	for bucket, n in pairs(leaveTally) do
-		table.insert(rows, { bucket = bucket, n = n })
-	end
-	table.sort(rows, function(a, b) return a.n > b.n end)
-	local parts = {}
-	for _, r in ipairs(rows) do
-		table.insert(parts, ("%s=%d(%d%%)"):format(r.bucket, r.n, math.floor(r.n / leaveTotal * 100 + 0.5)))
-	end
-	print(("[LeaveStats] %s — %d leave(s) this server | %s"):format(reason, leaveTotal, table.concat(parts, "  ")))
-end
-
-local function sessionBand(session: number): string
-	if session < 0 then return "?" end
-	if session <= 10 then return "0-10s" end
-	if session <= 60 then return "10-60s" end
-	if session <= 300 then return "1-5m" end
-	if session <= 1800 then return "5-30m" end
-	return "30m+"
-end
-
-local function logLeave(player: Player)
-	local joinTime = tonumber(player:GetAttribute("JoinTime"))
-	local session = joinTime and (os.time() - joinTime) or -1
-	local bucket = leaveBucket(player)
-
-	leaveTally[bucket] = (leaveTally[bucket] or 0) + 1
-	leaveTotal += 1
-
-	-- The dashboard groups by unique message text, so the warn stays bounded; exact seconds only go to print.
-	print(("[Leave] where=%s session=%ss"):format(bucket, session >= 0 and tostring(session) or "?"))
-	warn(("[Leave] where=%s band=%s"):format(bucket, sessionBand(session)))
-
-	if bucket:sub(1, 5) == "Join:" then
-		warn(("[Leave] where=%s band=%s — player never became playable; see [JoinTiming]")
-			:format(bucket, sessionBand(session)))
-	end
-
-	if leaveTotal % TALLY_EVERY == 0 then dumpTally("rolling") end
-end
-
 function AnalyticsService:Start()
 	local function logJoin(player: Player)
 		AnalyticsService:LogJoinStep(player, 1)
@@ -393,17 +335,6 @@ function AnalyticsService:Start()
 		-- DataLoaded is false on a failed load: the player is being kicked.
 		if not player.Parent or player:GetAttribute("DataLoaded") ~= true then return end
 		AnalyticsService:LogJoinStep(player, 2)
-		local DataManager = Loader.DataManager
-		local completed = DataManager ~= nil and DataManager:GetValue(player, "Tutorial.Completed") == true
-		local tutorial = completed and "done"
-			or Funnel.NameFor(AnalyticsService:GetOnboardingStep(player))
-
-		if completed then
-			AnalyticsService:MarkOnboardingStep(player, Funnel.TutorialFinal)
-		end
-
-		warn(("[Join] tutorial=%s funnel=%s"):format(
-			tutorial, Funnel.NameFor(AnalyticsService:GetOnboardingStep(player))))
 	end
 	Players.PlayerAdded:Connect(function(player) task.spawn(logJoin, player) end)
 	for _, player in ipairs(Players:GetPlayers()) do task.spawn(logJoin, player) end
@@ -415,8 +346,6 @@ function AnalyticsService:Start()
 			if secs and secs == secs and secs >= 0 then
 				secs = math.clamp(math.round(secs), 0, 600)
 				AnalyticsService:LogCustom(player, "JoinRevealSeconds", secs)
-				print(("[JoinTiming] #%s client REVEALED after %ds (loading screen handed off)")
-					:format(tostring(player:GetAttribute("JoinTag") or "?"), secs))
 			end
 		end
 	end)
@@ -429,7 +358,6 @@ function AnalyticsService:Start()
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
-		pcall(logLeave, player)
 		pcall(flushPlayer, player)
 		loggedJoinSteps[player.UserId] = nil
 		funnelStep[player.UserId] = nil
@@ -437,7 +365,6 @@ function AnalyticsService:Start()
 
 	game:BindToClose(function()
 		pcall(flushAll)
-		dumpTally("server closing")
 	end)
 end
 

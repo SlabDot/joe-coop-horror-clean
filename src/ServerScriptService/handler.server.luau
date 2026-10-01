@@ -18,6 +18,7 @@ local ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistr
 local JoeConfig = require(ServerStorage.Modules.JoeAI.Config)
 local JoeReplication = require(ServerStorage.Modules.JoeAI.Replication)
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
+local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 
@@ -105,6 +106,9 @@ mainRemote.OnServerEvent:Connect(function(player, action, arg1, arg2, arg3)
 		end
 		General.DoorSetHolder(arg1, player, not currentlyHolding, rootPart.Position)
 		Awareness.ReportNoise(player, clickPart.Position, JoeConfig.DoorNoiseStrength)
+		if not currentlyHolding then
+			GameEvents.DoorUsed:Fire(player, tostring(arg1:GetAttribute("DoorId") or arg1.Name))
+		end
 	elseif action == "world/drop" then
 		WorldInteractions.Release(player, arg1, arg2, 0, true)
 	elseif action == "throw/release" or action == "throw_tool" then

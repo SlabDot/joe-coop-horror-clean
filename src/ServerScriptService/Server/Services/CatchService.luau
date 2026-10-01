@@ -52,6 +52,29 @@ function CatchService:CatchesAllowed(): number
 	return #Loader.RoundService:GetDifficulty().healthAfterCatch
 end
 
+-- A Medkit undoes the player's last catch: one more catch to spare, and the health it took back.
+function CatchService:Heal(player: Player): boolean
+	local used = catches[player] or 0
+	if used <= 0 then
+		return false
+	end
+	used -= 1
+	catches[player] = used
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		local fraction = Loader.RoundService:GetDifficulty().healthAfterCatch[used]
+		if fraction then
+			capHealth(player, humanoid, math.max(humanoid.MaxHealth * fraction, 1))
+		else
+			releaseCap(player)
+			humanoid.Health = humanoid.MaxHealth
+		end
+	end
+	log:Info("%s was patched up (catches %d)", player.Name, used)
+	return true
+end
+
 function CatchService:IsInGrace(player: Player): boolean
 	local expiry = graceUntil[player]
 	return expiry ~= nil and os.clock() < expiry

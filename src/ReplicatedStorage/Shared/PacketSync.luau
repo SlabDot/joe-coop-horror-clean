@@ -19,17 +19,17 @@ Packet("PlayEffect", Packet.Any) -- server -> client { id, pos }
 Packet("AdminCommand", Packet.Any) -- client -> server { text }
 Packet("JoinTelemetry", Packet.Any) -- client -> server { revealSeconds }
 Packet("ToggleSetting", Packet.Any) -- client -> server { setting, value }
-Packet("Tutorial", Packet.Any) -- both ways { step }
+Packet("Tutorial", Packet.Any) -- server -> client { Type = "State", active, step, total, text, target? }; client -> server { Type = "Skip" | "Replay" }
 
 Packet("CurrencyUpdate", Packet.Any) -- server -> client { currency }
 Packet("EarnPopup", Packet.Any) -- server -> client { amount, source, pos = { x, y, z }? }
 
-Packet("QueueState", Packet.Any) -- server -> client { inQueue, size, needed, startsIn? }
+Packet("QueueState", Packet.Any) -- server -> client { inQueue, stage?, size, needed, startsIn?, highestStage, stages = { { id, name, size, unlocked } } }
 Packet("RequestQueue", Packet.Any) -- client -> server {}
-Packet("JoinQueue", Packet.Any) -- client -> server {}
+Packet("JoinQueue", Packet.Any) -- client -> server { stage? }
 Packet("LeaveQueue", Packet.Any) -- client -> server {}
 
-Packet("RoundState", Packet.Any) -- server -> all { phase, startedAt, duration, players = { { userId, status } } }
+Packet("RoundState", Packet.Any) -- server -> all { phase, startedAt, duration, stage, players = { { userId, status } } }
 Packet("RequestRoundState", Packet.Any) -- client -> server {}
 Packet("RoundResult", Packet.Any) -- server -> client { outcome, escaped, caught, currency, xp, secrets }
 
@@ -53,7 +53,7 @@ Packet("UseItem", Packet.Any) -- client -> server { itemId, targetUid? }
 Packet("DropItem", Packet.Any) -- client -> server { itemId }
 Packet("RecipeDiscovered", Packet.Any) -- server -> client { recipeId }
 
-Packet("ObjectiveSnapshot", Packet.Any) -- server -> all { active, objectives = { { id, name, state, requiresItem? } }, required, completed, exitsOpen }
+Packet("ObjectiveSnapshot", Packet.Any) -- server -> all { active, stage, objectives = { { id, name, needs?, state } }, secret = { carrierUserId?, delivered }, exitsOpen }
 Packet("RequestObjectives", Packet.Any) -- client -> server {}
 Packet("InteractObjective", Packet.Any) -- client -> server { objectiveId, uid? }
 Packet("ObjectiveResult", Packet.Any) -- server -> client { objectiveId, ok, reason? }
@@ -133,5 +133,7 @@ Packet("LeaveMatch", Packet.Any) -- client -> server {} quit the round early, ba
 Packet("JoeDebug", Packet.Any) -- server -> admin client { enabled, notice?, rig?, joe?, layers?, items? }, see JoeDebugService
 Packet("HidePeek", Packet.Any) -- client -> server { peeking } lean out of a hiding spot
 Packet("SubmitCode", Packet.Any) -- client -> server { objectiveId, code } keypad answer for a Code objective
+
+Packet("DropSecret", Packet.Any) -- client -> server {} put Joe's secret down where you stand
 
 return {}

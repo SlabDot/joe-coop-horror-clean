@@ -2,6 +2,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
@@ -17,9 +18,11 @@ local DOOR_TAG = "JoeDoor"
 local ID_ATTRIBUTE = "DoorId"
 local LOCKED_ATTRIBUTE = "Locked"
 local KEY_ATTRIBUTE = "KeyItem"
+-- A door authored Locked stays open in stages before this one.
+local LOCKED_FROM_ATTRIBUTE = "LockedFromStage"
 local UNIVERSAL_KEY = "MasterKey"
--- KeyItem of the EXIT door: no item opens it, only finding every house key.
-local HOUSE_KEYS = "HouseKeys"
+-- KeyItem of an exit door: no item opens it, only someone carrying Joe's secret.
+local SECRET_EXIT = "JoeSecret"
 -- Forcing a door is loud; picking one is not.
 local UNLOCK_NOISE: { [string]: string } = {
 	Crowbar = "Break",
@@ -50,8 +53,8 @@ end
 
 function DoorService:LockedHint(door: Instance): string
 	local key = door:GetAttribute(KEY_ATTRIBUTE)
-	if key == HOUSE_KEYS then
-		return "The EXIT is locked. Find all the house keys."
+	if key == SECRET_EXIT then
+		return "This way out opens once someone carries Joe's secret."
 	end
 	if type(key) == "string" and key ~= "" then
 		return `It's locked. It needs a {key}.`
@@ -65,7 +68,7 @@ function DoorService:Unlock(player: Player, door: Model, itemId: string): (boole
 	end
 	local key = door:GetAttribute(KEY_ATTRIBUTE)
 	local wrongKey = type(key) == "string" and key ~= "" and key ~= itemId and itemId ~= UNIVERSAL_KEY
-	if key == HOUSE_KEYS or wrongKey then
+	if key == SECRET_EXIT or wrongKey then
 		Notify:FireClient(player, { text = self:LockedHint(door), kind = "error" })
 		return false, "WrongKey"
 	end
@@ -106,7 +109,7 @@ end
 function DoorService:ReleaseExitDoors(): number
 	local count = 0
 	for door in lockedAtStart do
-		if door.Parent and door:GetAttribute(KEY_ATTRIBUTE) == HOUSE_KEYS then
+		if door.Parent and door:GetAttribute(KEY_ATTRIBUTE) == SECRET_EXIT then
 			self:Release(door)
 			count += 1
 		end
@@ -115,11 +118,14 @@ function DoorService:ReleaseExitDoors(): number
 end
 
 function DoorService:_resetDoors()
-	for door, locked in lockedAtStart do
+	local stage = Loader.RoundService:GetStageId()
+	for door, authored in lockedAtStart do
 		if not door.Parent then
 			lockedAtStart[door] = nil
 			continue
 		end
+		local lockedFrom = door:GetAttribute(LOCKED_FROM_ATTRIBUTE)
+		local locked = authored and (type(lockedFrom) ~= "number" or stage >= lockedFrom)
 		door:SetAttribute(LOCKED_ATTRIBUTE, locked)
 		if locked then
 			General.DoorClose(door :: any)

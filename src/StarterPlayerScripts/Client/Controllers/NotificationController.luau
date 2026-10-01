@@ -1,8 +1,4 @@
 --!strict
--- Toasts are clones of the authored HUD.Toast template (HUD.OfflineText as a fallback), so restyling the
--- template in Studio restyles every notification. Toast must not get a UIAspectRatioConstraint: it would
--- drive height from width and make short and long messages stack at different heights.
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -16,9 +12,7 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 
 local player = Players.LocalPlayer
 
--- `kind` only picks the sound. Tinting the text clashed with the authored plate, so the colour is used
--- by the code fallback alone.
-local FALLBACK_TEXT_COLOR = Color3.fromRGB(255, 255, 255)
+local TEXT_COLOR = Color3.fromRGB(255, 255, 255)
 
 local LAYER_NAME = "Notifications"
 local DISPLAY_ORDER = 5000
@@ -116,38 +110,6 @@ function NotificationController:Show(text: string, kind: string?, bottom: boolea
 	end)
 end
 
-local TEMPLATE_NAMES = { "Toast", "OfflineText" }
-local pristine: GuiObject? = nil
-local warnedMissing = false
-
--- A pristine copy is cached on first hit because other systems move and hide the live banner. A miss is
--- not cached: early toasts can beat the HUD into the tree.
-local function template(): GuiObject?
-	if pristine then return pristine end
-
-	local playerGui = player:FindFirstChildOfClass("PlayerGui")
-	local hud = playerGui and playerGui:FindFirstChild("HUD")
-	if hud then
-		for _, name in ipairs(TEMPLATE_NAMES) do
-			local live = hud:FindFirstChild(name)
-			if live and live:IsA("GuiObject") then
-				local copy = (live :: GuiObject):Clone()
-				copy.Name = "ToastTemplate"
-				copy.Visible = true
-				pristine = copy
-				return pristine
-			end
-		end
-	end
-
-	if not warnedMissing then
-		warnedMissing = true
-		warn(("[Notification] no HUD toast template (%s) yet - using the code style until there is")
-			:format(table.concat(TEMPLATE_NAMES, " / ")))
-	end
-	return nil
-end
-
 -- Fades return to each layer's authored transparency, not 0, so the banner's design survives a fade.
 type Fade = { inst: Instance, prop: string, value: number }
 
@@ -186,12 +148,6 @@ local function applyFade(fades: { Fade }, alpha: number, seconds: number?)
 			(f.inst :: any)[f.prop] = target
 		end
 	end
-end
-
--- The OUTER label of the kit's shadow + face pair; UIKit.SetText writes both.
-local function bannerLabel(root: GuiObject): TextLabel?
-	if root:IsA("TextLabel") then return root end
-	return root:FindFirstChildWhichIsA("TextLabel", true)
 end
 
 -- Marked-up text goes to the face; the shadow gets the same sentence stripped of tags, or it would be
@@ -270,83 +226,52 @@ function NotificationController:_track(key: string, toast: Toast)
 end
 
 function NotificationController:_makeToast(container: Frame, text: string, kind: string?, pinned: boolean?): Toast
-	local root: GuiObject
-	local label: TextLabel?
+	local plate = Instance.new("Frame")
+	plate.Name = "Toast"
+	plate.AutomaticSize = Enum.AutomaticSize.X
+	plate.Size = UDim2.new(0, 0, 0, 34)
+	plate.BackgroundColor3 = WorldLabel.Ink
+	plate.BackgroundTransparency = 0.15
+	plate.BorderSizePixel = 0
+	plate.ZIndex = 51
 
-	local proto = template()
-	if proto then
-		root = proto:Clone()
-		root.Name = "Toast"
-		root.Visible = true
-		-- ZIndex stays as authored. The template is sized in scale against the whole HUD, so divide by the
-		-- container's scale to keep its real on-screen size.
-		local cs = container.Size
-		local sx = (cs.X.Scale > 0) and (root.Size.X.Scale / cs.X.Scale) or root.Size.X.Scale
-		local sy = (cs.Y.Scale > 0) and (root.Size.Y.Scale / cs.Y.Scale) or root.Size.Y.Scale
-		root.Size = UDim2.new(sx, root.Size.X.Offset, sy, root.Size.Y.Offset)
-		root.AnchorPoint = Vector2.new(0.5, 0)
-		root.Position = UDim2.fromScale(0.5, 0)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = plate
 
-		label = bannerLabel(root)
-		if label then
-			-- Arbitrary text has to scale to the plate, on BOTH layers, or the face overflows its shadow.
-			label.TextScaled = true
-			for _, child in ipairs(label:GetDescendants()) do
-				if child:IsA("TextLabel") then child.TextScaled = true end
-			end
-			setToastText(label, tostring(text))
-		end
-	else
-		-- No authored banner yet: a plain plate built from the game's WorldLabel text tokens.
-		local plate = Instance.new("Frame")
-		plate.Name = "Toast"
-		plate.AutomaticSize = Enum.AutomaticSize.X
-		plate.Size = UDim2.new(0, 0, 0, 34)
-		plate.BackgroundColor3 = WorldLabel.Ink
-		plate.BackgroundTransparency = 0.15
-		plate.BorderSizePixel = 0
-		plate.ZIndex = 51
+	local edge = Instance.new("UIStroke")
+	edge.Color = Color3.new(0, 0, 0)
+	edge.Thickness = 2
+	edge.Transparency = 0.3
+	edge.Parent = plate
 
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 10)
-		corner.Parent = plate
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 14)
+	pad.PaddingRight = UDim.new(0, 14)
+	pad.Parent = plate
 
-		local edge = Instance.new("UIStroke")
-		edge.Color = Color3.new(0, 0, 0)
-		edge.Thickness = 2
-		edge.Transparency = 0.3
-		edge.Parent = plate
+	local txt = Instance.new("TextLabel")
+	txt.Name = "Label"
+	txt.AutomaticSize = Enum.AutomaticSize.X
+	txt.Size = UDim2.new(0, 0, 1, 0)
+	txt.BackgroundTransparency = 1
+	txt.Font = WorldLabel.Font
+	txt.TextSize = 18
+	txt.TextColor3 = TEXT_COLOR
+	txt.TextStrokeTransparency = 1
+	txt.Text = ""
+	txt.ZIndex = 52
+	local ts = Instance.new("UIStroke")
+	ts.Color = WorldLabel.Ink
+	ts.Thickness = 2
+	ts.Parent = txt
+	txt.Parent = plate
 
-		local pad = Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, 14)
-		pad.PaddingRight = UDim.new(0, 14)
-		pad.Parent = plate
+	setToastText(txt, tostring(text))
 
-		local txt = Instance.new("TextLabel")
-		txt.Name = "Label"
-		txt.AutomaticSize = Enum.AutomaticSize.X
-		txt.Size = UDim2.new(0, 0, 1, 0)
-		txt.BackgroundTransparency = 1
-		txt.Font = WorldLabel.Font
-		txt.TextSize = 18
-		txt.TextColor3 = FALLBACK_TEXT_COLOR
-		txt.TextStrokeTransparency = 1
-		txt.Text = ""
-		txt.ZIndex = 52
-		local ts = Instance.new("UIStroke")
-		ts.Color = WorldLabel.Ink
-		ts.Thickness = 2
-		ts.Parent = txt
-		txt.Parent = plate
+	plate.Parent = container
 
-		root = plate
-		label = txt
-		setToastText(txt, tostring(text))
-	end
-
-	root.Parent = container
-
-	local fades = collectFades(root)
+	local fades = collectFades(plate)
 	applyFade(fades, 1)
 	applyFade(fades, 0, 0.25)
 
@@ -354,10 +279,10 @@ function NotificationController:_makeToast(container: Frame, text: string, kind:
 	local scale = Instance.new("UIScale")
 	scale.Name = "ToastScale"
 	scale.Scale = TOAST_IN_SCALE
-	scale.Parent = root
+	scale.Parent = plate
 	TweenService:Create(scale, TOAST_IN_EASE, { Scale = 1 }):Play()
 
-	local toast: Toast = { root = root, label = label, fades = fades, scale = scale, pinned = pinned }
+	local toast: Toast = { root = plate, label = txt, fades = fades, scale = scale, pinned = pinned }
 	self:_track(container.Name, toast)
 	return toast
 end

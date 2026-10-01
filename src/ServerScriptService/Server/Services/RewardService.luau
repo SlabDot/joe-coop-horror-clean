@@ -101,7 +101,7 @@ function RewardService:Settle(player: Player, outcome: GameEvents.RoundOutcome, 
 	elseif outcome ~= "Escaped" then
 		currency *= payouts.LossMultiplier
 	end
-	currency = math.floor(currency)
+	currency = math.floor(currency * Loader.RoundService:GetStage().payMultiplier)
 
 	local experience = GameConfig.Experience
 	local xp = teamObjectives * experience.PerObjective

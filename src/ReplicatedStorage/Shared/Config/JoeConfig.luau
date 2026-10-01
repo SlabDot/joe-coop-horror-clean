@@ -225,4 +225,26 @@ JoeConfig.Interaction = {
 	ForceDoorRequiresChase = true,
 }
 
+-- Joe learns: after each catch he changes one thing in the house, always something players can
+-- see and undo. Only in stages whose `joeLearns` is set.
+JoeConfig.Learning = {
+	MaxChangesPerRound = 3,
+	-- Seconds after the catch before the change appears, so it is not made in front of the victim.
+	DelaySeconds = 4,
+	-- A door or shortcut needs this many uses before Joe considers it worth answering.
+	MinUses = 2,
+	-- Chance he boards the most-used shortcut rather than trapping the most-used door, when
+	-- both are possible.
+	BoardChance = 0.5,
+	Trap = {
+		-- Stepping in it holds the player in place and makes a noise Joe always hears.
+		HoldSeconds = 2.5,
+		Noise = "Scripted",
+		DisarmItem = "Cutters",
+		DisarmHoldSeconds = 2,
+		-- Studs from the trap centre that count as stepping in it.
+		Radius = 2.5,
+	},
+}
+
 return JoeConfig

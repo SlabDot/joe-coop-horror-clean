@@ -43,6 +43,17 @@ local getPathResult = Common.GetPathResult
 
 local RoomPlans = {}
 
+local function routineConfig(): {[string]: any}
+	return (JoeConfig :: any).Routine or {}
+end
+
+local function positiveNumber(value: any): number?
+	if type(value) == "number" and value == value and value > 0 and value < math.huge then
+		return value
+	end
+	return nil
+end
+
 local function collectRooms(): {[string]: RoomBounds}
 	local rooms: {[string]: RoomBounds} = {}
 	for _, instance in CollectionService:GetTagged(ROOM_TAG) do
@@ -79,11 +90,18 @@ local function contains(part: BasePart, position: Vector3): boolean
 		and math.abs(localPosition.Z) <= half.Z
 end
 
+-- The house is rebuilt between rounds, so a cache whose parts left the world is collected again.
 local function roomsOf(self: any): {[string]: RoomBounds}
-	if not self.rooms then
-		self.rooms = collectRooms()
+	local cached: {[string]: RoomBounds}? = self.rooms
+	if cached then
+		local _, sample = next(cached)
+		if sample and sample.parts[1]:IsDescendantOf(Workspace) then
+			return cached
+		end
 	end
-	return self.rooms
+	local rooms = collectRooms()
+	self.rooms = rooms
+	return rooms
 end
 
 local function currentRoomId(self: any): string?
@@ -98,24 +116,37 @@ local function currentRoomId(self: any): string?
 	return nil
 end
 
-local function rollActivity(self: any): JoeConfig.RoutineActivity
-	local rows = JoeConfig.Routine.Activities
+local function activityRows(): {JoeConfig.RoutineActivity}
+	local rows = routineConfig().Activities
+	return if type(rows) == "table" then rows else {}
+end
+
+local function rollActivity(self: any): JoeConfig.RoutineActivity?
+	local rows = activityRows()
 	local total = 0
 	for _, row in rows do
-		total += row.weight
+		total += positiveNumber(row.weight) or 0
+	end
+	if total <= 0 then
+		return nil
 	end
 	local roll = self.random:NextNumber() * total
+	local last: JoeConfig.RoutineActivity? = nil
 	for _, row in rows do
-		roll -= row.weight
-		if roll <= 0 then
-			return row
+		local weight = positiveNumber(row.weight)
+		if weight then
+			last = row
+			roll -= weight
+			if roll <= 0 then
+				return row
+			end
 		end
 	end
-	return rows[#rows]
+	return last
 end
 
 local function findRow(id: string): JoeConfig.RoutineActivity?
-	for _, row in JoeConfig.Routine.Activities do
+	for _, row in activityRows() do
 		if row.id == id then
 			return row
 		end
@@ -129,16 +160,17 @@ local function pickRoom(self: any, exclude: {[string]: boolean}): RoomBounds?
 	local rooms = roomsOf(self)
 	local here = currentRoomId(self)
 	local now = os.clock()
-	local falloff = JoeConfig.Routine.RoomDistanceFalloff
+	local falloff = positiveNumber(routineConfig().RoomDistanceFalloff) or math.huge
 	local candidates: {{room: RoomBounds, weight: number}} = {}
 	local total = 0
 	for id, room in rooms do
-		if id == here or exclude[id] or now < (self.roomFailedUntil[id] or 0) then
+		if id == here or exclude[id] or now < (self.roomFailedUntil[id] or 0) or not self:AllowsPlace(room.center) then
 			continue
 		end
 		local declared = RoomGraph.Rooms[id]
 		local distance = (room.center - self.rootPart.Position).Magnitude
-		local weight = declared.baseWeight * (self.roomRecency[id] or 1) / (1 + distance / falloff)
+		local baseWeight = positiveNumber(declared.baseWeight) or 0
+		local weight = baseWeight * (self.roomRecency[id] or 1) / (1 + distance / falloff)
 		if weight > 0 then
 			total += weight
 			table.insert(candidates, {room = room, weight = weight})
@@ -151,15 +183,17 @@ local function pickRoom(self: any, exclude: {[string]: boolean}): RoomBounds?
 			return candidate.room
 		end
 	end
-	return nil
+	local last = candidates[#candidates]
+	return last and last.room
 end
 
 local function recordVisit(self: any, roomId: string)
-	local routine = JoeConfig.Routine
+	local routine = routineConfig()
+	local recovery = positiveNumber(routine.RecencyRecoveryPerVisit) or 1
 	for id in roomsOf(self) do
-		self.roomRecency[id] = math.min(1, (self.roomRecency[id] or 1) + routine.RecencyRecoveryPerVisit)
+		self.roomRecency[id] = math.min(1, (self.roomRecency[id] or 1) + recovery)
 	end
-	self.roomRecency[roomId] = routine.RecencyPenalty
+	self.roomRecency[roomId] = math.min(1, positiveNumber(routine.RecencyPenalty) or 1)
 end
 
 local function pickPoint(self: any, room: RoomBounds): Vector3?
@@ -180,7 +214,7 @@ local function pickPoint(self: any, room: RoomBounds): Vector3?
 		local z = self.random:NextNumber(-half.Z, half.Z) * EDGE_MARGIN
 		local top = part.CFrame:PointToWorldSpace(Vector3.new(x, half.Y - 0.2, z))
 		local hit = Workspace:Raycast(top, Vector3.new(0, -part.Size.Y, 0), rayParams)
-		if hit and hit.Normal.Y > 0.7 then
+		if hit and hit.Normal.Y > 0.7 and self:AllowsPlace(hit.Position) then
 			local standBox = CFrame.new(hit.Position + Vector3.new(0, STAND_CLEARANCE.Y * 0.5 + 0.5, 0))
 			if #Workspace:GetPartBoundsInBox(standBox, STAND_CLEARANCE, overlapParams) == 0 then
 				return hit.Position
@@ -212,8 +246,11 @@ end
 
 -- Seconds until Joe gives up on this activity mid-walk: an exponential draw at the configured
 -- per-second chance, so the moment is memoryless and cannot be learned.
-local function abandonDeadline(self: any): number
-	local rate = JoeConfig.Routine.AbandonChancePerSecond
+local function abandonDeadline(self: any): number?
+	local rate = positiveNumber(routineConfig().AbandonChancePerSecond)
+	if not rate then
+		return nil
+	end
 	return os.clock() + -math.log(1 - self.random:NextNumber()) / rate
 end
 
@@ -250,8 +287,8 @@ function RoomPlans.BuildRoomVisit(
 			then CFrame.lookAt(point, point + facing)
 			else CFrame.new(point) * CFrame.Angles(0, self.random:NextNumber(0, math.pi * 2), 0)
 		spot:SetAttribute("Activity", ROOM_ACTIVITY[row.id] or ROOM_ACTIVITY[FALLBACK_ROOM_ACTIVITY])
-		spot:SetAttribute("MinDwellSeconds", row.minSeconds)
-		spot:SetAttribute("MaxDwellSeconds", row.maxSeconds)
+		spot:SetAttribute("MinDwellSeconds", positiveNumber(row.minSeconds))
+		spot:SetAttribute("MaxDwellSeconds", positiveNumber(row.maxSeconds))
 
 		Diagnostics.Record("activitySelected", {
 			groupId = intent and intent.groupId or 0,
@@ -284,13 +321,16 @@ end
 function RoomPlans.SelectRoutine(self: any, intent: StrategicIntent?): ActivityChoice?
 	local generation = self.generation
 	local row = rollActivity(self)
+	if not row then
+		return nil
+	end
 
 	if row.id == "WalkOutside" or row.id == "PatrolFloor" then
 		local plan = self:BuildAmbientPlan(if row.id == "WalkOutside" then OUTDOOR_ROUTES else INDOOR_ROUTES)
+		local choice = plan and self:GetAmbientChoice(plan)
 		if self.destroyed or self.generation ~= generation then
 			return nil
 		end
-		local choice = plan and self:GetAmbientChoice(plan)
 		if choice then
 			return choice
 		end

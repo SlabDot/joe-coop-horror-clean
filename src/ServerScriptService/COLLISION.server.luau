@@ -81,7 +81,11 @@ end
 
 ensureGroup("Players")
 ensureGroup("Joe")
+-- Boards and stage seals stop players but not Joe: it is his house, and his routine still has
+-- to reach floors the players have not opened yet.
+ensureGroup("PlayerBarrier")
 PhysicsService:CollisionGroupSetCollidable("Players", "Joe", false)
+PhysicsService:CollisionGroupSetCollidable("PlayerBarrier", "Joe", false)
 
 Players.PlayerAdded:Connect(bindPlayer)
 Players.PlayerRemoving:Connect(unbindPlayer)

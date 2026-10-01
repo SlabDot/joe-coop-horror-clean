@@ -101,10 +101,23 @@ function BasementService:_sendJoe(arrival: BasePart, player: Player?, cue: Vecto
 	end)
 end
 
+-- The way down stays shut until HatchService's boards and padlocks are off; the way up never is.
+function BasementService:RefreshPrompts()
+	local open = Loader.HatchService:IsOpen()
+	for prompt, part in prompts do
+		if part:GetAttribute("Side") ~= "Bottom" then
+			prompt.Enabled = open
+		end
+	end
+end
+
 function BasementService:_climb(player: Player, from: BasePart)
 	local to = otherEnd(from)
 	local root = rootOf(player)
 	if not to or not root or not Loader.RoundService:IsInRound(player) then
+		return
+	end
+	if from:GetAttribute("Side") ~= "Bottom" and not Loader.HatchService:IsOpen() then
 		return
 	end
 	if (root.Position - from.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then

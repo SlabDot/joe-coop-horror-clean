@@ -219,7 +219,7 @@ function AmbientPlans.BuildStagingPlan(self: any, intent: StrategicIntent): Ambi
 	return nil
 end
 
-function AmbientPlans.BuildAmbientPlan(self: any): AmbientPlan?
+function AmbientPlans.BuildAmbientPlan(self: any, routeIds: {string}?): AmbientPlan?
 	-- Choose a nearby entry point first. Cycling route names before considering
 	-- reachability regularly selected another floor or the far side of the map,
 	-- leaving Joe stationary while several doomed paths were evaluated.
@@ -227,7 +227,7 @@ function AmbientPlans.BuildAmbientPlan(self: any): AmbientPlan?
 	local seenRoutes: {[string]: boolean} = {}
 	local minimumDistance = Config.WaypointArrivalRadius * 2
 
-	for _, routeId in AMBIENT_ROUTE_SEQUENCE do
+	for _, routeId in (routeIds or AMBIENT_ROUTE_SEQUENCE) :: {string} do
 		if seenRoutes[routeId] then
 			continue
 		end
@@ -236,7 +236,10 @@ function AmbientPlans.BuildAmbientPlan(self: any): AmbientPlan?
 		local bestIndex: number? = nil
 		local bestScore = math.huge
 		for index, node in route do
-			if self:IsNodeCooling(node.id) or contains(self.lastNodeIds, node.id) then
+			if self:IsNodeCooling(node.id)
+				or contains(self.lastNodeIds, node.id)
+				or not self:AllowsPlace(node.position)
+			then
 				continue
 			end
 			local distance = (self.rootPart.Position - node.position).Magnitude
@@ -291,7 +294,10 @@ function AmbientPlans.BuildAmbientPlan(self: any): AmbientPlan?
 		end
 		local index = ((startIndex - 1 + offset * direction) % #route) + 1
 		local node = route[index]
-		if not self:IsNodeCooling(node.id) and not contains(self.lastNodeIds, node.id) then
+		if not self:IsNodeCooling(node.id)
+			and not contains(self.lastNodeIds, node.id)
+			and self:AllowsPlace(node.position)
+		then
 			table.insert(nodeIds, node.id)
 		end
 	end
@@ -323,7 +329,7 @@ function AmbientPlans.GetAmbientChoice(self: any, plan: AmbientPlan): ActivityCh
 	end
 	local nodeId = plan.nodeIds[plan.nodeIndex]
 	local node: RouteNode? = nodeId and self.routeNetwork:GetNode(nodeId) or nil
-	if not node or self:IsNodeCooling(node.id) then
+	if not node or self:IsNodeCooling(node.id) or not self:AllowsPlace(node.position) then
 		self.ambientPlan = nil
 		return nil
 	end

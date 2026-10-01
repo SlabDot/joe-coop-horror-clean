@@ -16,6 +16,8 @@ local PlayerEscapedPacket = Packet("PlayerEscaped")
 local Notify = Packet("Notify")
 
 local EXIT_TAG = "JoeEscape"
+-- Which stage list names this exit (RoundConfig.Stages[n].exits). Unnamed exits are always live.
+local EXIT_ATTRIBUTE = "Exit"
 local TICK_SECONDS = 0.2
 
 local EscapeService = {}
@@ -62,7 +64,7 @@ function EscapeService:_escape(player: Player)
 	local RoundService = Loader.RoundService
 	local secondsLeft = RoundService:SecondsRemaining()
 	GameEvents.PlayerEscaped:Fire(player, secondsLeft)
-	PlayerEscapedPacket:Fire({ userId = player.UserId, timeSurvived = RoundConfig.Phases.Active - secondsLeft })
+	PlayerEscapedPacket:Fire({ userId = player.UserId, timeSurvived = RoundService:ActiveSeconds() - secondsLeft })
 	log:Info("%s escaped with %ds left", player.Name, secondsLeft)
 
 	if graceTimer then
@@ -91,17 +93,19 @@ function EscapeService:_tick()
 		return
 	end
 
-	if not ObjectiveService:ExitsOpen() then
-		return
-	end
-	if not announcedOpen then
-		announcedOpen = true
+	-- The carrier can drop the secret, which closes the exits again until someone picks it up.
+	local exitsOpen = ObjectiveService:ExitsOpen()
+	if exitsOpen ~= announcedOpen then
+		announcedOpen = exitsOpen
 		if RoundConfig.Exits.BroadcastWhenUnlocked then
-			setExitsLit(true)
+			setExitsLit(exitsOpen)
 		end
-		if #exits == 0 then
-			log:Warn("the exits opened but no %s parts exist in the house; nobody can escape", EXIT_TAG)
+	end
+	if not exitsOpen then
+		for player in progress do
+			resetProgress(player)
 		end
+		return
 	end
 
 	for _, player in RoundService:GetPlayers() do
@@ -144,9 +148,16 @@ function EscapeService:Init() end
 function EscapeService:Start()
 	GameEvents.RoundStarted:Connect(function()
 		self:_reset()
-		exits = Maps.TaggedParts(EXIT_TAG)
-		if #exits < RoundConfig.Exits.Count then
-			log:Warn("expected %d %s exits, found %d", RoundConfig.Exits.Count, EXIT_TAG, #exits)
+		local live = Loader.RoundService:GetStage().exits
+		exits = {}
+		for _, exit in Maps.TaggedParts(EXIT_TAG) do
+			local name = exit:GetAttribute(EXIT_ATTRIBUTE)
+			if type(name) ~= "string" or table.find(live, name) then
+				table.insert(exits, exit)
+			end
+		end
+		if #exits == 0 then
+			log:Warn("no %s part is live this stage (wanted %s)", EXIT_TAG, table.concat(live, ", "))
 		end
 		setExitsLit(false)
 	end)

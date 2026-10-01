@@ -7,6 +7,7 @@ local Config = require(script.Parent.Config)
 local Diagnostics = require(script.Parent.Diagnostics)
 local Diversions = require(script.Diversions)
 local PressurePlans = require(script.PressurePlans)
+local RoomPlans = require(script.RoomPlans)
 local Types = require(script.Parent.Types)
 
 type ActivityChoice = Types.ActivityChoice
@@ -24,7 +25,7 @@ local getPathResult = Common.GetPathResult
 local ActivityPlanner = {}
 ActivityPlanner.__index = ActivityPlanner
 
-for _, methods in {AmbientPlans, Diversions, PressurePlans} :: {{[string]: any}} do
+for _, methods in {AmbientPlans, Diversions, PressurePlans, RoomPlans} :: {{[string]: any}} do
 	for name, method in methods do
 		ActivityPlanner[name] = method
 	end
@@ -49,6 +50,7 @@ function ActivityPlanner.new(
 		generation = 0,
 		destroyed = false,
 		upperFloorCheck = nil,
+		placeFilter = nil,
 		nextPlanId = 1,
 		lastAmbientRouteId = nil,
 		pressureDeferredUntilByMemberSector = {},
@@ -56,6 +58,10 @@ function ActivityPlanner.new(
 		lastUsed = {},
 		failedUntilByNode = {},
 		spotUsedAt = setmetatable({}, {__mode = "k"}),
+		rooms = nil,
+		roomRecency = {},
+		roomFailedUntil = {},
+		routineSpot = nil,
 		random = configuredSeed and Random.new(configuredSeed + 101) or Random.new(),
 	}, ActivityPlanner)
 end
@@ -96,6 +102,11 @@ function ActivityPlanner.SetPhase(self: any, plan: PressurePlan, phase: Pressure
 	self:RecordPhase(plan, previous, phase)
 end
 
+function ActivityPlanner.AllowsPlace(self: any, position: Vector3): boolean
+	local filter = self.placeFilter
+	return filter == nil or filter(position)
+end
+
 function ActivityPlanner.GetReachableNode(
 	self: any,
 	nodes: {RouteNode},
@@ -109,6 +120,7 @@ function ActivityPlanner.GetReachableNode(
 		end
 		if self:IsNodeCooling(node.id)
 			or (not requireRetreatForGroupId and contains(self.lastNodeIds, node.id))
+			or not self:AllowsPlace(node.position)
 		then
 			continue
 		end
@@ -151,20 +163,23 @@ function ActivityPlanner.Select(self: any): ActivityChoice?
 		return self:GetPlanChoice(self.currentPlan)
 	end
 	local intent: StrategicIntent? = self.strategy:GetCurrentIntent()
-	-- Checked before resuming a patrol plan so a visit can land between any two legs; the
-	-- interrupted plan is kept and picks up where it left off.
-	local spotChoice = self:SelectSpot(intent)
-	if self.destroyed or self.generation ~= generation then
-		return nil
-	end
-	if spotChoice then
-		return spotChoice
+	local pressureEligible = intent ~= nil and intent.pressureEligible
+	if pressureEligible then
+		-- Checked before resuming a patrol plan so a visit can land between any two legs; the
+		-- interrupted plan is kept and picks up where it left off.
+		local spotChoice = self:SelectSpot(intent)
+		if self.destroyed or self.generation ~= generation then
+			return nil
+		end
+		if spotChoice then
+			return spotChoice
+		end
 	end
 	if self.ambientPlan then
 		return self:GetAmbientChoice(self.ambientPlan)
 	end
 
-	if intent and intent.pressureEligible then
+	if intent and pressureEligible then
 		local pressurePlan = self:BuildPressurePlan(intent)
 		if self.destroyed or self.generation ~= generation then
 			return nil
@@ -193,6 +208,13 @@ function ActivityPlanner.Select(self: any): ActivityChoice?
 			state = eventChoice.state,
 		})
 		return eventChoice
+	end
+	local routineChoice = self:SelectRoutine(intent)
+	if self.destroyed or self.generation ~= generation then
+		return nil
+	end
+	if routineChoice then
+		return routineChoice
 	end
 	local ambientPlan = self:BuildAmbientPlan()
 	return ambientPlan and self:GetAmbientChoice(ambientPlan) or nil
@@ -336,6 +358,10 @@ function ActivityPlanner.RecordFailure(
 	if choice.nodeId then
 		self.failedUntilByNode[choice.nodeId] = os.clock() + self.profile.FailedAreaCooldown
 	end
+	local roomId = string.match(choice.key, "^room:(.+)$")
+	if roomId then
+		self.roomFailedUntil[roomId] = os.clock() + self.profile.FailedAreaCooldown
+	end
 	Diagnostics.Record("navigationFailure", {
 		groupId = choice.groupId,
 		planId = choice.planId,
@@ -387,10 +413,14 @@ function ActivityPlanner.Destroy(self: any)
 	end
 	self.destroyed = true
 	self:Interrupt()
+	self:DestroyRoutine()
 	table.clear(self.pressureDeferredUntilByMemberSector)
 	table.clear(self.lastNodeIds)
 	table.clear(self.lastUsed)
 	table.clear(self.failedUntilByNode)
+	table.clear(self.roomRecency)
+	table.clear(self.roomFailedUntil)
+	self.rooms = nil
 end
 
 return ActivityPlanner
