@@ -74,8 +74,8 @@ function Diversions.SelectEvent(self: any, intent: StrategicIntent?): ActivityCh
 	return nil
 end
 
-function Diversions.SelectSpot(self: any, intent: StrategicIntent?): ActivityChoice?
-	if self.random:NextNumber() >= Config.ActivitySpotChance then
+function Diversions.SelectSpot(self: any, intent: StrategicIntent?, force: boolean?): ActivityChoice?
+	if not force and self.random:NextNumber() >= Config.ActivitySpotChance then
 		return nil
 	end
 	local now = os.clock()

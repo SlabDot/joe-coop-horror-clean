@@ -143,6 +143,7 @@ function RoundService:Leave(player: Player): boolean
 	end
 
 	Loader.JoeSecretService:Drop(player)
+	Loader.ObjectiveService:ReturnItems(player)
 	matchPlayers[player] = nil
 	sendToLobby(player)
 	broadcastState()

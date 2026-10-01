@@ -76,7 +76,35 @@ local function itemName(itemId: string): string
 	return if recipe then recipe.Name else itemId
 end
 
+local function trapArt(at: Vector3): Model?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local items = assets and assets:FindFirstChild("Items")
+	local found = items and items:FindFirstChild("JoeTrap")
+	if not found or not found:IsA("Model") or not found.PrimaryPart then
+		return nil
+	end
+	local model = found:Clone()
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanTouch = false
+		end
+	end
+	model:PivotTo(CFrame.new(at) * CFrame.Angles(0, random:NextNumber(0, math.pi * 2), 0))
+	return model
+end
+
 local function trapModel(at: Vector3): Model
+	local art = trapArt(at)
+	if art then
+		local highlight = Instance.new("Highlight")
+		highlight.FillTransparency = 1
+		highlight.OutlineColor = TRAP_WARNING
+		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+		highlight.Parent = art
+		return art
+	end
 	local model = Instance.new("Model")
 	model.Name = "JoeTrap"
 	local base = Instance.new("Part")
@@ -289,9 +317,26 @@ function JoeLearningService:_reset()
 	changes = 0
 end
 
+function JoeLearningService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	if itemId ~= JoeConfig.Learning.Trap.DisarmItem then
+		return nil
+	end
+	for _, trap in traps do
+		if (trap.position - position).Magnitude <= GameConfig.Interaction.Reach + REACH_SLACK then
+			self:_onPrompt(player, trap.prompt)
+			return table.find(traps, trap) == nil, "Failed"
+		end
+	end
+	return nil
+end
+
 function JoeLearningService:Init() end
 
 function JoeLearningService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	GameEvents.DoorUsed:Connect(function(_player: Player, doorId: string)
 		doorUses[doorId] = (doorUses[doorId] or 0) + 1
 	end)

@@ -97,7 +97,7 @@ local function addZone(instance: Instance)
 		gui = board.gui,
 		title = board.lines[1],
 		status = board.lines[2],
-		stage = if type(stage) == "number" then stage else 1,
+		stage = if type(stage) == "number" and RoundConfig.Stages[stage] then stage else 1,
 	}
 	paint()
 end

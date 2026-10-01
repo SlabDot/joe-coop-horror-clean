@@ -66,6 +66,7 @@ local retryAt: { [Player]: number } = {}
 local savedLooks: { [BasePart]: SavedLook } = {}
 local active = false
 local stageId = 1
+local holders: { [string]: Player } = {}
 
 for _, objective in RoundConfig.Objectives do
 	byId[objective.id] = objective
@@ -305,6 +306,7 @@ function ObjectiveService:_complete(player: Player, objective: RoundConfig.Objec
 	if item then
 		local recipe = CraftingConfig.GetRecipe(item)
 		Loader.InventoryService:AddItem(player, item, if recipe then recipe.Charges else 1)
+		holders[objective.id] = player
 	end
 
 	GameEvents.ObjectiveCompleted:Fire(player, objective.id, 0)
@@ -318,6 +320,36 @@ function ObjectiveService:_complete(player: Player, objective: RoundConfig.Objec
 		notifyTeam(`{player.DisplayName} has the {itemName(item)}`, "success")
 	else
 		notifyTeam(`{player.DisplayName}: {objective.name}`, "success")
+	end
+end
+
+-- A player leaving the round with a key nobody has used yet would make the round unwinnable,
+-- so the key goes back where it was found.
+function ObjectiveService:ReturnItems(player: Player)
+	if not active then
+		return
+	end
+	local returned = false
+	for id, holder in holders do
+		local objective = byId[id]
+		if holder ~= player or not objective then
+			continue
+		end
+		holders[id] = nil
+		if objective.spentBy and done[objective.spentBy] then
+			continue
+		end
+		if objective.grantsItem and player.Parent then
+			Loader.InventoryService:RemoveItem(player, objective.grantsItem)
+		end
+		done[id] = nil
+		applyProps(id, false)
+		returned = true
+		notifyTeam(`The {itemName(objective.grantsItem or id)} is back where it was found.`, "info")
+	end
+	if returned then
+		refreshPrompts()
+		broadcast()
 	end
 end
 
@@ -504,12 +536,47 @@ function ObjectiveService:_teardown()
 	table.clear(codes)
 	table.clear(retryAt)
 	table.clear(done)
+	table.clear(holders)
 	active = false
+end
+
+-- Pressing the needed tool's key at a gate does what holding its prompt would.
+function ObjectiveService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	if not active then
+		return nil
+	end
+	for prompt, id in prompts do
+		local objective = byId[id]
+		local part = prompt.Parent
+		if objective.requiresItem ~= itemId or not part or not part:IsA("BasePart") then
+			continue
+		end
+		if (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+			continue
+		end
+		if statusOf(objective) ~= "Available" then
+			return false, "Locked"
+		end
+		if objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
+			Notify:FireClient(player, { text = "Your hands are full. Drop a tool first.", kind = "error" })
+			return false, "NoItemSpace"
+		end
+		if not Loader.InventoryService:ConsumeCharge(player, itemId) then
+			return false, "NotCarried"
+		end
+		self:_complete(player, objective, part.Position)
+		return true
+	end
+	return nil
 end
 
 function ObjectiveService:Init() end
 
 function ObjectiveService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	PacketGuard.connect(RequestObjectives, "RequestObjectives", 1, function(player)
 		ObjectiveSnapshot:FireClient(player, snapshot())
 	end)
@@ -554,7 +621,12 @@ function ObjectiveService:Start()
 		broadcast()
 	end)
 
+	GameEvents.PlayerCaught:Connect(function(player: Player)
+		self:ReturnItems(player)
+	end)
+
 	Players.PlayerRemoving:Connect(function(player)
+		self:ReturnItems(player)
 		holds[player] = nil
 		retryAt[player] = nil
 	end)

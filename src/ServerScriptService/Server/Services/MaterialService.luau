@@ -189,18 +189,21 @@ local function weightedNodesByRarity(): { [string]: { BasePart } }
 		table.insert(group, part)
 	end
 
+	-- Each node rolls its score once: a comparator that rolls per comparison is inconsistent,
+	-- and table.sort errors on it.
 	for rarity, group in byRarity do
 		local deepOnly = table.find(CraftingConfig.Spawning.DeepRoomOnly, rarity) ~= nil
-		table.sort(group, function(a, b)
-			local aw = a:GetAttribute("SpawnWeight")
-			local bw = b:GetAttribute("SpawnWeight")
-			local aScore = (if type(aw) == "number" then aw else 1) * math.random()
-			local bScore = (if type(bw) == "number" then bw else 1) * math.random()
-			if deepOnly then
-				aScore += if isDeep(a) then 100 else 0
-				bScore += if isDeep(b) then 100 else 0
+		local scores: { [BasePart]: number } = {}
+		for _, part in group do
+			local weight = part:GetAttribute("SpawnWeight")
+			local score = (if type(weight) == "number" then weight else 1) * math.random()
+			if deepOnly and isDeep(part) then
+				score += 100
 			end
-			return aScore > bScore
+			scores[part] = score
+		end
+		table.sort(group, function(a, b)
+			return scores[a] > scores[b]
 		end)
 	end
 

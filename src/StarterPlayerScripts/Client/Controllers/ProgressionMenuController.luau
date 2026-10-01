@@ -18,13 +18,16 @@ local EquipCosmetic = Packet("EquipCosmetic")
 local RankSnapshot = Packet("RankSnapshot")
 local RequestProgressionData = Packet("RequestProgressionData")
 local RoundState = Packet("RoundState")
+local QueueState = Packet("QueueState")
+local RequestQueue = Packet("RequestQueue")
+local JoinQueue = Packet("JoinQueue")
 
 local ROW_HEIGHT = 64
 local BUTTON_COLOR = Color3.fromRGB(60, 130, 90)
 local MUTED_COLOR = Color3.fromRGB(70, 70, 80)
 local PANEL_MAX_SIZE = Vector2.new(460, 420)
 local TEMPLATE_BUTTON = "Crafting"
-local TABS = { "Classes", "Shop" }
+local TABS = { "Classes", "Shop", "Stages" }
 
 local ProgressionMenuController = {}
 
@@ -32,6 +35,7 @@ local player = Players.LocalPlayer
 local openTab: string? = nil
 local classData: { [string]: any }? = nil
 local shopData: { [string]: any }? = nil
+local queueData: { [string]: any }? = nil
 local rankText = ""
 local launchers: { GuiObject } = {}
 local panel: Frame? = nil
@@ -174,6 +178,35 @@ local function renderShop()
 	end
 end
 
+local function renderStages()
+	local data = queueData
+	if not data or type(data.stages) ~= "table" then
+		return
+	end
+	local highest = if type(data.highestStage) == "number" then data.highestStage else 0
+	for index, stage in data.stages do
+		if type(stage) ~= "table" or type(stage.id) ~= "number" then
+			continue
+		end
+		local stageId = stage.id
+		local title = `Stage {stageId} · {tostring(stage.name or "")}`
+		if not stage.unlocked then
+			addRow(index, title, `Escape Stage {stageId - 1} to unlock`, "Locked", MUTED_COLOR, nil)
+			continue
+		end
+		local detail = if stageId <= highest then "Escaped" else "Unlocked · not escaped yet"
+		if data.inQueue then
+			addRow(index, title, detail, if data.stage == stageId then "Queued" else "In queue", MUTED_COLOR, nil)
+		elseif data.open == false then
+			addRow(index, title, detail, "Round on", MUTED_COLOR, nil)
+		else
+			addRow(index, title, detail, "Play", BUTTON_COLOR, function()
+				JoinQueue:Fire({ stage = stageId })
+			end)
+		end
+	end
+end
+
 local function render()
 	local frame = panel
 	if not frame then
@@ -189,6 +222,8 @@ local function render()
 	clearRows()
 	if openTab == "Classes" then
 		renderClasses()
+	elseif openTab == "Stages" then
+		renderStages()
 	else
 		renderShop()
 	end
@@ -199,6 +234,7 @@ local function open(tab: string)
 	if openTab then
 		RequestProgressionData:Fire({})
 		RequestShop:Fire({})
+		RequestQueue:Fire({})
 	end
 	render()
 end
@@ -300,6 +336,14 @@ function ProgressionMenuController:Start()
 		if type(data) == "table" then
 			shopData = data
 			render()
+		end
+	end)
+	QueueState.OnClientEvent:Connect(function(data: any)
+		if type(data) == "table" then
+			queueData = data
+			if openTab == "Stages" then
+				render()
+			end
 		end
 	end)
 	RankSnapshot.OnClientEvent:Connect(function(data: any)

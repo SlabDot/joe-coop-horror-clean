@@ -31,6 +31,9 @@ export type Objective = {
 	currency: number,
 	-- Item handed to the player who completes it (a key, the keycard).
 	grantsItem: string?,
+	-- The gate that uses up that item. Until it is done, a holder leaving the round puts the item
+	-- back where it was found.
+	spentBy: string?,
 	-- DoorId that DoorService unlocks when this objective completes.
 	unlocksDoor: string?,
 	-- Opening any of these doors, by any means, completes the objective.
@@ -229,6 +232,7 @@ RoundConfig.Objectives = {
 		noise = "Drop",
 		currency = 30,
 		grantsItem = "RedKey",
+		spentBy = "RedPadlock",
 	},
 	{
 		id = "StairBoards",
@@ -266,6 +270,7 @@ RoundConfig.Objectives = {
 		noise = "Drop",
 		currency = 40,
 		grantsItem = "BlueKey",
+		spentBy = "BluePadlock",
 		alarmUnless = "LaserButton",
 	},
 	{
@@ -306,6 +311,7 @@ RoundConfig.Objectives = {
 		noise = "Break",
 		currency = 50,
 		grantsItem = "YellowKey",
+		spentBy = "YellowPadlock",
 	},
 	{
 		id = "SecondKey",
@@ -318,6 +324,7 @@ RoundConfig.Objectives = {
 		noise = "Drop",
 		currency = 40,
 		grantsItem = "Keycard",
+		spentBy = "Vault",
 	},
 	{
 		id = "DepositDoor",
@@ -388,7 +395,7 @@ RoundConfig.Objectives = {
 		kind = "Gate",
 		requires = {},
 		holdSeconds = 0,
-		noise = "Scripted",
+		noise = "None",
 		currency = 60,
 	},
 	{

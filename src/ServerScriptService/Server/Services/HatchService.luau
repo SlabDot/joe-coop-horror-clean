@@ -75,6 +75,64 @@ local function propPart(parent: Instance, name: string, size: Vector3, color: Co
 	return part
 end
 
+-- Art from ReplicatedStorage.Assets.Items when it exists; its pivot is the bottom centre, so it
+-- sits on whatever floor point it is pivoted to.
+local function template(name: string): Model?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local items = assets and assets:FindFirstChild("Items")
+	local found = items and items:FindFirstChild(name)
+	if not found or not found:IsA("Model") or not found.PrimaryPart then
+		return nil
+	end
+	local model = found:Clone()
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.Anchored = true
+			part.CanCollide = false
+		end
+	end
+	return model
+end
+
+local function placeBoards(parent: Instance, floor: CFrame): (Model, BasePart)
+	local art = template("HatchBoards")
+	if art then
+		art.Name = "Boards"
+		art:PivotTo(floor)
+		art.Parent = parent
+		return art, art.PrimaryPart :: BasePart
+	end
+	local surface = floor * CFrame.new(0, PLANK_SIZE.Y / 2, 0)
+	local boards = Instance.new("Model")
+	boards.Name = "Boards"
+	local first = propPart(boards, "Plank", PLANK_SIZE, PLANK_COLOR, surface * CFrame.Angles(0, math.rad(35), 0))
+	propPart(boards, "Plank", PLANK_SIZE, PLANK_COLOR, surface * CFrame.Angles(0, math.rad(-35), 0))
+	for _, plank in boards:GetChildren() do
+		(plank :: BasePart).Material = Enum.Material.Wood
+	end
+	boards.PrimaryPart = first
+	boards.Parent = parent
+	return boards, first
+end
+
+local function placePadlock(parent: Instance, floor: CFrame, color: string): (Instance, BasePart)
+	local tint = PADLOCK_COLORS[color] or Color3.new(1, 1, 1)
+	local art = template("HatchPadlock")
+	if art then
+		art.Name = `{color}Padlock`
+		local body = art:FindFirstChild("Body", true)
+		if body and body:IsA("BasePart") then
+			body.Color = tint
+		end
+		art:PivotTo(floor)
+		art.Parent = parent
+		return art, art.PrimaryPart :: BasePart
+	end
+	local padlock = propPart(parent, `{color}Padlock`, PADLOCK_SIZE, tint, floor * CFrame.new(0, PADLOCK_SIZE.Y / 2, 0))
+	padlock.Material = Enum.Material.Metal
+	return padlock, padlock
+end
+
 local function addPrompt(part: BasePart, lock: Lock, action: string, objectText: string, hold: number)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = PROMPT_NAME
@@ -110,19 +168,19 @@ function HatchService:_remove(player: Player, prompt: ProximityPrompt, lock: Loc
 	end
 end
 
-function HatchService:_onTriggered(player: Player, prompt: ProximityPrompt)
+function HatchService:_onTriggered(player: Player, prompt: ProximityPrompt): boolean
 	local lock = locks[prompt]
 	local part = prompt.Parent
 	if not lock or not part or not part:IsA("BasePart") or not Loader.RoundService:IsInRound(player) then
-		return
+		return false
 	end
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then
-		return
+		return false
 	end
 	if (root.Position - part.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
-		return
+		return false
 	end
 
 	local config = RoundConfig.Hatch
@@ -130,7 +188,7 @@ function HatchService:_onTriggered(player: Player, prompt: ProximityPrompt)
 	if lock.kind == "Boards" then
 		if not InventoryService:ConsumeCharge(player, config.Tool) then
 			Notify:FireClient(player, { text = `The boards need a {itemName(config.Tool)}.`, kind = "error" })
-			return
+			return false
 		end
 	else
 		local key = config.PadlockKeys[lock.color or ""]
@@ -141,10 +199,11 @@ function HatchService:_onTriggered(player: Player, prompt: ProximityPrompt)
 				text = `This padlock needs the {itemName(key or "")} or a {itemName(config.UniversalKey)}.`,
 				kind = "error",
 			})
-			return
+			return false
 		end
 	end
 	self:_remove(player, prompt, lock)
+	return true
 end
 
 function HatchService:_setup()
@@ -161,32 +220,17 @@ function HatchService:_setup()
 	folder.Parent = Maps.MatchProps()
 	janitor:Add(folder, "Destroy")
 
-	local surface = top.CFrame * CFrame.new(0, top.Size.Y / 2 + PLANK_SIZE.Y / 2, 0)
-	local boards = Instance.new("Model")
-	boards.Name = "Boards"
-	local first = propPart(boards, "Plank", PLANK_SIZE, PLANK_COLOR, surface * CFrame.Angles(0, math.rad(35), 0))
-	propPart(boards, "Plank", PLANK_SIZE, PLANK_COLOR, surface * CFrame.Angles(0, math.rad(-35), 0))
-	for _, plank in boards:GetChildren() do
-		(plank :: BasePart).Material = Enum.Material.Wood
-	end
-	boards.PrimaryPart = first
-	boards.Parent = folder
-	addPrompt(first, { kind = "Boards", model = boards }, "Pry off boards", `Needs {itemName(config.Tool)}`, config.BoardsHoldSeconds)
+	local floor = top.CFrame * CFrame.new(0, top.Size.Y / 2, 0)
+	local boards, boardsPart = placeBoards(folder, floor)
+	addPrompt(boardsPart, { kind = "Boards", model = boards }, "Pry off boards", `Needs {itemName(config.Tool)}`, config.BoardsHoldSeconds)
 	remaining = 1
 
 	for index, color in stage.padlocks do
 		local offset = PADLOCK_OFFSETS[index] or Vector3.zero
-		local padlock = propPart(
-			folder,
-			`{color}Padlock`,
-			PADLOCK_SIZE,
-			PADLOCK_COLORS[color] or Color3.new(1, 1, 1),
-			surface * CFrame.new(offset + Vector3.new(0, PADLOCK_SIZE.Y / 2, 0))
-		)
-		padlock.Material = Enum.Material.Metal
+		local padlock, padlockPart = placePadlock(folder, floor * CFrame.new(offset), color)
 		local key = config.PadlockKeys[color]
 		addPrompt(
-			padlock,
+			padlockPart,
 			{ kind = "Padlock", color = color, model = padlock },
 			`Unlock {color:lower()} padlock`,
 			`Needs {itemName(key)}`,
@@ -207,9 +251,30 @@ function HatchService:_teardown()
 	remaining = 0
 end
 
+function HatchService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	local config = RoundConfig.Hatch
+	for prompt, lock in locks do
+		local part = prompt.Parent
+		if not part or not part:IsA("BasePart") or (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+			continue
+		end
+		local fits = if lock.kind == "Boards"
+			then itemId == config.Tool
+			else itemId == config.UniversalKey or itemId == config.PadlockKeys[lock.color or ""]
+		if fits then
+			return self:_onTriggered(player, prompt), "Failed"
+		end
+	end
+	return nil
+end
+
 function HatchService:Init() end
 
 function HatchService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then
 			self:_onTriggered(player, prompt)

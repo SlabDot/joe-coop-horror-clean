@@ -74,6 +74,7 @@ local function placeholderSecret(): Model
 	light.Brightness = 2
 	light.Parent = core
 	model.PrimaryPart = box
+	box.PivotOffset = CFrame.new(0, -box.Size.Y / 2, 0)
 	return model
 end
 
@@ -88,6 +89,7 @@ local function placeholderVault(): Model
 	cage.Transparency = 0.35
 	cage.Parent = model
 	model.PrimaryPart = cage
+	cage.PivotOffset = CFrame.new(0, -VAULT_SIZE.Y / 2, 0)
 	return model
 end
 
@@ -218,7 +220,7 @@ function JoeSecretService:_attach(player: Player)
 	local model = newModel(ASSET_NAME, placeholderSecret)
 	prepare(model, false)
 	model.Name = "CarriedSecret"
-	model:PivotTo(torso.CFrame * CFrame.new(0, 0, torso.Size.Z / 2 + 0.6))
+	model:PivotTo(torso.CFrame * CFrame.new(0, -0.6, torso.Size.Z / 2 + 0.6))
 	local primary = model.PrimaryPart
 	if primary then
 		local weld = Instance.new("WeldConstraint")
@@ -292,7 +294,7 @@ function JoeSecretService:Drop(player: Player, at: Vector3?): boolean
 		table.insert(ignore, player.Character)
 	end
 	regrabAt = os.clock() + RoundConfig.Secret.RegrabSeconds
-	self:_placeProp(CFrame.new(floorBelow(from, ignore) + Vector3.new(0, 0.5, 0)))
+	self:_placeProp(CFrame.new(floorBelow(from, ignore)))
 	notifyTeam(`{player.DisplayName} dropped Joe's secret.`, "error")
 	Loader.ObjectiveService:Broadcast()
 	return true
@@ -339,7 +341,7 @@ end
 function JoeSecretService:_buildVault(at: CFrame)
 	local model = newModel(VAULT_ASSET_NAME, placeholderVault)
 	prepare(model, true)
-	model:PivotTo(at + Vector3.new(0, VAULT_SIZE.Y / 2 - 0.5, 0))
+	model:PivotTo(at)
 	model.Parent = Maps.MatchProps()
 	janitor:Add(model, "Destroy")
 	vault = model
@@ -362,10 +364,11 @@ function JoeSecretService:_setup()
 	end
 	local vaultGate = Loader.ObjectiveService:Get("Vault")
 	vaultOpen = not (vaultGate and vaultGate.stage <= stageId)
+	local floor = spot.CFrame * CFrame.new(0, -spot.Size.Y / 2, 0)
 	if not vaultOpen then
-		self:_buildVault(spot.CFrame)
+		self:_buildVault(floor)
 	end
-	self:_placeProp(spot.CFrame)
+	self:_placeProp(floor)
 end
 
 function JoeSecretService:_teardown()
@@ -380,9 +383,26 @@ function JoeSecretService:_teardown()
 	regrabAt = 0
 end
 
+function JoeSecretService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	local config = RoundConfig.Secret
+	local part = vault and vault.PrimaryPart
+	if vaultOpen or not part or (itemId ~= config.VaultKeycard and itemId ~= config.VaultCutter) then
+		return nil
+	end
+	if (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+		return nil
+	end
+	self:_openVault(player, if itemId == config.VaultKeycard then "Keycard" else "Cut", part)
+	return vaultOpen, "Failed"
+end
+
 function JoeSecretService:Init() end
 
 function JoeSecretService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		local role = prompts[prompt]
 		local part = prompt.Parent

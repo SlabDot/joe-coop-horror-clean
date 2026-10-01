@@ -198,6 +198,10 @@ function CraftingService:Begin(player: Player, recipeId: string): boolean
 		reject(player, recipeId, "UnknownRecipe")
 		return false
 	end
+	if recipe.Found then
+		reject(player, recipeId, "UnknownRecipe")
+		return false
+	end
 	if not isDiscovered(player, recipe) then
 		reject(player, recipeId, "NotDiscovered")
 		return false

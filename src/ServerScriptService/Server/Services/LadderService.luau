@@ -121,7 +121,8 @@ function LadderService:IsPlaced(ladderId: string): boolean
 	return spot ~= nil and spot.placed
 end
 
--- Joe's learning boards a ladder the team keeps using; prying the boards off reopens it.
+-- Joe's learning boards a ladder the team keeps using; prying the boards off reopens it. Only
+-- the way up is shut, so nobody is stranded on the floor above.
 function LadderService:SetBoarded(ladderId: string, boarded: boolean)
 	local spot = spots[ladderId]
 	if not spot then
@@ -129,7 +130,7 @@ function LadderService:SetBoarded(ladderId: string, boarded: boolean)
 	end
 	spot.boarded = boarded
 	for prompt, entry in prompts do
-		if entry.spot == spot and entry.role == "Climb" then
+		if entry.spot == spot and entry.role == "Climb" and prompt.Parent == spot.bottom then
 			prompt.Enabled = not boarded
 		end
 	end
@@ -179,7 +180,7 @@ function LadderService:_place(player: Player, spot: Spot)
 end
 
 -- Joe takes the ladder after a beat, like the basement hatch, when he was close behind.
-function LadderService:_sendJoe(arrival: BasePart, player: Player?)
+function LadderService:_sendJoe(arrival: BasePart, player: Player?, above: Spot?)
 	followToken += 1
 	local token = followToken
 	task.delay(RoundConfig.Ladders.JoeFollowDelay, function()
@@ -188,6 +189,7 @@ function LadderService:_sendJoe(arrival: BasePart, player: Player?)
 		end
 		local controller = Loader.JoeService:Controller()
 		if controller and controller:Relocate(arrival.Position) then
+			joeAbove = above
 			calmSeconds = 0
 			if player and player.Parent and Loader.RoundService:IsInRound(player) then
 				Awareness.ReportNoise(player, arrival.Position, 1, true)
@@ -199,7 +201,10 @@ end
 function LadderService:_climb(player: Player, spot: Spot, from: BasePart)
 	local to = if from == spot.bottom then spot.top else spot.bottom
 	local root = rootOf(player)
-	if not to or not root or spot.boarded or not Loader.RoundService:IsInRound(player) then
+	if not to or not root or not Loader.RoundService:IsInRound(player) then
+		return
+	end
+	if spot.boarded and from == spot.bottom then
 		return
 	end
 	if (root.Position - from.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
@@ -227,8 +232,7 @@ function LadderService:_climb(player: Player, spot: Spot, from: BasePart)
 	local joe = Loader.JoeService:Position()
 	local hunted = controller and Loader.JoeService:IsHunting() and controller.perception:GetTargetPlayer() == player
 	if hunted and joe and (joe - from.Position).Magnitude <= RoundConfig.Ladders.JoeFollowRadius then
-		joeAbove = if to == spot.top then spot else nil
-		self:_sendJoe(to, player)
+		self:_sendJoe(to, player, if to == spot.top then spot else nil)
 	end
 end
 
@@ -340,9 +344,32 @@ function LadderService:_teardown()
 	followToken += 1
 end
 
+function LadderService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	if itemId ~= RoundConfig.Ladders.Item then
+		return nil
+	end
+	for prompt, entry in prompts do
+		local part = prompt.Parent
+		local inReach = part and part:IsA("BasePart")
+			and (part.Position - position).Magnitude <= GameConfig.Interaction.Reach + REACH_SLACK
+		if inReach and entry.role == "Sealed" then
+			Notify:FireClient(player, { text = `Too high to reach. This opens in Stage {entry.spot.opensAt}.`, kind = "error" })
+			return false, "Sealed"
+		elseif inReach and entry.role == "Place" then
+			self:_place(player, entry.spot)
+			return entry.spot.placed, "Failed"
+		end
+	end
+	return nil
+end
+
 function LadderService:Init() end
 
 function LadderService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then
 			self:_onTriggered(player, prompt)

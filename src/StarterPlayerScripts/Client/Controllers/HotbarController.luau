@@ -5,6 +5,7 @@ local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local Signal = require(ReplicatedStorage.Packages.Signal)
@@ -15,8 +16,35 @@ local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
 local CarrySnapshot = Packet("CarrySnapshot")
 local UseItem = Packet("UseItem")
+local InteractResult = Packet("InteractResult")
 
 local SLOT_COUNT = 5
+
+-- Why a use did nothing, in the player's words. Reasons the server already explained with its own
+-- message (a wrong key, a sealed spot, full hands) are left out so nothing is said twice.
+local REASON_TEXT: { [string]: string } = {
+	OutOfReach = "Get closer.",
+	OnCooldown = "Not ready yet.",
+	NotHurt = "Nobody here is hurt.",
+	NotHungry = "You're not hungry.",
+	NotLocked = "That door isn't locked.",
+	Locked = "That isn't open yet.",
+	NotCarried = "You don't have that anymore.",
+	CannotDrop = "Keys can't be dropped.",
+	NoJoe = "Joe isn't here.",
+	Immune = "Joe can't be stunned again yet.",
+	RoundCap = "Joe can't be stunned again this round.",
+	PlayerCap = "You've stunned Joe enough this round.",
+	Busy = "Joe can't be stunned right now.",
+}
+local WHERE_TO_USE: { [string]: string } = {
+	UnlockDoor = "Stand next to a locked door, boards or a padlock.",
+	DisableTrap = "Stand next to Joe's trap, the vault, or something Joe uses.",
+	Reach = "Set it up at a ladder spot: hold E there or press its key.",
+	Stun = "Joe has to be within reach.",
+	Heal = "Stand next to a hurt teammate.",
+}
+local UNTARGETED = { NoTarget = true, UnknownTarget = true, UseAtObjective = true, UseAtLadderSpot = true }
 local NUMBER_KEYS: { Enum.KeyCode } = {
 	Enum.KeyCode.One,
 	Enum.KeyCode.Two,
@@ -289,6 +317,22 @@ function HotbarController:Use(index: number)
 	end
 end
 
+local function explain(itemId: string, reason: string): string?
+	local text = REASON_TEXT[reason]
+	if text then
+		return text
+	end
+	if not UNTARGETED[reason] then
+		return nil
+	end
+	local recipe = CraftingConfig.GetRecipe(itemId)
+	if not recipe then
+		return nil
+	end
+	-- A key's description already says where it goes.
+	return WHERE_TO_USE[recipe.Use] or recipe.Description
+end
+
 function HotbarController:Init() end
 
 function HotbarController:Start()
@@ -341,6 +385,19 @@ function HotbarController:Start()
 	-- Main.Hotbar replaces the Roblox backpack bar, so both must never be on screen at once.
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+	end)
+
+	InteractResult.OnClientEvent:Connect(function(data: any)
+		if type(data) ~= "table" or data.kind ~= "UseItem" or data.ok == true then
+			return
+		end
+		if type(data.uid) ~= "string" or type(data.reason) ~= "string" then
+			return
+		end
+		local text = explain(data.uid, data.reason)
+		if text then
+			Loader.NotificationController:Show(text, "error")
+		end
 	end)
 
 	CarrySnapshot.OnClientEvent:Connect(function(data: any)

@@ -35,6 +35,15 @@ local START_DELAY = 2
 local LASER_RADIUS = 1.5
 local REACH = GameConfig.Interaction.Reach + 4
 local LOBBY_PAD_GAP = 6
+local ARRIVE_RADIUS = 2.5
+local MOVING_SPEED = 1
+-- After a catch Joe sits back down next to where he grabbed the player; this keeps him from
+-- grabbing them again before the teleport lands.
+local CATCH_GRACE_SECONDS = 1.5
+local REPLAY_COOLDOWN = 3
+local BODY_PARTS: { [string]: boolean } = { HumanoidRootPart = true, Torso = true }
+local SHOWN_HEAD = "NORMAL"
+local HEAD_ROOT = "root"
 
 type JoeMode = "Seated" | "Walking" | "Searching" | "Distracted"
 
@@ -43,6 +52,9 @@ type Session = {
 	slot: number,
 	house: Model,
 	joe: Model?,
+	joeTracks: { [string]: AnimationTrack },
+	joeTrack: string?,
+	lockerPrompt: ProximityPrompt?,
 	janitor: any,
 	step: number,
 	token: number,
@@ -52,6 +64,7 @@ type Session = {
 	frontOpen: boolean,
 	exitHeld: number,
 	rewarded: boolean,
+	graceUntil: number,
 }
 
 local TutorialService = {}
@@ -59,6 +72,7 @@ local TutorialService = {}
 local log = Log.new("TutorialService")
 local sessions: { [Player]: Session } = {}
 local slotsInUse: { [number]: boolean } = {}
+local lastReplay: { [Player]: number } = {}
 local prompts: { [ProximityPrompt]: { session: Session, role: string } } = {}
 
 local function stepIndex(id: string): number
@@ -147,26 +161,116 @@ local function template(name: string): Instance?
 	return folder and folder:FindFirstChild(name)
 end
 
--- The tutorial's Joe is a puppet: Joe's rig without his AI, walked by Humanoid:MoveTo.
+local function joeAssets(): Instance?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	return assets and assets:FindFirstChild("Joe")
+end
+
+-- Workspace.JoeNPC is invisible (clients draw Joe from Assets.Joe.Visual), so the tutorial's
+-- puppet is built from the visual rig itself and animated on the server.
+local function joeSource(): Model?
+	local custom = template(JOE_NAME)
+	if custom and custom:IsA("Model") then
+		return custom
+	end
+	local folder = joeAssets()
+	local visual = folder and folder:FindFirstChild("Visual")
+	return if visual and visual:IsA("Model") then visual else nil
+end
+
+local function prepareJoeParts(joe: Model)
+	local heads = joe:FindFirstChild("HEADS")
+	for _, descendant in joe:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.Anchored = false
+			if BODY_PARTS[descendant.Name] and descendant.Parent == joe then
+				descendant.CanCollide = true
+			else
+				descendant.CanCollide = false
+				descendant.CanTouch = false
+				descendant.CanQuery = false
+				descendant.Massless = true
+			end
+			if heads and descendant:IsDescendantOf(heads) then
+				local head = descendant:FindFirstAncestorOfClass("Model")
+				local shown = head ~= nil and head.Name == SHOWN_HEAD and descendant.Name ~= HEAD_ROOT
+				descendant.Transparency = if shown then 0 else 1
+			end
+		end
+	end
+end
+
+local function joeHumanoid(joe: Model): Humanoid
+	local existing = joe:FindFirstChildOfClass("Humanoid")
+	if existing then
+		return existing
+	end
+	local humanoid = Instance.new("Humanoid")
+	humanoid.RigType = Enum.HumanoidRigType.R6
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	humanoid.Parent = joe
+	return humanoid
+end
+
+local function joeAnimator(joe: Model, humanoid: Humanoid): Animator
+	local body = joe:FindFirstChild("JOE")
+	local controller = body and body:FindFirstChildOfClass("AnimationController")
+	local owner: Instance = controller or humanoid
+	local existing = owner:FindFirstChildOfClass("Animator")
+	if existing then
+		return existing
+	end
+	local animator = Instance.new("Animator")
+	animator.Parent = owner
+	return animator
+end
+
+local function loadJoeTracks(animator: Animator): { [string]: AnimationTrack }
+	local folder = joeAssets()
+	local animations = folder and folder:FindFirstChild("Animations")
+	local tracks: { [string]: AnimationTrack } = {}
+	for _, name in { "Idle", "Walk" } do
+		local animation = animations and animations:FindFirstChild(name)
+		if animation and animation:IsA("Animation") then
+			local ok, track = pcall(animator.LoadAnimation, animator, animation)
+			if ok then
+				track.Looped = true
+				tracks[name] = track
+			else
+				log:Warn("Joe's %s animation failed to load: %s", name, tostring(track))
+			end
+		end
+	end
+	return tracks
+end
+
+-- The tutorial's Joe is a puppet: Joe's look without his AI, walked by Humanoid:MoveTo.
 local function newJoe(): Model?
-	local source = template(JOE_NAME) or Workspace:FindFirstChild("JoeNPC")
-	if not source or not source:IsA("Model") then
+	local source = joeSource()
+	if not source then
 		return nil
 	end
 	local joe = source:Clone()
 	joe.Name = "TutorialJoe"
 	for _, descendant in joe:GetDescendants() do
-		if descendant:IsA("BaseScript") then
+		if descendant:IsA("LuaSourceContainer") then
 			descendant:Destroy()
 		end
 	end
 	for name in joe:GetAttributes() do
 		joe:SetAttribute(name, nil)
 	end
-	local humanoid = joe:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		humanoid.WalkSpeed = Steps.Joe.WalkSpeed
+	local camera = joe:FindFirstChild("Cam")
+	if camera then
+		camera:Destroy()
 	end
+	prepareJoeParts(joe)
+	if not joe.PrimaryPart then
+		local root = joe:FindFirstChild("HumanoidRootPart")
+		joe.PrimaryPart = if root and root:IsA("BasePart") then root else nil
+	end
+	joeHumanoid(joe).WalkSpeed = Steps.Joe.WalkSpeed
 	return joe
 end
 
@@ -196,16 +300,17 @@ local function walkJoe(session: Session, to: Vector3, token: number): boolean
 	if not joe or not humanoid then
 		return false
 	end
-	humanoid:MoveTo(to)
 	local deadline = os.clock() + Steps.Joe.WalkTimeout
 	while os.clock() < deadline do
 		if session.joeToken ~= token then
 			return false
 		end
 		local root = joeRoot(session)
-		if root and (Vector3.new(root.Position.X, to.Y, root.Position.Z) - to).Magnitude < 2.5 then
+		if root and (Vector3.new(root.Position.X, to.Y, root.Position.Z) - to).Magnitude < ARRIVE_RADIUS then
 			return true
 		end
+		-- MoveTo gives up on its own after 8 seconds, so it is renewed until the deadline.
+		humanoid:MoveTo(to)
 		task.wait(TICK_SECONDS)
 	end
 	if session.joeToken ~= token then
@@ -213,6 +318,25 @@ local function walkJoe(session: Session, to: Vector3, token: number): boolean
 	end
 	joe:PivotTo(CFrame.new(to + Vector3.new(0, SPAWN_LIFT, 0)))
 	return true
+end
+
+local function animateJoe(session: Session)
+	local root = joeRoot(session)
+	if not root then
+		return
+	end
+	local velocity = root.AssemblyLinearVelocity
+	local wanted = if Vector3.new(velocity.X, 0, velocity.Z).Magnitude > MOVING_SPEED then "Walk" else "Idle"
+	local track = session.joeTracks[wanted]
+	if session.joeTrack == wanted or not track then
+		return
+	end
+	local current = session.joeTrack and session.joeTracks[session.joeTrack]
+	if current then
+		current:Stop()
+	end
+	track:Play()
+	session.joeTrack = wanted
 end
 
 function TutorialService:IsActive(player: Player): boolean
@@ -282,8 +406,11 @@ function TutorialService:_enter(session: Session, step: number)
 		if not InventoryService:FindItem(session.player, distraction) then
 			local recipe = CraftingConfig.GetRecipe(distraction)
 			InventoryService:AddItem(session.player, distraction, if recipe then recipe.Charges else 1)
+			Notify:FireClient(session.player, {
+				text = `You got a {itemName(distraction)}. Use it from your hotbar.`,
+				kind = "info",
+			})
 		end
-		Notify:FireClient(session.player, { text = `You got a {itemName(distraction)}. Use it from your hotbar.`, kind = "info" })
 	elseif step == STEP.Done then
 		self:_finish(session)
 	end
@@ -297,17 +424,25 @@ end
 function TutorialService:_caught(session: Session)
 	Notify:FireClient(session.player, { text = "Joe caught you! Try that step again.", kind = "error" })
 	self:_unhide(session)
-	local restart = find(session, `Restart{session.step}`) or find(session, "Spawn")
-	if restart then
-		seat(session.player, restart)
-	end
+	session.graceUntil = math.huge
 	session.joeToken += 1
 	session.joeMode = "Seated"
 	local chair = find(session, "JoeSeat")
 	if chair then
 		placeJoe(session, chair)
 	end
-	self:_enter(session, session.step)
+	local restart = find(session, `Restart{session.step}`) or find(session, "Spawn")
+	local token = session.token
+	-- seat() can yield while the area streams in; the shared tick loop must not wait on it.
+	task.spawn(function()
+		if restart then
+			seat(session.player, restart)
+		end
+		session.graceUntil = os.clock() + CATCH_GRACE_SECONDS
+		if sessions[session.player] == session and session.token == token then
+			self:_enter(session, session.step)
+		end
+	end)
 end
 
 function TutorialService:_joeHunt(session: Session)
@@ -361,17 +496,26 @@ function TutorialService:_joeDistracted(session: Session, at: Vector3)
 		if session.joeToken ~= token then
 			return
 		end
+		session.joeMode = "Walking"
 		if walkJoe(session, chair.Position, token) then
 			session.joeMode = "Seated"
 		end
 	end)
 end
 
+local function setHidden(session: Session, hidden: boolean)
+	session.hidden = hidden
+	local prompt = session.lockerPrompt
+	if prompt then
+		prompt.ActionText = if hidden then "Get out" else "Hide"
+	end
+end
+
 function TutorialService:_unhide(session: Session)
 	if not session.hidden then
 		return
 	end
-	session.hidden = false
+	setHidden(session, false)
 	local root = rootOf(session.player)
 	local locker = find(session, "Locker")
 	if root then
@@ -392,7 +536,7 @@ function TutorialService:_hide(session: Session)
 	if not inside or not character or not root then
 		return
 	end
-	session.hidden = true
+	setHidden(session, true)
 	character:PivotTo(inside.CFrame)
 	root.Anchored = true
 end
@@ -408,7 +552,7 @@ function TutorialService:_onPrompt(player: Player, prompt: ProximityPrompt)
 	if not root or not part or not part:IsA("BasePart") then
 		return
 	end
-	if not session.hidden and (root.Position - part.Position).Magnitude > REACH then
+	if (root.Position - part.Position).Magnitude > REACH then
 		return
 	end
 
@@ -434,10 +578,8 @@ function TutorialService:_onPrompt(player: Player, prompt: ProximityPrompt)
 	elseif role == "Locker" then
 		if session.hidden then
 			self:_unhide(session)
-			prompt.ActionText = "Hide"
 		else
 			self:_hide(session)
-			prompt.ActionText = "Get out"
 		end
 	elseif role == "Key" and session.step == STEP.Sneak then
 		prompt.Enabled = false
@@ -447,10 +589,12 @@ function TutorialService:_onPrompt(player: Player, prompt: ProximityPrompt)
 		prompt.Enabled = false
 		setShown(part, false)
 		session.frontOpen = true
+		self:_send(session, self:_targetFor(session))
 	end
 end
 
 function TutorialService:_tick(session: Session)
+	animateJoe(session)
 	local root = rootOf(session.player)
 	if not root then
 		return
@@ -473,7 +617,8 @@ function TutorialService:_tick(session: Session)
 		end
 	elseif step == STEP.Hide or step == STEP.Sneak then
 		local joe = joeRoot(session)
-		if joe and not session.hidden and session.joeMode ~= "Distracted" then
+		local inGrace = os.clock() < session.graceUntil
+		if joe and not inGrace and not session.hidden and session.joeMode ~= "Distracted" then
 			if (root.Position - joe.Position).Magnitude <= Steps.Joe.CatchRadius then
 				self:_caught(session)
 			end
@@ -491,7 +636,13 @@ function TutorialService:_tick(session: Session)
 	end
 end
 
-function TutorialService:_addPrompt(session: Session, part: BasePart, role: string, action: string, hold: number)
+function TutorialService:_addPrompt(
+	session: Session,
+	part: BasePart,
+	role: string,
+	action: string,
+	hold: number
+): ProximityPrompt
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = PROMPT_NAME
 	prompt.ActionText = action
@@ -503,6 +654,7 @@ function TutorialService:_addPrompt(session: Session, part: BasePart, role: stri
 	session.janitor:Add(function()
 		prompts[prompt] = nil
 	end, true)
+	return prompt
 end
 
 function TutorialService:_build(session: Session): boolean
@@ -526,28 +678,32 @@ function TutorialService:_build(session: Session): boolean
 		return false
 	end
 	self:_addPrompt(session, boards, "Boards", "Pry off boards", 2)
-	self:_addPrompt(session, locker, "Locker", "Hide", 0)
+	session.lockerPrompt = self:_addPrompt(session, locker, "Locker", "Hide", 0)
 	self:_addPrompt(session, key, "Key", "Take the key", 1)
 	self:_addPrompt(session, door, "FrontDoor", "Unlock with the key", 1)
 
 	local joe = newJoe()
-	if joe then
-		joe.Parent = house
-		session.joe = joe
-		local root = joeRoot(session)
-		if root then
-			root.Anchored = false
-			pcall(function()
-				root:SetNetworkOwner(nil)
-			end)
-		end
-		placeJoe(session, chair)
+	if not joe then
+		log:Warn("no Joe rig (ServerStorage.%s.%s or ReplicatedStorage.Assets.Joe.Visual); the tutorial is skipped",
+			TEMPLATE_FOLDER, JOE_NAME)
+		return false
 	end
+	joe.Parent = house
+	session.joe = joe
+	local root = joeRoot(session)
+	if root then
+		pcall(function()
+			root:SetNetworkOwner(nil)
+		end)
+	end
+	local humanoid = joeHumanoid(joe)
+	session.joeTracks = loadJoeTracks(joeAnimator(joe, humanoid))
+	placeJoe(session, chair)
 	return true
 end
 
 function TutorialService:Begin(player: Player): boolean
-	if sessions[player] or Loader.RoundService:GetStatus(player) ~= nil then
+	if sessions[player] or not player:GetAttribute("DataLoaded") or Loader.RoundService:GetStatus(player) ~= nil then
 		return false
 	end
 	local source = template(TEMPLATE_NAME)
@@ -575,6 +731,9 @@ function TutorialService:Begin(player: Player): boolean
 		slot = slot,
 		house = house,
 		joe = nil,
+		joeTracks = {},
+		joeTrack = nil,
+		lockerPrompt = nil,
 		janitor = janitor,
 		step = STEP.PickUp,
 		token = 0,
@@ -584,6 +743,7 @@ function TutorialService:Begin(player: Player): boolean
 		frontOpen = false,
 		exitHeld = 0,
 		rewarded = self:IsTutorialCompleted(player),
+		graceUntil = 0,
 	}
 	sessions[player] = session
 	if not self:_build(session) then
@@ -596,6 +756,9 @@ function TutorialService:Begin(player: Player): boolean
 	local spawn = find(session, "Spawn")
 	if spawn then
 		seat(player, spawn)
+	end
+	if sessions[player] ~= session then
+		return false
 	end
 	log:Info("%s started the tutorial in slot %d", player.Name, slot)
 	self:_enter(session, STEP.PickUp)
@@ -728,6 +891,11 @@ function TutorialService:Start()
 		if data.Type == "Skip" then
 			self:Skip(player)
 		elseif data.Type == "Replay" then
+			local now = os.clock()
+			if now - (lastReplay[player] or -math.huge) < REPLAY_COOLDOWN then
+				return
+			end
+			lastReplay[player] = now
 			self:Begin(player)
 		end
 	end)
@@ -758,11 +926,15 @@ function TutorialService:Start()
 			if not session then
 				return
 			end
-			session.hidden = false
+			setHidden(session, false)
+			session.graceUntil = math.huge
 			local restart = find(session, `Restart{session.step}`) or find(session, "Spawn")
-			if restart then
-				task.defer(seat, player, restart)
-			end
+			task.defer(function()
+				if restart then
+					seat(player, restart)
+				end
+				session.graceUntil = os.clock() + CATCH_GRACE_SECONDS
+			end)
 		end)
 	end
 
@@ -775,6 +947,7 @@ function TutorialService:Start()
 		self:_bootstrap(player)
 	end
 	Players.PlayerRemoving:Connect(function(player)
+		lastReplay[player] = nil
 		self:_end(player)
 	end)
 

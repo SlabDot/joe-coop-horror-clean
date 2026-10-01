@@ -1,6 +1,5 @@
 --!strict
--- The one place every one-shot plays from (SoundService.SoundEffects.<name>). BGMusicController reports
--- music and ambience here so the Studio-only F9 overlay can list everything that is sounding.
+-- The one place every one-shot plays from (SoundService.SoundEffects.<name>).
 local SoundService = game:GetService("SoundService")
 local Players = game:GetService("Players")
 local Debris = game:GetService("Debris")
@@ -11,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local ClientReady = require(ReplicatedStorage.Shared.Util.ClientReady)
+local Log = require(ReplicatedStorage.Shared.Util.Log)
 local SfxDebugOverlay = require(script.Parent:WaitForChild("SfxDebugOverlay"))
 local SfxThrottle = require(script.Parent:WaitForChild("SfxThrottle"))
 
@@ -50,6 +50,7 @@ local DEFINED: { [string]: string } = {
 }
 
 local player = Players.LocalPlayer
+local log = Log.new("SFXController")
 
 local SFXController = {}
 
@@ -399,7 +400,7 @@ function SFXController:Init() end
 function SFXController:Start()
 	soundEffects = SoundService:WaitForChild("SoundEffects", 30)
 	if not soundEffects then
-		warn("[SFXController] SoundService.SoundEffects not found")
+		log:Debug("SoundService.SoundEffects not found; one-shots are silent")
 	else
 		for name, id in pairs(DEFINED) do
 			if not soundEffects:FindFirstChild(name, true) then

@@ -22,6 +22,7 @@ local ARMED_COLOR = Color3.fromRGB(255, 40, 40)
 local SAFE_COLOR = Color3.fromRGB(60, 220, 90)
 -- A door this stage keeps shut shows no light at all.
 local SEALED_COLOR = Color3.fromRGB(20, 20, 24)
+local BARRIER_GROUP = "PlayerBarrier"
 local FLASH_SECONDS = 6
 local FLASH_PERIOD = 0.3
 
@@ -30,6 +31,7 @@ type Leaf = {
 	closed: CFrame,
 	open: CFrame,
 	canCollide: boolean,
+	collisionGroup: string,
 }
 
 type Door = {
@@ -98,6 +100,7 @@ local function buildDoor(model: Model): Door?
 			closed = part.CFrame,
 			open = part.CFrame + axis * side * RoundConfig.SecurityDoors.SlideDistance,
 			canCollide = part.CanCollide,
+			collisionGroup = part.CollisionGroup,
 		})
 	end
 
@@ -148,6 +151,17 @@ local function setOpen(door: Door, open: boolean)
 	for _, leaf in door.leaves do
 		leaf.part.CanCollide = not open and leaf.canCollide
 		TweenService:Create(leaf.part, slide, { CFrame = if open then leaf.open else leaf.closed }):Play()
+	end
+end
+
+-- Joe walks through a sealed door's closed leaves (the PlayerBarrier group ignores him); players
+-- are stopped by it.
+local function setSealed(door: Door, sealed: boolean)
+	if sealed then
+		setOpen(door, false)
+	end
+	for _, leaf in door.leaves do
+		leaf.part.CollisionGroup = if sealed then BARRIER_GROUP else leaf.collisionGroup
 	end
 end
 
@@ -204,10 +218,10 @@ function SecurityDoorService:_tick()
 	for _, door in doors do
 		local opener: Player? = nil
 		local occupied = false
+		if door.sealed then
+			continue
+		end
 		for _, person in people do
-			if door.sealed and person.player then
-				continue
-			end
 			local offset = person.position - door.center
 			if math.abs(offset.Y) <= settings.OpenHeight
 				and Vector3.new(offset.X, 0, offset.Z).Magnitude <= settings.OpenRadius
@@ -234,6 +248,7 @@ function SecurityDoorService:_arm()
 	for _, door in doors do
 		door.armed = false
 		door.sealed = stage < door.opensAt
+		setSealed(door, door.sealed)
 		if not door.neverArmed and not door.sealed and #door.lights > 0 then
 			table.insert(candidates, door)
 		end
@@ -250,6 +265,8 @@ end
 function SecurityDoorService:_reset()
 	for _, door in doors do
 		door.armed = false
+		door.sealed = false
+		setSealed(door, false)
 		setOpen(door, false)
 		paintLights(door, nil)
 	end

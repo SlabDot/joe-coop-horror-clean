@@ -6,7 +6,7 @@ local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 return {
 	Name = "Field Medkit",
 	Icon = "",
-	Description = "Gets a downed teammate back on their feet faster.",
+	Description = "Patch up a teammate: undoes one of their catches and the wound it left.",
 	Required = {
 		Tape = 3,
 		Solvent = 1,

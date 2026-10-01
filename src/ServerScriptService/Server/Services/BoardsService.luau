@@ -185,30 +185,31 @@ function BoardsService:_clear(player: Player, boards: Boards)
 	log:Info("%s pried the boards off '%s'", player.Name, boards.id)
 end
 
-function BoardsService:_onTriggered(player: Player, prompt: ProximityPrompt)
+function BoardsService:_onTriggered(player: Player, prompt: ProximityPrompt): boolean
 	local boards = byPrompt[prompt]
 	local part = prompt.Parent
 	if not boards or not part or not part:IsA("BasePart") or not Loader.RoundService:IsInRound(player) then
-		return
+		return false
 	end
 	local sealedUntil = prompt:GetAttribute("SealedUntil")
 	if type(sealedUntil) == "number" then
 		Notify:FireClient(player, { text = `Boarded shut. This opens in Stage {sealedUntil}.`, kind = "error" })
-		return
+		return false
 	end
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then
-		return
+		return false
 	end
 	if (root.Position - part.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
-		return
+		return false
 	end
 	if not Loader.InventoryService:ConsumeCharge(player, RoundConfig.Boards.Tool) then
 		Notify:FireClient(player, { text = `These boards need a {toolName()}.`, kind = "error" })
-		return
+		return false
 	end
 	self:_clear(player, boards)
+	return true
 end
 
 function BoardsService:_setup()
@@ -248,9 +249,26 @@ function BoardsService:_teardown()
 	table.clear(savedLooks)
 end
 
+function BoardsService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+	if itemId ~= RoundConfig.Boards.Tool then
+		return nil
+	end
+	for prompt in byPrompt do
+		local part = prompt.Parent
+		if part and part:IsA("BasePart") and (part.Position - position).Magnitude <= GameConfig.Interaction.Reach + REACH_SLACK then
+			return self:_onTriggered(player, prompt), "Sealed"
+		end
+	end
+	return nil
+end
+
 function BoardsService:Init() end
 
 function BoardsService:Start()
+	Loader.CraftedItemService:DefineWorldUse(function(player, itemId, position)
+		return self:_worldUse(player, itemId, position)
+	end)
+
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then
 			self:_onTriggered(player, prompt)
