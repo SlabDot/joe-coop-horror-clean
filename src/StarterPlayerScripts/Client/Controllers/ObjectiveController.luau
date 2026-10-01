@@ -3,19 +3,24 @@ local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
 local PullRetry = require(ReplicatedStorage.Shared.Util.PullRetry)
+local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
 
 local ObjectiveSnapshot = Packet("ObjectiveSnapshot")
 local RequestObjectives = Packet("RequestObjectives")
 local EscapeState = Packet("EscapeState")
+local DropSecret = Packet("DropSecret")
 
 local EXIT_TAG = "JoeEscape"
 local ROW_HEIGHT = 26
+local NEEDS_HEIGHT = 18
+local DROP_KEY = Enum.KeyCode.G
 local DONE_COLOR = WorldLabel.Good
 local AVAILABLE_COLOR = WorldLabel.Face
 local LOCKED_COLOR = Color3.fromRGB(140, 140, 150)
@@ -30,6 +35,7 @@ local escapeBar: Frame? = nil
 local escapeFill: Frame? = nil
 local exitHighlights = Janitor.new()
 local answered = false
+local carryingSecret = false
 
 local function makeGui(): ScreenGui
 	local screen = Instance.new("ScreenGui")
@@ -89,7 +95,7 @@ local function makeGui(): ScreenGui
 	return screen
 end
 
-local function addRow(text: string, color: Color3, order: number)
+local function addRow(text: string, color: Color3, order: number, height: number?)
 	local panel = list
 	if not panel then
 		return
@@ -97,7 +103,7 @@ local function addRow(text: string, color: Color3, order: number)
 	local row = Instance.new("Frame")
 	row.Name = "Row"
 	row.BackgroundTransparency = 1
-	row.Size = UDim2.new(1, 0, 0, ROW_HEIGHT)
+	row.Size = UDim2.new(1, 0, 0, height or ROW_HEIGHT)
 	row.LayoutOrder = order
 	row.Parent = panel
 	local label = WorldLabel.Text(row, { text = text, color = color })
@@ -109,13 +115,19 @@ local function addRow(text: string, color: Color3, order: number)
 	end
 end
 
-local function setExitHighlights(open: boolean)
+-- Only the stage's exits light up; an exit with no Exit name is live in every stage.
+local function isLive(exit: Instance, stage: RoundConfig.Stage?): boolean
+	local name = exit:GetAttribute("Exit")
+	return type(name) ~= "string" or (stage ~= nil and table.find(stage.exits, name) ~= nil)
+end
+
+local function setExitHighlights(open: boolean, stage: RoundConfig.Stage?)
 	exitHighlights:Cleanup()
 	if not open then
 		return
 	end
 	for _, exit in CollectionService:GetTagged(EXIT_TAG) do
-		if exit:IsA("BasePart") and exit:IsDescendantOf(workspace) then
+		if exit:IsA("BasePart") and exit:IsDescendantOf(workspace) and isLive(exit, stage) then
 			local highlight = Instance.new("Highlight")
 			highlight.FillColor = WorldLabel.Good
 			highlight.OutlineColor = WorldLabel.Good
@@ -148,33 +160,42 @@ local function render(data: { [string]: any })
 		return
 	end
 
-	local keysFound = if type(data.keysFound) == "number" then data.keysFound else 0
-	local keysRequired = if type(data.keysRequired) == "number" then data.keysRequired else 0
-	addRow(`Keys {keysFound}/{keysRequired}`, WorldLabel.Accent, 0)
+	local stage = RoundConfig.Stages[if type(data.stage) == "number" then data.stage else 1]
+	if stage then
+		addRow(`Stage {stage.id}: {stage.name}`, WorldLabel.Accent, 0)
+	end
 
 	for index, row in objectives do
 		if type(row) ~= "table" or type(row.name) ~= "string" then
 			continue
 		end
-		local text = if row.key == true then `[Key] {row.name}` else row.name
-		local color = LOCKED_COLOR
+		local order = index * 2
 		if row.state == "Done" then
-			text = "✓ " .. text
-			color = DONE_COLOR
-		elseif row.state == "Available" then
-			color = AVAILABLE_COLOR
-			if type(row.requiresItem) == "string" then
-				text ..= ` ({row.requiresItem})`
-			end
+			addRow("✓ " .. row.name, DONE_COLOR, order)
+			continue
 		end
-		addRow(text, color, index)
+		addRow(row.name, if row.state == "Available" then AVAILABLE_COLOR else LOCKED_COLOR, order)
+		if type(row.needs) == "string" then
+			addRow(`   needs: {row.needs}`, LOCKED_COLOR, order + 1, NEEDS_HEIGHT)
+		end
+	end
+
+	local secret = if type(data.secret) == "table" then data.secret else {}
+	carryingSecret = secret.carrierUserId == player.UserId
+	if carryingSecret then
+		addRow("You carry Joe's secret! [G] to drop it", WorldLabel.Good, 1000)
+	elseif type(secret.carrierUserId) == "number" then
+		local carrier = Players:GetPlayerByUserId(secret.carrierUserId)
+		addRow(`{if carrier then carrier.DisplayName else "A teammate"} carries Joe's secret`, WorldLabel.Accent, 1000)
+	elseif secret.taken == true and secret.delivered ~= true then
+		addRow("Joe's secret was dropped! Pick it up", WorldLabel.Accent, 1000)
 	end
 
 	local exitsOpen = data.exitsOpen == true
 	if exitsOpen then
-		addRow("Balcony EXIT open! Get out", WorldLabel.Good, 100)
+		addRow("The exit is open! Get out", WorldLabel.Good, 1001)
 	end
-	setExitHighlights(exitsOpen)
+	setExitHighlights(exitsOpen, stage)
 end
 
 local function showEscape(data: { [string]: any })
@@ -199,6 +220,12 @@ function ObjectiveController:Start()
 		end
 		answered = true
 		render(data)
+	end)
+
+	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if not processed and carryingSecret and input.KeyCode == DROP_KEY then
+			DropSecret:Fire({})
+		end
 	end)
 
 	EscapeState.OnClientEvent:Connect(function(data: any)

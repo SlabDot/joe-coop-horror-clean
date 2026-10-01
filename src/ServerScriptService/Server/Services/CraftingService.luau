@@ -40,9 +40,14 @@ local function reject(player: Player, recipeId: string, reason: string)
 	CraftResult:FireClient(player, { recipeId = recipeId, ok = false, reason = reason })
 end
 
--- A recipe with no RevealedBy is known from the start; the rest stay hidden until the player
--- has crafted one of the recipes that reveals them. Discovery is per account, not per round.
+-- A recipe with no RevealedBy and no Stage is known from the start. A Stage recipe arrives when
+-- the player escapes the stage before it; a RevealedBy recipe once they have crafted one of the
+-- recipes that reveal it. Discovery is per account, not per round.
 local function isDiscovered(player: Player, recipe: CraftingConfig.Recipe): boolean
+	local stage = recipe.Stage
+	if stage and Loader.StageService:HighestEscaped(player) < stage - 1 then
+		return false
+	end
 	local revealedBy = recipe.RevealedBy
 	if not revealedBy or #revealedBy == 0 then
 		return true
@@ -289,6 +294,10 @@ function CraftingService:Start()
 		for player in crafting do
 			self:Cancel(player, "RoundEnded")
 		end
+	end)
+
+	GameEvents.StageUnlocked:Connect(function(player: Player)
+		push(player)
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)

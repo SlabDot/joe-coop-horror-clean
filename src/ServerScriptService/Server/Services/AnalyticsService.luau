@@ -125,9 +125,11 @@ function AnalyticsService:LogOnboardingStep(player: Player, step: number): boole
 	return true
 end
 
--- The tutorial's numbering is the funnel's first steps (see OnboardingFunnel).
-function AnalyticsService:LogTutorialStep(player: Player, step: number)
-	self:LogOnboardingStep(player, step)
+function AnalyticsService:LogTutorialStep(player: Player, stepId: string)
+	if not RobloxAnalytics or not player or not player.Parent then return end
+	safeLog(function()
+		RobloxAnalytics:LogCustomEvent(player, "TutorialStep_" .. stepId, 1)
+	end)
 end
 
 -- Returns true if the step was newly logged.
@@ -398,9 +400,6 @@ function AnalyticsService:Start()
 		local tutorial = completed and "done"
 			or Funnel.NameFor(AnalyticsService:GetOnboardingStep(player))
 
-		if completed then
-			AnalyticsService:MarkOnboardingStep(player, Funnel.TutorialFinal)
-		end
 
 		warn(("[Join] tutorial=%s funnel=%s"):format(
 			tutorial, Funnel.NameFor(AnalyticsService:GetOnboardingStep(player))))

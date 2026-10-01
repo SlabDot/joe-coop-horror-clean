@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
 
 local QueueState = Packet("QueueState")
@@ -18,40 +19,57 @@ local REPAINT_SECONDS = 0.25
 
 local QueueZoneController = {}
 
-type Sign = { gui: BillboardGui, title: TextLabel, status: TextLabel }
+type Sign = { gui: BillboardGui, title: TextLabel, status: TextLabel, stage: number }
+type StageState = { size: number, unlocked: boolean }
 
 local signs: { [BasePart]: Sign } = {}
 local state = {
 	inQueue = false,
+	stage = 1,
 	open = true,
-	size = 0,
 	max = 4,
 	needed = 2,
 	deadline = nil :: number?,
+	stages = {} :: { [number]: StageState },
 }
 
-local function statusText(): (string, string)
+local function stageState(stageId: number): StageState
+	return state.stages[stageId] or { size = 0, unlocked = stageId == 1 }
+end
+
+local function statusText(stageId: number): (string, string)
+	local stage = RoundConfig.GetStage(stageId)
+	local title = string.format("STAGE %d · %s", stage.id, string.upper(stage.name))
 	if not state.open then
-		return "ROUND IN PROGRESS", "Queue opens after the round"
+		return title, "Round in progress"
 	end
-	local count = string.format("%d/%d players", state.size, state.max)
-	if not state.inQueue then
-		return "QUEUE", "Step inside to join · " .. count
+	local info = stageState(stageId)
+	if not info.unlocked then
+		return title, string.format("Escape Stage %d to unlock", stageId - 1)
+	end
+	local count = string.format("%d/%d players", info.size, state.max)
+	if not state.inQueue or state.stage ~= stageId then
+		return title, "Step inside to join · " .. count
 	end
 	local deadline = state.deadline
 	if deadline then
 		local left = math.max(0, math.ceil(deadline - os.clock()))
 		return string.format("STARTING IN %ds", left), count
 	end
-	return "WAITING FOR PLAYERS", string.format("%s · need %d", count, state.needed)
+	return title, string.format("Waiting · %s · need %d", count, state.needed)
 end
 
 local function paint()
-	local title, status = statusText()
 	for _, sign in signs do
+		local title, status = statusText(sign.stage)
 		WorldLabel.SetText(sign.title, title)
 		WorldLabel.SetText(sign.status, status)
-		sign.title.TextColor3 = if state.inQueue then WorldLabel.Good else WorldLabel.Accent
+		local queuedHere = state.inQueue and state.stage == sign.stage
+		local locked = not stageState(sign.stage).unlocked
+		sign.title.TextColor3 = if queuedHere
+			then WorldLabel.Good
+			elseif locked then Color3.fromRGB(140, 140, 150)
+			else WorldLabel.Accent
 	end
 end
 
@@ -74,7 +92,13 @@ local function addZone(instance: Instance)
 		lines = { { text = "QUEUE", weight = 0.55 }, { text = "", weight = 0.45 } },
 	})
 	board.gui.Parent = zone
-	signs[zone] = { gui = board.gui, title = board.lines[1], status = board.lines[2] }
+	local stage = zone:GetAttribute("Stage")
+	signs[zone] = {
+		gui = board.gui,
+		title = board.lines[1],
+		status = board.lines[2],
+		stage = if type(stage) == "number" then stage else 1,
+	}
 	paint()
 end
 
@@ -95,9 +119,20 @@ function QueueZoneController:Start()
 			return
 		end
 		state.inQueue = data.inQueue == true
+		state.stage = if type(data.stage) == "number" then data.stage else 1
 		state.open = data.open ~= false
-		state.size = if type(data.size) == "number" then data.size else 0
 		state.max = if type(data.max) == "number" then data.max else state.max
+		if type(data.stages) == "table" then
+			table.clear(state.stages)
+			for _, row in data.stages do
+				if type(row) == "table" and type(row.id) == "number" then
+					state.stages[row.id] = {
+						size = if type(row.size) == "number" then row.size else 0,
+						unlocked = row.unlocked == true,
+					}
+				end
+			end
+		end
 		state.needed = if type(data.needed) == "number" then data.needed else state.needed
 		state.deadline = if type(data.startsIn) == "number" then os.clock() + data.startsIn else nil
 		paint()

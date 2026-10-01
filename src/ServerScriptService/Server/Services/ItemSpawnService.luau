@@ -110,9 +110,9 @@ end
 
 function ItemSpawnService:Populate()
 	clear()
-	local points = Maps.TaggedParts(SPAWN_TAG)
+	local points = Loader.StageService:OpenParts(SPAWN_TAG)
 	if #points == 0 then
-		log:Warn("no %s points in the map; no items spawn this round", SPAWN_TAG)
+		log:Warn("no open %s points this stage; no items spawn this round", SPAWN_TAG)
 		return
 	end
 	shuffle(points)

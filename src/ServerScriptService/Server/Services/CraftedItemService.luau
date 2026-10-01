@@ -294,7 +294,10 @@ function CraftedItemService:Start()
 	self:DefineUse(Enums.ItemUse.Objective, function(player: Player, context: UseContext): (boolean, string?)
 		return false, "UseAtObjective"
 	end)
-	self:DefineUse(Enums.ItemUse.Reach, notImplemented("a placeable-prop system"))
+	-- A ladder is set up by holding the prompt at a ladder spot, where the hold is timed.
+	self:DefineUse(Enums.ItemUse.Reach, function(): (boolean, string?)
+		return false, "UseAtLadderSpot"
+	end)
 
 	-- A distraction is a noise at a chosen point rather than a bespoke system, so it works as
 	-- soon as anything listens to NoiseEmitted.

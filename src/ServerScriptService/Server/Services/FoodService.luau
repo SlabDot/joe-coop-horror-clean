@@ -194,9 +194,9 @@ local function rollMeal(): string?
 end
 
 local function spawnMeals(): number
-	local points = Maps.TaggedParts(SPAWN_TAG)
+	local points = Loader.StageService:OpenParts(SPAWN_TAG)
 	if #points == 0 then
-		log:Warn("no %s points in the map; no meals spawn this round", SPAWN_TAG)
+		log:Warn("no open %s points this stage; no meals spawn this round", SPAWN_TAG)
 		return 0
 	end
 	shuffle(points)
@@ -240,6 +240,9 @@ function FoodService:Populate()
 	for _, candidate in candidates do
 		if armed >= budget then
 			break
+		end
+		if not Loader.StageService:IsOpenAt(candidate.model:GetPivot().Position) then
+			continue
 		end
 		if arm(candidate.itemId, candidate.model, false) then
 			armed += 1

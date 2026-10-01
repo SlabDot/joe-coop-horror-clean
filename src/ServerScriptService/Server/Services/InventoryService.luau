@@ -325,12 +325,19 @@ function InventoryService:Start()
 		self:ClearAll()
 	end)
 
-	GameEvents.PlayerDowned:Connect(function(player)
+	-- A grab fires before the catch sends the player back to the yard, so the materials land
+	-- where Joe caught them.
+	local function spill(player: Player)
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
 		local dropped = self:DropOnDown(player)
-		if next(dropped) then
-			log:Debug("%s dropped materials on being downed", player.Name)
+		if next(dropped) and root and root:IsA("BasePart") then
+			Loader.MaterialService:Spill(root.Position, dropped)
+			log:Debug("%s dropped materials on being caught", player.Name)
 		end
-	end)
+	end
+	GameEvents.PlayerDowned:Connect(spill)
+	GameEvents.PlayerGrabbed:Connect(spill)
 
 	Players.PlayerRemoving:Connect(function(player)
 		carried[player] = nil

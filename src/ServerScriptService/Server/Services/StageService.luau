@@ -73,6 +73,18 @@ function StageService:IsOpenAt(position: Vector3, stage: RoundConfig.Stage?): bo
 	return true
 end
 
+-- Tagged parts on open ground this stage, for the spawners.
+function StageService:OpenParts(tag: string): { BasePart }
+	local stage = self:Current()
+	local open: { BasePart } = {}
+	for _, part in Maps.TaggedParts(tag) do
+		if self:IsOpenAt(part.Position, stage) then
+			table.insert(open, part)
+		end
+	end
+	return open
+end
+
 -- Highest stage this account has escaped. 0 means only stage 1 is open.
 function StageService:HighestEscaped(player: Player): number
 	local data = PlayerProfile.Get(player)

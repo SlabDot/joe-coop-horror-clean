@@ -23,6 +23,7 @@ local CollectMaterial = Packet("CollectMaterial")
 local SPAWN_TAG = "JoeMaterialSpawn"
 local SPILL_PREFIX = "spill_"
 local SPILL_SPREAD = 2.5
+local SPILL_DROP = 10
 local ASSET_FOLDER = "Materials"
 local OUTSIDE_ROOM = "Outside"
 -- Stand-ins until ReplicatedStorage.Assets.Materials has real models, coloured so rarity reads.
@@ -253,7 +254,8 @@ function MaterialService:Populate()
 			if placed >= want then
 				break
 			end
-			if nodes[part:GetAttribute("SpawnId") :: any] then
+			local uid = part:GetAttribute("SpawnId")
+			if type(uid) == "string" and nodes[uid] then
 				continue
 			end
 			placeNode(part, ids[math.random(#ids)])
@@ -278,6 +280,12 @@ function MaterialService:Spill(position: Vector3, materials: { [string]: number 
 			table.insert(units, materialId)
 		end
 	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { Maps.MatchProps() }
+	params.RespectCanCollide = true
+	local hit = workspace:Raycast(position, Vector3.new(0, -SPILL_DROP, 0), params)
+	local floor = if hit then hit.Position + Vector3.new(0, 0.5, 0) else position
 	for index, materialId in units do
 		spillCount += 1
 		local angle = (index / #units) * math.pi * 2
@@ -289,7 +297,7 @@ function MaterialService:Spill(position: Vector3, materials: { [string]: number 
 		anchor.CanTouch = false
 		anchor.Transparency = 1
 		anchor.Size = Vector3.one
-		anchor.CFrame = CFrame.new(position + Vector3.new(math.cos(angle), 0, math.sin(angle)) * SPILL_SPREAD)
+		anchor.CFrame = CFrame.new(floor + Vector3.new(math.cos(angle), 0, math.sin(angle)) * SPILL_SPREAD)
 		anchor:SetAttribute("SpawnId", `{SPILL_PREFIX}{spillCount}`)
 		anchor.Parent = Maps.Materials()
 		table.insert(spillAnchors, anchor)
