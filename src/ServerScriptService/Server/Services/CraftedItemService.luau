@@ -12,6 +12,7 @@ local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 
 local UseItem = Packet("UseItem")
@@ -19,7 +20,7 @@ local DropItem = Packet("DropItem")
 local InteractResult = Packet("InteractResult")
 local Notify = Packet("Notify")
 
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 -- How far a thrown distraction lands in front of the thrower when nothing is in the way.
 local THROW_DISTANCE = 30
 
@@ -54,10 +55,11 @@ export type UseContext = {
 
 export type UseHandler = (player: Player, context: UseContext) -> (boolean, string?)
 
--- A system whose prompts take an item (boards, padlocks, ladder spots, the vault) answers here, so
--- pressing the item's hotbar key in reach does what holding the prompt would. Returns nil when
--- nothing of its own is in reach, true when it used the item, false and a reason when it refused.
-export type WorldUse = (player: Player, itemId: string, position: Vector3) -> (boolean?, string?)
+-- A system whose prompts take an item (boards, padlocks, ladder spots, the vault) answers here.
+-- Returns nil when nothing of its own is in reach, true when it used the item, false and a reason
+-- when it refused. A timed prompt answers false, "HoldPrompt" and the prompt, so the client holds
+-- that prompt and the server times the hold like any other.
+export type WorldUse = (player: Player, itemId: string, position: Vector3) -> (boolean?, string?, ProximityPrompt?)
 
 local CraftedItemService = {}
 
@@ -68,8 +70,8 @@ local worldUses: { WorldUse } = {}
 local cooldowns: { [Player]: { [string]: TimerKit.Timer } } = {}
 local warnedMissing: { [string]: boolean } = {}
 
-local function reply(player: Player, itemId: string, ok: boolean, reason: string?)
-	InteractResult:FireClient(player, { kind = "UseItem", uid = itemId, ok = ok, reason = reason })
+local function reply(player: Player, itemId: string, ok: boolean, reason: string?, prompt: ProximityPrompt?)
+	InteractResult:FireClient(player, { kind = "UseItem", uid = itemId, ok = ok, reason = reason, prompt = prompt })
 end
 
 -- Systems this depends on land in later milestones. Saying so once per use, rather than
@@ -172,22 +174,51 @@ local function resolveTarget(recipe: CraftingConfig.Recipe, uid: any, from: Vect
 	return best, nil
 end
 
-local function nearestTeammate(player: Player, from: Vector3): Player?
+local function isHurt(player: Player): boolean
+	return Loader.CatchService:CatchesUsed(player) > 0
+end
+
+local function distanceTo(other: Player, from: Vector3): number?
+	local character = other.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return if root and root:IsA("BasePart") then (root.Position - from).Magnitude else nil
+end
+
+local function nearestHurtTeammate(player: Player, from: Vector3): Player?
 	local RoundService = Loader.RoundService
 	local best: Player? = nil
 	local bestDistance = GameConfig.Interaction.Reach + REACH_SLACK
 	for _, other in RoundService:GetPlayers() do
-		local character = other.Character
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if other == player or not RoundService:IsInRound(other) or not root or not root:IsA("BasePart") then
+		if other == player or not RoundService:IsInRound(other) or not isHurt(other) then
 			continue
 		end
-		local distance = (root.Position - from).Magnitude
-		if distance <= bestDistance then
+		local distance = distanceTo(other, from)
+		if distance and distance <= bestDistance then
 			best, bestDistance = other, distance
 		end
 	end
 	return best
+end
+
+-- A named teammate must be in the round and in reach. Unnamed, the nearest hurt teammate wins,
+-- then the user, so a hurt player standing beside a healthy one can still heal.
+local function playerTarget(player: Player, from: Vector3, targetUserId: any): (Player?, string?)
+	if type(targetUserId) == "number" then
+		local target = Players:GetPlayerByUserId(targetUserId)
+		if not target or (target ~= player and not Loader.RoundService:IsInRound(target)) then
+			return nil, "NoTarget"
+		end
+		local distance = distanceTo(target, from)
+		if not distance or distance > GameConfig.Interaction.Reach + REACH_SLACK then
+			return nil, "OutOfReach"
+		end
+		return target, nil
+	end
+	local target = nearestHurtTeammate(player, from) or (if isHurt(player) then player else nil)
+	if not target then
+		return nil, "NotHurt"
+	end
+	return target, nil
 end
 
 function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, targetUserId: any): boolean
@@ -220,11 +251,11 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 	end
 
 	for _, worldUse in worldUses do
-		local ok, used, reason = pcall(worldUse, player, itemId, root.Position)
+		local ok, used, reason, prompt = pcall(worldUse, player, itemId, root.Position)
 		if not ok then
 			log:Error("world use for '%s' errored: %s", itemId, tostring(used))
 		elseif used ~= nil then
-			reply(player, itemId, used, if used then nil else reason or "Failed")
+			reply(player, itemId, used, if used then nil else reason or "Failed", prompt)
 			if used then
 				startCooldown(player, itemId, recipe.Cooldown)
 				GameEvents.ObjectUsed:Fire(player, itemId, nil)
@@ -252,12 +283,10 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 
 	local targetPlayer: Player? = nil
 	if recipe.Target == Enums.ItemTarget.Player then
-		-- With nobody in reach the item is used on yourself, so a solo player can still use it.
-		targetPlayer = if type(targetUserId) == "number"
-			then Players:GetPlayerByUserId(targetUserId)
-			else nearestTeammate(player, root.Position) or player
+		local problem: string? = nil
+		targetPlayer, problem = playerTarget(player, root.Position, targetUserId)
 		if not targetPlayer then
-			reply(player, itemId, false, "NoTarget")
+			reply(player, itemId, false, problem or "NoTarget")
 			return false
 		end
 	end
@@ -315,11 +344,9 @@ function CraftedItemService:Start()
 		end
 		return Loader.JoeSabotageService:Rig(player, prop)
 	end)
-	-- Objective items are spent by holding the objective's prompt, where the hold is timed.
 	self:DefineUse(Enums.ItemUse.Objective, function(player: Player, context: UseContext): (boolean, string?)
 		return false, "UseAtObjective"
 	end)
-	-- A ladder is set up by holding the prompt at a ladder spot, where the hold is timed.
 	self:DefineUse(Enums.ItemUse.Reach, function(): (boolean, string?)
 		return false, "UseAtLadderSpot"
 	end)
@@ -379,7 +406,7 @@ function CraftedItemService:Start()
 		elseif joe then
 			local room = Loader.HouseService:RoomAt(joe)
 			text = if room then `Joe is in the {room}.`
-				elseif joe.Y < -50 then "Joe is in the basement."
+				elseif joe.Y < RoundConfig.Basement.DepthY then "Joe is in the basement."
 				else "Joe is outside."
 		end
 		Notify:FireClient(player, { text = text, kind = "info" })
@@ -407,7 +434,17 @@ function CraftedItemService:Start()
 			reply(player, data.itemId, false, "CannotDrop")
 			return
 		end
-		Loader.InventoryService:RemoveItem(player, data.itemId)
+		local InventoryService = Loader.InventoryService
+		local carried = InventoryService:FindItem(player, data.itemId)
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not carried or not root or not root:IsA("BasePart") then
+			return
+		end
+		local charges = carried.charges
+		if InventoryService:RemoveItem(player, data.itemId) then
+			Loader.ItemSpawnService:Drop(data.itemId, charges, root.Position)
+		end
 	end)
 
 	GameEvents.RoundEnded:Connect(function()

@@ -6,6 +6,7 @@ local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Config)
 local Diagnostics = require(script.Parent.Diagnostics)
 local Types = require(script.Parent.Types)
+local Changes = require(script.Changes)
 local Sight = require(script.Sight)
 
 type DifficultyProfile = Types.DifficultyProfile
@@ -57,6 +58,8 @@ function Perception.new(
 		sightRecords = {},
 		noiseCue = nil,
 		visualCue = nil,
+		changeCue = nil,
+		changes = Changes.new(joeModel),
 	}, Perception)
 end
 
@@ -83,6 +86,7 @@ function Perception.UpdateVelocity(self: any, player: Player, velocity: Vector3)
 end
 
 function Perception.Update(self: any, deltaTime: number): (TargetSnapshot?, InvestigationCue?)
+	self.changes:Update(self, deltaTime)
 	self.scanAccumulator += deltaTime
 	if self.scanAccumulator < Config.VisionScanInterval then
 		return self:GetTarget(), nil
@@ -185,6 +189,7 @@ function Perception.Update(self: any, deltaTime: number): (TargetSnapshot?, Inve
 			record.cueIssued = true
 			record.confirmed = true
 		end
+		self.changeCue = nil
 		if self.visualCue and self.visualCue.player == selected.player then
 			self.visualCue = nil
 			newVisualCue = nil
@@ -310,7 +315,16 @@ function Perception.GetInvestigationCue(self: any): InvestigationCue?
 	if visualCue and noiseCue then
 		return visualCue.timestamp >= noiseCue.timestamp and visualCue or noiseCue
 	end
-	return visualCue or noiseCue
+	return visualCue or noiseCue or self:_GetChangeCue(now)
+end
+
+function Perception._GetChangeCue(self: any, now: number): InvestigationCue?
+	local changeCue: InvestigationCue? = self.changeCue
+	if changeCue and now > changeCue.expiresAt then
+		self.changeCue = nil
+		return nil
+	end
+	return if self.targetPlayer == nil then changeCue else nil
 end
 
 function Perception.ConsumeInvestigationCue(self: any): InvestigationCue?
@@ -319,6 +333,8 @@ function Perception.ConsumeInvestigationCue(self: any): InvestigationCue?
 		self.visualCue = nil
 	elseif cue == self.noiseCue then
 		self.noiseCue = nil
+	elseif cue == self.changeCue then
+		self.changeCue = nil
 	end
 	return cue
 end
@@ -326,6 +342,7 @@ end
 function Perception.ClearCues(self: any)
 	self.visualCue = nil
 	self.noiseCue = nil
+	self.changeCue = nil
 end
 
 function Perception.SetVisionExclusions(self: any, exclusions: {Instance})
@@ -336,6 +353,8 @@ function Perception.Destroy(self: any)
 	self:ForgetTarget()
 	self.noiseCue = nil
 	self.visualCue = nil
+	self.changeCue = nil
+	self.changes:Destroy()
 	table.clear(self.sightRecords)
 	table.clear(self.extraExclusions)
 end

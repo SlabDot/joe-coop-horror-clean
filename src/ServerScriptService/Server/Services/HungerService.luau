@@ -40,6 +40,17 @@ local function humanoidOf(player: Player): Humanoid?
 	return if humanoid and humanoid.Health > 0 then humanoid else nil
 end
 
+-- Hunger is the stamina pool: StaminaMaxMul stretches what a sprint costs, StaminaRegenMul
+-- stretches what walking and standing between sprints cost.
+local function staminaPerks(player: Player): (number, number)
+	local ClassService = Loader.ClassService
+	if not ClassService then
+		return 1, 1
+	end
+	return math.max(ClassService:Perk(player, "StaminaMaxMul"), 0.1),
+		math.max(ClassService:Perk(player, "StaminaRegenMul"), 0.1)
+end
+
 local function isInRound(player: Player): boolean
 	local RoundService = Loader.RoundService
 	return RoundService ~= nil and RoundService:IsInRound(player)
@@ -144,22 +155,23 @@ end
 
 -- Drain scales with how fast the character is actually moving rather than a sprint flag, so
 -- SprintService raising WalkSpeed makes players hungrier without this service knowing about it.
-function HungerService:_multiplierFor(humanoid: Humanoid): number
+function HungerService:_multiplierFor(player: Player, humanoid: Humanoid): number
 	local settings = config()
+	local poolMul, regenMul = staminaPerks(player)
 	local root = humanoid.RootPart
 	local speed = if root then Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
 		else 0
 
 	local walk = GameConfig.Movement.PlayerWalkSpeed
 	if speed < 1 then
-		return settings.IdleMultiplier
+		return settings.IdleMultiplier / regenMul
 	end
 	if speed <= walk + 1 then
-		return 1
+		return 1 / regenMul
 	end
 
 	local over = math.clamp((speed - walk) / math.max(1, GameConfig.Movement.PlayerSprintSpeed - walk), 0, 1)
-	return 1 + (settings.SprintMultiplier - 1) * over
+	return 1 / regenMul + (settings.SprintMultiplier - 1) * over / poolMul
 end
 
 function HungerService:_tick(delta: number)
@@ -174,7 +186,7 @@ function HungerService:_tick(delta: number)
 		if not humanoid then
 			continue
 		end
-		self:Drain(player, settings.DrainPerSecond * self:_multiplierFor(humanoid) * delta)
+		self:Drain(player, settings.DrainPerSecond * self:_multiplierFor(player, humanoid) * delta)
 	end
 end
 

@@ -91,10 +91,17 @@ function General.IsHolding(doorModel, holderKey)
 	return state ~= nil and state.holders[holderKey] == true
 end
 
+local Debris = game:GetService("Debris")
 local ThrowPhysics = require(ReplicatedStorage.SharedModules:WaitForChild("ThrowPhysics"))
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
+local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+
+local THROWN_LIFETIME = 30
 
 function General.ThrowTool(player, tool, aimDirection, distance)
 	if typeof(tool) ~= "Instance" or not tool:IsA("Tool") then return end
+	local RoundService = Loader.RoundService
+	if not RoundService or not RoundService:IsInRound(player) then return end
 	if typeof(aimDirection) ~= "Vector3" or typeof(distance) ~= "number" then return end
 	local directionMagnitude = aimDirection.Magnitude
 	if directionMagnitude ~= directionMagnitude or directionMagnitude < 0.001 or directionMagnitude > 1.1 then return end
@@ -119,9 +126,10 @@ function General.ThrowTool(player, tool, aimDirection, distance)
 	clone.CFrame = CFrame.new(spawnPosition, spawnPosition + velocity)
 	clone.Anchored = false
 	clone.CanCollide = true
-	clone.Parent = workspace
+	clone.Parent = Maps.MatchProps()
 	clone:SetNetworkOwner(nil)
 	clone.AssemblyLinearVelocity = velocity
+	Debris:AddItem(clone, THROWN_LIFETIME)
 	if not isInfinite then
 		tool:Destroy()
 	end

@@ -13,6 +13,7 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 local Awareness = require(ServerStorage.Modules.JoeAI.Awareness)
 
@@ -22,7 +23,7 @@ local HATCH_TAG = "JoeHatch"
 local PROMPT_NAME = "HatchPrompt"
 local ALARM_NOISE = "Scripted"
 local HATCH_NOISE = "Door"
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local ARRIVAL_LIFT = 3
 local STREAM_TIMEOUT = 3
 local TICK_SECONDS = 1
@@ -117,6 +118,10 @@ function BasementService:_climb(player: Player, from: BasePart)
 	if not to or not root or not Loader.RoundService:IsInRound(player) then
 		return
 	end
+	-- Anchored means a trap or Joe holds them; moving the root would free them early.
+	if root.Anchored then
+		return
+	end
 	if from:GetAttribute("Side") ~= "Bottom" and not Loader.HatchService:IsOpen() then
 		return
 	end
@@ -130,11 +135,24 @@ function BasementService:_climb(player: Player, from: BasePart)
 	lastUse[player] = now
 
 	local arrival = to.CFrame + Vector3.new(0, ARRIVAL_LIFT, 0)
+	local characterBefore = player.Character
+	local catchesBefore = Loader.CatchService:CatchesUsed(player)
 	pcall(function()
 		player:RequestStreamAroundAsync(arrival.Position, STREAM_TIMEOUT)
 	end)
+	-- The stream wait yields; a catch or round end during it must win over the late teleport.
+	if Loader.RoundService:GetPhase() ~= "Active" or not Loader.RoundService:IsInRound(player) then
+		return
+	end
+	if Loader.CatchService:CatchesUsed(player) ~= catchesBefore then
+		return
+	end
 	local character = player.Character
-	if not character or not character.Parent then
+	local currentRoot = rootOf(player)
+	if not character or character ~= characterBefore or not character.Parent or not currentRoot then
+		return
+	end
+	if (currentRoot.Position - from.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
 		return
 	end
 	emit(player, HATCH_NOISE, from.Position)
@@ -182,14 +200,13 @@ function BasementService:_setup()
 			if not part then
 				continue
 			end
-			local prompt = Instance.new("ProximityPrompt")
-			prompt.Name = PROMPT_NAME
-			prompt.ActionText = if part == hatch.top then "Climb down" else "Climb up"
-			prompt.ObjectText = "Basement hatch"
-			prompt.HoldDuration = RoundConfig.Basement.HatchHoldSeconds
-			prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-			prompt.RequiresLineOfSight = false
-			prompt.Parent = part
+			local prompt = PromptKit.new({
+				name = PROMPT_NAME,
+				action = if part == hatch.top then "Climb down" else "Climb up",
+				object = "Basement hatch",
+				hold = RoundConfig.Basement.HatchHoldSeconds,
+				parent = part,
+			})
 			janitor:Add(prompt, "Destroy")
 			prompts[prompt] = part
 		end

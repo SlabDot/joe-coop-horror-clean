@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
@@ -86,6 +87,11 @@ function HUDController:Start()
 		local anyClosed = false
 		local opened = false
 
+		local progression = Loader.ProgressionMenuController
+		if progression then
+			progression:Close()
+		end
+
 		-- Open the incoming panel BEFORE closing the outgoing one. UIAnim drops the
 		-- blur/dim the moment nothing is open, so closing first would fade the
 		-- backdrop out and straight back in on every panel-to-panel switch.
@@ -145,6 +151,10 @@ function HUDController:Start()
 
 	HUDController.IsPanelOpen = function(_, name: string): boolean
 		return isVisible(panels[name])
+	end
+
+	HUDController.ArePanelsLocked = function(_): boolean
+		return locked
 	end
 
 	-- Held by whatever is modal — the end-of-round screen — so a button press behind it

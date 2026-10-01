@@ -1,6 +1,8 @@
 --!strict
+local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
@@ -13,15 +15,18 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local Notify = Packet("Notify")
 
 local LADDER_PREFIX = "Ladder:"
 local PROMPT_NAME = "JoeTrapPrompt"
 local TRAP_TICK = 0.1
+local RELEASE_RETRY = 0.25
 local TRAP_SIDE_OFFSET = 2.5
 local LADDER_BOARD_SIZE = Vector3.new(4, 8, 0.4)
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local TRAP_COLOR = Color3.fromRGB(60, 60, 64)
 local TRAP_WARNING = Color3.fromRGB(255, 60, 40)
 
@@ -40,6 +45,8 @@ local doorUses: { [string]: number } = {}
 local shortcutUses: { [string]: number } = {}
 local changed: { [string]: boolean } = {}
 local traps: { Trap } = {}
+local held: { [Player]: BasePart } = {}
+local holds: { [Player]: { prompt: ProximityPrompt, startedAt: number } } = {}
 local changes = 0
 local token = 0
 local random = Random.new()
@@ -163,11 +170,28 @@ function JoeLearningService:_spring(trap: Trap, player: Player)
 	-- Anchoring on the server holds the player regardless of what the sprint and stamina
 	-- systems do to WalkSpeed meanwhile.
 	root.Anchored = true
+	held[player] = root
 	task.delay(config.HoldSeconds, function()
-		if root.Parent then
-			root.Anchored = false
-		end
+		self:_release(player, root)
 	end)
+end
+
+-- A jumpscare restores the anchor it saw when it grabbed, so a trapped player is only let go once it ends.
+function JoeLearningService:_release(player: Player, root: BasePart)
+	if held[player] ~= root then
+		return
+	end
+	local controller = Loader.JoeService:Controller()
+	if controller and controller.state == "jumpscare" then
+		task.delay(RELEASE_RETRY, function()
+			self:_release(player, root)
+		end)
+		return
+	end
+	held[player] = nil
+	if root.Parent and player.Character == root.Parent and not Loader.HidingService:IsHidden(player) then
+		root.Anchored = false
+	end
 end
 
 function JoeLearningService:_placeTrap(doorId: string): boolean
@@ -188,14 +212,13 @@ function JoeLearningService:_placeTrap(doorId: string): boolean
 	model.Parent = Maps.MatchProps()
 	janitor:Add(model, "Destroy")
 	local config = JoeConfig.Learning.Trap
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.ActionText = "Disarm trap"
-	prompt.ObjectText = `Needs {itemName(config.DisarmItem)}`
-	prompt.HoldDuration = config.DisarmHoldSeconds
-	prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = model.PrimaryPart
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = "Disarm trap",
+		object = PromptKit.Needs(itemName(config.DisarmItem)),
+		hold = config.DisarmHoldSeconds,
+		parent = model.PrimaryPart,
+	})
 	janitor:Add(prompt, "Destroy")
 	table.insert(traps, { doorId = doorId, model = model, position = floor, prompt = prompt })
 	return true
@@ -261,10 +284,23 @@ function JoeLearningService:_onCatch()
 	end)
 end
 
+-- Roblox does not enforce HoldDuration on the server, so a fired prompt would skip the hold.
+local function heldLongEnough(player: Player, prompt: ProximityPrompt): boolean
+	local hold = holds[player]
+	holds[player] = nil
+	if prompt.HoldDuration <= 0 then
+		return true
+	end
+	return hold ~= nil and hold.prompt == prompt and os.clock() - hold.startedAt >= HoldCheck.Required(player, prompt.HoldDuration)
+end
+
 function JoeLearningService:_onPrompt(player: Player, prompt: ProximityPrompt)
 	for _, trap in traps do
 		if trap.prompt ~= prompt then
 			continue
+		end
+		if not heldLongEnough(player, prompt) then
+			return
 		end
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -297,6 +333,9 @@ function JoeLearningService:_tickTraps()
 		if not root or not root:IsA("BasePart") or not Loader.RoundService:IsInRound(player) then
 			continue
 		end
+		if root.Anchored or Loader.HidingService:IsHidden(player) then
+			continue
+		end
 		for _, trap in traps do
 			local offset = root.Position - trap.position
 			if Vector3.new(offset.X, 0, offset.Z).Magnitude <= radius and math.abs(offset.Y) < 5 then
@@ -309,6 +348,12 @@ end
 
 function JoeLearningService:_reset()
 	token += 1
+	for player, root in table.clone(held) do
+		held[player] = nil
+		if root.Parent and player.Character == root.Parent then
+			root.Anchored = false
+		end
+	end
 	janitor:Cleanup()
 	table.clear(traps)
 	table.clear(doorUses)
@@ -317,15 +362,19 @@ function JoeLearningService:_reset()
 	changes = 0
 end
 
-function JoeLearningService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+function JoeLearningService:_worldUse(_player: Player, itemId: string, position: Vector3): (boolean?, string?, ProximityPrompt?)
 	if itemId ~= JoeConfig.Learning.Trap.DisarmItem then
 		return nil
 	end
+	local nearest: Trap?, nearestDistance = nil, GameConfig.Interaction.Reach + REACH_SLACK
 	for _, trap in traps do
-		if (trap.position - position).Magnitude <= GameConfig.Interaction.Reach + REACH_SLACK then
-			self:_onPrompt(player, trap.prompt)
-			return table.find(traps, trap) == nil, "Failed"
+		local distance = (trap.position - position).Magnitude
+		if distance <= nearestDistance then
+			nearest, nearestDistance = trap, distance
 		end
+	end
+	if nearest then
+		return false, "HoldPrompt", nearest.prompt
 	end
 	return nil
 end
@@ -354,6 +403,15 @@ function JoeLearningService:Start()
 	end)
 	GameEvents.RoundEnded:Connect(function()
 		self:_reset()
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		held[player] = nil
+		holds[player] = nil
+	end)
+	ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt: ProximityPrompt, player: Player)
+		if prompt.Name == PROMPT_NAME then
+			holds[player] = { prompt = prompt, startedAt = os.clock() }
+		end
 	end)
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then

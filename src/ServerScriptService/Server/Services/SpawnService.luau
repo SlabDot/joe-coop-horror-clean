@@ -14,7 +14,7 @@ local EXPECTED_PLAYER_SPAWNS = 4
 local PROMPT_DISTANCE = 10
 -- Slack on top of the prompt distance for the server's own reach check, so a player at the
 -- very edge of the prompt is not rejected over a frame of movement.
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local TELEPORT_COOLDOWN = 1
 local SPAWN_CLEARANCE = 4
 local SPAWN_LIFT = 3

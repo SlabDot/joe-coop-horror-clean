@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
@@ -10,9 +11,12 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
+local ItemPreview = require(ReplicatedStorage.Shared.Util.ItemPreview)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local Notify = Packet("Notify")
 local DropSecret = Packet("DropSecret")
@@ -22,7 +26,7 @@ local ASSET_NAME = "JoeSecret"
 local VAULT_ASSET_NAME = "JoeSecretVault"
 local PROMPT_NAME = "JoeSecretPrompt"
 local CARRY_ATTRIBUTE = "CarryingSecret"
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local DROP_RAY = 20
 local PROP_COLOR = Color3.fromRGB(170, 60, 255)
 local VAULT_COLOR = Color3.fromRGB(70, 74, 82)
@@ -43,6 +47,7 @@ local taken = false
 local vaultOpen = true
 local regrabAt = 0
 local prompts: { [ProximityPrompt]: PromptRole } = {}
+local holds: { [Player]: { prompt: ProximityPrompt, startedAt: number } } = {}
 
 local function assetTemplate(name: string): Model?
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
@@ -138,18 +143,15 @@ local function notifyTeam(text: string, kind: string)
 	end
 end
 
-local function addPrompt(part: BasePart, role: PromptRole, action: string, hold: number, key: Enum.KeyCode?)
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.ActionText = action
-	prompt.ObjectText = if role == "Take" then "Joe's secret" else "Vault"
-	prompt.HoldDuration = hold
-	prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-	prompt.RequiresLineOfSight = false
-	if key then
-		prompt.KeyboardKeyCode = key
-	end
-	prompt.Parent = part
+local function addPrompt(part: BasePart, role: PromptRole, action: string, object: string, hold: number, slot: number?)
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = action,
+		object = object,
+		hold = hold,
+		slot = slot,
+		parent = part,
+	})
 	prompts[prompt] = role
 	janitor:Add(prompt, "Destroy")
 	return prompt
@@ -206,7 +208,7 @@ function JoeSecretService:_placeProp(at: CFrame)
 	prop = model
 	local part = model.PrimaryPart
 	if part then
-		local prompt = addPrompt(part, "Take", "Take", RoundConfig.Secret.PickupHoldSeconds)
+		local prompt = addPrompt(part, "Take", "Take", "Joe's secret", RoundConfig.Secret.PickupHoldSeconds)
 		prompt.Enabled = vaultOpen
 	end
 end
@@ -350,8 +352,10 @@ function JoeSecretService:_buildVault(at: CFrame)
 		return
 	end
 	local config = RoundConfig.Secret
-	addPrompt(part, "Keycard", "Swipe keycard", config.VaultKeycardHoldSeconds)
-	addPrompt(part, "Cut", "Cut the wiring (loud)", config.VaultCutHoldSeconds, Enum.KeyCode.F)
+	local keycard = PromptKit.Needs(ItemPreview.DisplayName("Item", config.VaultKeycard))
+	local cutter = PromptKit.Needs(ItemPreview.DisplayName("Item", config.VaultCutter))
+	addPrompt(part, "Keycard", "Swipe keycard", keycard, config.VaultKeycardHoldSeconds, 1)
+	addPrompt(part, "Cut", "Cut the wiring (loud)", cutter, config.VaultCutHoldSeconds, 2)
 end
 
 function JoeSecretService:_setup()
@@ -383,7 +387,17 @@ function JoeSecretService:_teardown()
 	regrabAt = 0
 end
 
-function JoeSecretService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+-- Roblox does not enforce HoldDuration on the server, so a fired prompt would skip the hold.
+local function heldLongEnough(player: Player, prompt: ProximityPrompt): boolean
+	local hold = holds[player]
+	holds[player] = nil
+	if prompt.HoldDuration <= 0 then
+		return true
+	end
+	return hold ~= nil and hold.prompt == prompt and os.clock() - hold.startedAt >= HoldCheck.Required(player, prompt.HoldDuration)
+end
+
+function JoeSecretService:_worldUse(_player: Player, itemId: string, position: Vector3): (boolean?, string?, ProximityPrompt?)
 	local config = RoundConfig.Secret
 	local part = vault and vault.PrimaryPart
 	if vaultOpen or not part or (itemId ~= config.VaultKeycard and itemId ~= config.VaultCutter) then
@@ -392,8 +406,13 @@ function JoeSecretService:_worldUse(player: Player, itemId: string, position: Ve
 	if (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
 		return nil
 	end
-	self:_openVault(player, if itemId == config.VaultKeycard then "Keycard" else "Cut", part)
-	return vaultOpen, "Failed"
+	local role: PromptRole = if itemId == config.VaultKeycard then "Keycard" else "Cut"
+	for prompt, promptRole in prompts do
+		if promptRole == role and prompt.Parent == part then
+			return false, "HoldPrompt", prompt
+		end
+	end
+	return nil
 end
 
 function JoeSecretService:Init() end
@@ -403,10 +422,18 @@ function JoeSecretService:Start()
 		return self:_worldUse(player, itemId, position)
 	end)
 
+	ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt: ProximityPrompt, player: Player)
+		if prompts[prompt] then
+			holds[player] = { prompt = prompt, startedAt = os.clock() }
+		end
+	end)
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		local role = prompts[prompt]
 		local part = prompt.Parent
 		if not role or not part or not part:IsA("BasePart") then
+			return
+		end
+		if not heldLongEnough(player, prompt) then
 			return
 		end
 		if role == "Take" then
@@ -450,6 +477,7 @@ function JoeSecretService:Start()
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
+		holds[player] = nil
 		self:Drop(player)
 	end)
 end

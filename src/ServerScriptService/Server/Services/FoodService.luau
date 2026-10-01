@@ -11,6 +11,7 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 
 local PROMPT_NAME = "FoodPrompt"
 local SPAWN_TAG = "JoeFoodSpawn"
@@ -18,7 +19,7 @@ local ASSET_FOLDER = "Food"
 local SPAWNED_FOLDER = "Food"
 -- Slack on the prompt's own distance for the server's reach check, so a player at the very
 -- edge is not rejected over a frame of movement between the trigger and the position read.
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 
 type Pickup = {
 	itemId: string,
@@ -123,14 +124,14 @@ local function arm(itemId: string, model: Model, spawned: boolean): boolean
 	end
 
 	local recipe = CraftingConfig.GetRecipe(itemId)
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.ActionText = "Take"
-	prompt.ObjectText = if recipe then recipe.Name else itemId
-	prompt.HoldDuration = GameConfig.Hunger.Food.PickupHoldSeconds
-	prompt.MaxActivationDistance = GameConfig.Hunger.Food.PromptDistance
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = part
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = "Take",
+		object = if recipe then recipe.Name else itemId,
+		hold = GameConfig.Hunger.Food.PickupHoldSeconds,
+		distance = GameConfig.Hunger.Food.PromptDistance,
+		parent = part,
+	})
 
 	pickups[prompt] = {
 		itemId = itemId,

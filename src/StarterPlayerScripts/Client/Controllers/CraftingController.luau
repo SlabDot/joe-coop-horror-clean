@@ -177,6 +177,10 @@ function CraftingController:SetOpen(open: boolean)
 end
 
 function CraftingController:Toggle()
+	local hiding = Loader.HidingController
+	if not self:IsOpen() and hiding and hiding:IsHidden() then
+		return
+	end
 	self:SetOpen(not self:IsOpen())
 end
 

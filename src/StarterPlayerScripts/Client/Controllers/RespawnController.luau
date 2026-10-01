@@ -163,7 +163,6 @@ local function hideHud()
 			and child:IsA("GuiObject")
 			and child.Visible
 			and not child:GetAttribute(UIAnim.CHROME_ATTRIBUTE)
-			and not UIAnim.IsOpen(child)
 			and not UIAnim.IsClosing(child)
 		then
 			table.insert(hiddenHud, child)

@@ -11,10 +11,15 @@ local Workspace = game:GetService("Workspace")
 local Config = require(ReplicatedStorage.SharedModules.InteractionConfig)
 local ThrowPhysics = require(ReplicatedStorage.SharedModules.ThrowPhysics)
 local InteractionGeometry = require(ReplicatedStorage.SharedModules.InteractionGeometry)
-local Awareness = require(script.Parent.JoeAI.Awareness)
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
+local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
+local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 local CarryRecord = require(script.Parent.CarryRecord)
 
 type CarryRecord = CarryRecord.CarryRecord
+
+-- Objects authored quieter than this land as a "Drop" instead of a "Throw".
+local QUIET_IMPACT_NOISE = 0.5
 
 local records: { [Model]: CarryRecord } = {}
 local held: { [Player]: CarryRecord } = {}
@@ -48,6 +53,11 @@ local function getCharacter(player: Player): (Model?, Humanoid?, BasePart?)
 		return nil, nil, nil
 	end
 	return character, humanoid, head
+end
+
+local function inRound(player: Player): boolean
+	local RoundService = Loader.RoundService
+	return RoundService ~= nil and RoundService:IsInRound(player)
 end
 
 local function consumeRequest(player: Player): boolean
@@ -127,6 +137,7 @@ local function pickUp(player: Player, record: CarryRecord)
 		not consumeRequest(player)
 		or record.owner
 		or os.clock() < record.availableAt
+		or not inRound(player)
 		or not canReach(player, record.root, record.model)
 	then
 		return
@@ -166,8 +177,9 @@ local function pickUp(player: Player, record: CarryRecord)
 	humanoid:EquipTool(tool)
 end
 
-local function trackImpact(record: CarryRecord, player: Player, character: Model)
+local function trackImpact(record: CarryRecord, player: Player, character: Model, drop: boolean)
 	local revision = record.revision
+	local kind = if drop or record.noise < QUIET_IMPACT_NOISE then Enums.NoiseKind.Drop else Enums.NoiseKind.Throw
 	local previousSpeed = record.root.AssemblyLinearVelocity.Magnitude
 	table.insert(
 		record.impacts,
@@ -188,7 +200,7 @@ local function trackImpact(record: CarryRecord, player: Player, character: Model
 					return
 				end
 				if previousSpeed >= Config.ImpactMinimumSpeed and player.Parent == Players then
-					Awareness.ReportNoise(player, state.part.Position, record.noise)
+					GameEvents.NoiseEmitted:Fire(player, kind, state.part.Position, record.noise)
 				end
 				stopImpacts(record)
 			end)
@@ -223,7 +235,16 @@ local function registerObject(instance: Instance)
 	end
 	records[instance] = record
 	record.prompt.Triggered:Connect(function(player)
+		if Loader.HidingService:IsHidden(player) then
+			return
+		end
 		pickUp(player, record)
+	end)
+	instance.Destroying:Connect(function()
+		records[instance] = nil
+		record.revision += 1
+		stopImpacts(record)
+		removeTool(record)
 	end)
 end
 
@@ -311,8 +332,16 @@ function WorldInteractions.Release(
 	removeTool(record)
 	record.availableAt = os.clock() + Config.PickupDelay
 	record.returnAt = os.clock() + Config.ReturnAfterSeconds
-	trackImpact(record, player, character)
+	trackImpact(record, player, character, drop)
 	return true
+end
+
+local function returnAll()
+	for _, record in records do
+		if record.owner or record.returnAt then
+			returnHome(record)
+		end
+	end
 end
 
 function WorldInteractions.Start(remote: RemoteEvent)
@@ -342,6 +371,8 @@ function WorldInteractions.Start(remote: RemoteEvent)
 	for _, player in Players:GetPlayers() do
 		bindPlayer(player)
 	end
+	GameEvents.RoundStarted:Connect(returnAll)
+	GameEvents.RoundEnded:Connect(returnAll)
 	local elapsed = 0
 	RunService.Heartbeat:Connect(function(deltaTime)
 		elapsed += deltaTime
@@ -350,6 +381,11 @@ function WorldInteractions.Start(remote: RemoteEvent)
 		end
 		elapsed = 0
 		local now = os.clock()
+		for player, record in held do
+			if not inRound(player) then
+				returnHome(record)
+			end
+		end
 		for _, record in records do
 			if not record.owner and record.returnAt then
 				if

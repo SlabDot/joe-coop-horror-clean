@@ -7,6 +7,7 @@ local Workspace = game:GetService("Workspace")
 local Config = require(script.Parent.Parent.Config)
 local Diagnostics = require(script.Parent.Parent.Diagnostics)
 local Types = require(script.Parent.Parent.Types)
+local TargetModifiers = require(script.Parent.TargetModifiers)
 
 type TargetSnapshot = Types.TargetSnapshot
 
@@ -104,7 +105,11 @@ function Sight.MeasureVisibility(
 	local offset = snapshot.rootPart.Position - origin
 	local distance = offset.Magnitude
 	local positions = getSightPositions(snapshot)
-	if distance > self.profile.VisionRange then
+	local range = self.profile.VisionRange
+	if requireFieldOfView then
+		range *= TargetModifiers.Range(snapshot.player)
+	end
+	if distance > range then
 		return 0, #positions, distance, nil, nil
 	end
 	if requireFieldOfView and distance > 0.1 then
@@ -160,6 +165,9 @@ function Sight.UpdateSightRecord(
 			* Config.VisionMovementBonusMaximum
 		local signal = fraction * getDistanceMultiplier(distance, self.profile.VisionRange)
 			+ movementBonus
+		if not locked then
+			signal *= TargetModifiers.Signal(snapshot.player)
+		end
 		record.confidence = math.clamp(
 			record.confidence + scanDelta / self.profile.SightConfirmationDuration * signal,
 			0,

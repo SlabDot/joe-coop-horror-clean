@@ -1,5 +1,6 @@
 --!strict
 local CollectionService = game:GetService("CollectionService")
+local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -10,17 +11,21 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
 local PullRetry = require(ReplicatedStorage.Shared.Util.PullRetry)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
+local RoundView = require(ReplicatedStorage.Shared.Util.RoundView)
 local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
 
 local ObjectiveSnapshot = Packet("ObjectiveSnapshot")
 local RequestObjectives = Packet("RequestObjectives")
 local EscapeState = Packet("EscapeState")
 local DropSecret = Packet("DropSecret")
+local RoundState = Packet("RoundState")
+local RequestRoundState = Packet("RequestRoundState")
 
 local EXIT_TAG = "JoeEscape"
 local ROW_HEIGHT = 26
 local NEEDS_HEIGHT = 18
-local DROP_KEY = Enum.KeyCode.G
+local DROP_ACTION = "DropSecret"
+local DROP_KEYS = { Enum.KeyCode.G, Enum.KeyCode.DPadDown }
 local DONE_COLOR = WorldLabel.Good
 local AVAILABLE_COLOR = WorldLabel.Face
 local LOCKED_COLOR = Color3.fromRGB(140, 140, 150)
@@ -35,6 +40,9 @@ local escapeBar: Frame? = nil
 local escapeFill: Frame? = nil
 local exitHighlights = Janitor.new()
 local answered = false
+local roundAnswered = false
+local inMatch = false
+local lastSnapshot: { [string]: any }? = nil
 local carryingSecret = false
 
 local function makeGui(): ScreenGui
@@ -140,6 +148,36 @@ local function setExitHighlights(open: boolean, stage: RoundConfig.Stage?)
 	end
 end
 
+local function dropHint(): string
+	local input = UserInputService:GetLastInputType()
+	if input == Enum.UserInputType.Touch then
+		return "tap Drop to drop it"
+	elseif string.find(input.Name, "Gamepad") then
+		return "[D-pad down] to drop it"
+	end
+	return "[G] to drop it"
+end
+
+local function onDropAction(_: string, state: Enum.UserInputState): Enum.ContextActionResult
+	if state == Enum.UserInputState.Begin then
+		DropSecret:Fire({})
+	end
+	return Enum.ContextActionResult.Sink
+end
+
+local function setCarrying(carrying: boolean)
+	if carrying == carryingSecret then
+		return
+	end
+	carryingSecret = carrying
+	if carrying then
+		ContextActionService:BindAction(DROP_ACTION, onDropAction, true, table.unpack(DROP_KEYS))
+		ContextActionService:SetTitle(DROP_ACTION, "Drop")
+	else
+		ContextActionService:UnbindAction(DROP_ACTION)
+	end
+end
+
 local function render(data: { [string]: any })
 	local screen = gui
 	local panel = list
@@ -153,9 +191,10 @@ local function render(data: { [string]: any })
 	end
 
 	local objectives = data.objectives
-	local active = data.active == true and type(objectives) == "table"
+	local active = inMatch and data.active == true and type(objectives) == "table"
 	screen.Enabled = active
 	if not active then
+		setCarrying(false)
 		setExitHighlights(false)
 		return
 	end
@@ -181,9 +220,9 @@ local function render(data: { [string]: any })
 	end
 
 	local secret = if type(data.secret) == "table" then data.secret else {}
-	carryingSecret = secret.carrierUserId == player.UserId
+	setCarrying(secret.carrierUserId == player.UserId)
 	if carryingSecret then
-		addRow("You carry Joe's secret! [G] to drop it", WorldLabel.Good, 1000)
+		addRow(`You carry Joe's secret! {dropHint()}`, WorldLabel.Good, 1000)
 	elseif type(secret.carrierUserId) == "number" then
 		local carrier = Players:GetPlayerByUserId(secret.carrierUserId)
 		addRow(`{if carrier then carrier.DisplayName else "A teammate"} carries Joe's secret`, WorldLabel.Accent, 1000)
@@ -219,12 +258,30 @@ function ObjectiveController:Start()
 			return
 		end
 		answered = true
+		lastSnapshot = data
 		render(data)
 	end)
 
-	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-		if not processed and carryingSecret and input.KeyCode == DROP_KEY then
-			DropSecret:Fire({})
+	RoundState.OnClientEvent:Connect(function(data: any)
+		if type(data) ~= "table" then
+			return
+		end
+		roundAnswered = true
+		local nowInMatch = RoundView.InMatch(data, player.UserId)
+		if nowInMatch == inMatch then
+			return
+		end
+		inMatch = nowInMatch
+		local snapshot = lastSnapshot
+		if snapshot then
+			render(snapshot)
+		end
+	end)
+
+	UserInputService.LastInputTypeChanged:Connect(function()
+		local snapshot = lastSnapshot
+		if carryingSecret and snapshot then
+			render(snapshot)
 		end
 	end)
 
@@ -238,6 +295,9 @@ function ObjectiveController:Start()
 	PullRetry.Run(RequestObjectives, function()
 		return answered
 	end, "RequestObjectives")
+	PullRetry.Run(RequestRoundState, function()
+		return roundAnswered
+	end, "RequestRoundState")
 end
 
 return ObjectiveController

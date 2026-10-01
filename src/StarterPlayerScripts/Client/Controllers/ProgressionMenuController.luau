@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local Format = require(ReplicatedStorage.Shared.Util.Format)
@@ -229,8 +230,25 @@ local function render()
 	end
 end
 
+-- The Main panels are HUDController's; this one has to give way to them and to the modal lock.
+local function claimScreen(): boolean
+	local hud = Loader.HUDController
+	if not hud then
+		return true
+	end
+	if type(hud.ArePanelsLocked) == "function" and hud:ArePanelsLocked() then
+		return false
+	end
+	hud:CloseAllPanels()
+	return true
+end
+
 local function open(tab: string)
-	openTab = if openTab == tab then nil else tab
+	local target = if openTab == tab then nil else tab
+	if target and not claimScreen() then
+		return
+	end
+	openTab = target
 	if openTab then
 		RequestProgressionData:Fire({})
 		RequestShop:Fire({})
@@ -319,6 +337,13 @@ local function build()
 	panel = frame
 
 	screen.Parent = player:WaitForChild("PlayerGui")
+end
+
+function ProgressionMenuController:Close()
+	if openTab then
+		openTab = nil
+		render()
+	end
 end
 
 function ProgressionMenuController:Init() end

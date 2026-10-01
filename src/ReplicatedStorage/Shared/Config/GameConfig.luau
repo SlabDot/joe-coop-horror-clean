@@ -127,6 +127,8 @@ GameConfig.Hunger = {
 GameConfig.Interaction = {
 	-- Max studs between a player and a prop for any interact/sabotage/pickup intent to count.
 	Reach = 12,
+	-- Extra studs the server accepts past a reach check, for latency between the press and the position read.
+	ReachSlack = 4,
 	-- Seconds a player must hold to take a material or open a container.
 	PickupHoldSeconds = 0.4,
 	-- Seconds to revive a downed teammate; two revivers do not stack.

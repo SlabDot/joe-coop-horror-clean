@@ -16,7 +16,7 @@ local ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistr
 
 local JoeStunnedPacket = Packet("JoeStunned")
 
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 -- Alarms and objective machinery: Joe hears these wherever he is.
 local GLOBAL_NOISE = "Scripted"
 

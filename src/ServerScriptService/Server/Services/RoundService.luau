@@ -144,6 +144,7 @@ function RoundService:Leave(player: Player): boolean
 
 	Loader.JoeSecretService:Drop(player)
 	Loader.ObjectiveService:ReturnItems(player)
+	Loader.InventoryService:SpillAll(player, "Left")
 	matchPlayers[player] = nil
 	sendToLobby(player)
 	broadcastState()
@@ -439,6 +440,9 @@ function RoundService:Start()
 	-- whose last living player disconnects never resolves.
 	Players.PlayerRemoving:Connect(function(player)
 		if matchPlayers[player] then
+			if phase == "Active" or phase == "Countdown" then
+				Loader.InventoryService:SpillAll(player, "Left")
+			end
 			matchPlayers[player] = nil
 			broadcastState()
 		end

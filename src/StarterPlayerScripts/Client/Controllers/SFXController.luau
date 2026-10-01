@@ -46,7 +46,7 @@ local VARIANTS: { [string]: { string } } = {
 local DEFINED: { [string]: string } = {
 	Chaching = "129022784031041",
 	MoneyLand = "74054153559436",
-	Impact = "124623492043035",
+	Impact = "9119037874",
 }
 
 local player = Players.LocalPlayer
@@ -119,6 +119,11 @@ end
 
 local function routeToGroup(sound: Sound)
 	local g = SFXController:GetGroup()
+	-- An authored sound already in a category group under the SFX group keeps it, so the mix can
+	-- duck UI, world and Joe sounds separately.
+	if g and sound.SoundGroup and sound.SoundGroup:IsDescendantOf(g) then
+		return
+	end
 	if g then
 		pcall(function()
 			sound.SoundGroup = g

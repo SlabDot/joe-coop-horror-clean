@@ -3,8 +3,8 @@
 	EffectRegistry: data for every one-shot VFX/SFX. EffectController plays them; server code
 	names them through EffectService, e.g. EffectService:PlayAt("MaterialPickup", part).
 
-	Sounds: SoundId 0 plays the `Library` sound from SoundService.SoundEffects instead, or
-	nothing when there is no Library. Optional fields: Volume, PitchRange { min, max },
+	Sounds: SoundId 0 plays the `Library` sound from SoundService.SoundEffects instead; Library
+	defaults to the entry's own key. Optional fields: Volume, PitchRange { min, max },
 	Looped, RollOffMax (default 80).
 
 	Effects: any of Sound (key into Sounds), Burst { rarity, count, spread, speed },
@@ -52,6 +52,10 @@ EffectRegistry.Sounds = {
 	RoundLost      = { SoundId = 0, Volume = 0.85 },
 	EscapeSuccess  = { SoundId = 0, Volume = 0.95, Library = "Prize" },
 	Revive         = { SoundId = 0, Volume = 0.65, RollOffMax = 35 },
+	Alarm          = { SoundId = 0, Volume = 0.80, RollOffMax = 120 },
+	HatchOpen      = { SoundId = 0, Volume = 0.80, RollOffMax = 60 },
+	PadlockUnlock  = { SoundId = 0, Volume = 0.70, RollOffMax = 30 },
+	ChaseSting     = { SoundId = 0, Volume = 0.75 },
 }
 
 EffectRegistry.Effects = {
@@ -133,6 +137,21 @@ EffectRegistry.Effects = {
 		Sound = "Purchase",
 		Burst = { rarity = "Escape", count = 40, spread = 6, speed = 16 },
 		Shake = { magnitude = 0.4, duration = 0.22, radius = 50 },
+	},
+	Alarm = {
+		Sound = "Alarm",
+		Shake = { magnitude = 0.2, duration = 0.4, radius = 40 },
+	},
+	HatchOpen = {
+		Sound = "HatchOpen",
+		Burst = { rarity = "Common", count = 12, spread = 2, speed = 6 },
+	},
+	PadlockUnlock = {
+		Sound = "PadlockUnlock",
+		Burst = { rarity = "Escape", count = 10, spread = 1, speed = 5 },
+	},
+	ChaseSting = {
+		Sound = "ChaseSting",
 	},
 }
 

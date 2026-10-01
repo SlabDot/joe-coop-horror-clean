@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
@@ -12,6 +13,8 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local SabotageResult = Packet("SabotageResult")
 local Notify = Packet("Notify")
@@ -21,8 +24,7 @@ local ID_ATTRIBUTE = "SabotageId"
 local RIGGED_ATTRIBUTE = "Rigged"
 local PROMPT_NAME = "SabotagePrompt"
 local TICK_SECONDS = 0.25
-local REACH_SLACK = 4
-local HOLD_SLACK = 0.35
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 
 type Hold = {
 	prompt: ProximityPrompt,
@@ -128,7 +130,7 @@ function JoeSabotageService:_onTriggered(player: Player, prompt: ProximityPrompt
 		return
 	end
 	local id = tostring(prop:GetAttribute(ID_ATTRIBUTE) or prop.Name)
-	if not hold or hold.prompt ~= prompt or os.clock() - hold.startedAt < JoeConfig.Stun.SabotageHoldSeconds - HOLD_SLACK then
+	if not hold or hold.prompt ~= prompt or os.clock() - hold.startedAt < HoldCheck.Required(player, JoeConfig.Stun.SabotageHoldSeconds) then
 		return
 	end
 
@@ -163,14 +165,13 @@ function JoeSabotageService:_setup()
 			log:Warn("sabotage prop %s has no BasePart", prop:GetFullName())
 			continue
 		end
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = PROMPT_NAME
-		prompt.ActionText = "Rig it"
-		prompt.ObjectText = `Needs {JoeConfig.Stun.SabotageItem}`
-		prompt.HoldDuration = JoeConfig.Stun.SabotageHoldSeconds
-		prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-		prompt.RequiresLineOfSight = false
-		prompt.Parent = part
+		local prompt = PromptKit.new({
+			name = PROMPT_NAME,
+			action = "Rig it",
+			object = PromptKit.Needs(JoeConfig.Stun.SabotageItem),
+			hold = JoeConfig.Stun.SabotageHoldSeconds,
+			parent = part,
+		})
 		janitor:Add(prompt, "Destroy")
 		prompts[prompt] = prop
 	end

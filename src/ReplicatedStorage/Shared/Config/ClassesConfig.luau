@@ -59,8 +59,8 @@ ClassesConfig.Classes = {
 		name = "Scavenger",
 		blurb = "Carries more and finds more. The default way into the house.",
 		unlock = { kind = "Free", text = "Unlocked by default" },
-		base = { CarryCapacityAdd = 6, MaterialYieldAdd = 0, MaterialPingRadius = 25 },
-		perLevel = { CarryCapacityAdd = 2, MaterialPingRadius = 3 },
+		base = { CarryCapacityAdd = 6, MaterialYieldAdd = 0.15, MaterialPingRadius = 25 },
+		perLevel = { CarryCapacityAdd = 2, MaterialYieldAdd = 0.01, MaterialPingRadius = 3 },
 	},
 	{
 		id = "Runner",

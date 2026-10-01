@@ -12,6 +12,7 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 
 local Notify = Packet("Notify")
 
@@ -19,7 +20,8 @@ local SPAWN_TAG = "JoeItemSpawn"
 local PROMPT_NAME = "ItemPrompt"
 local ASSET_FOLDER = "Items"
 local SPAWNED_FOLDER = "Items"
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
+local DROP_RAY = 12
 -- Stand-in until ReplicatedStorage.Assets.Items has a model for the item.
 local PLACEHOLDER_SIZE = Vector3.new(1.4, 0.7, 0.9)
 local PLACEHOLDER_COLOR = Color3.fromRGB(230, 170, 60)
@@ -28,6 +30,8 @@ type Pickup = {
 	itemId: string,
 	model: Model,
 	part: BasePart,
+	-- A dropped tool keeps the charges it had; a fresh spawn has the recipe's full count.
+	charges: number?,
 }
 
 local ItemSpawnService = {}
@@ -134,17 +138,47 @@ function ItemSpawnService:Populate()
 			continue
 		end
 
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = PROMPT_NAME
-		prompt.ActionText = "Take"
-		prompt.ObjectText = recipe.Name
-		prompt.HoldDuration = GameConfig.Interaction.PickupHoldSeconds
-		prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-		prompt.RequiresLineOfSight = false
-		prompt.Parent = part
+		local prompt = PromptKit.new({
+			name = PROMPT_NAME,
+			action = "Take",
+			object = recipe.Name,
+			hold = GameConfig.Interaction.PickupHoldSeconds,
+			parent = part,
+		})
 		pickups[prompt] = { itemId = itemId, model = model, part = part }
 	end
 	log:Info("placed %d items", #folder:GetChildren())
+end
+
+-- A tool a player put down lands at their feet as a pickup anyone in the round can take.
+function ItemSpawnService:Drop(itemId: string, charges: number, at: Vector3): boolean
+	local recipe = CraftingConfig.GetRecipe(itemId)
+	if not recipe then
+		return false
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { Maps.MatchProps() }
+	params.RespectCanCollide = true
+	local hit = workspace:Raycast(at, Vector3.new(0, -DROP_RAY, 0), params)
+	local floor = if hit then hit.Position else at
+	local model = modelFor(itemId)
+	model:PivotTo(CFrame.new(floor) * CFrame.Angles(0, math.random() * math.pi * 2, 0))
+	model.Parent = spawnedFolder()
+	local part = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+	if not part then
+		model:Destroy()
+		return false
+	end
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = "Take",
+		object = recipe.Name,
+		hold = GameConfig.Interaction.PickupHoldSeconds,
+		parent = part,
+	})
+	pickups[prompt] = { itemId = itemId, model = model, part = part, charges = charges }
+	return true
 end
 
 function ItemSpawnService:Take(player: Player, prompt: ProximityPrompt): boolean
@@ -164,7 +198,7 @@ function ItemSpawnService:Take(player: Player, prompt: ProximityPrompt): boolean
 	if not recipe then
 		return false
 	end
-	if not Loader.InventoryService:AddItem(player, pickup.itemId, recipe.Charges) then
+	if not Loader.InventoryService:AddItem(player, pickup.itemId, pickup.charges or recipe.Charges) then
 		Notify:FireClient(player, { text = "Your hands are full.", kind = "error" })
 		return false
 	end
@@ -181,7 +215,7 @@ function ItemSpawnService:Init() end
 
 function ItemSpawnService:Start()
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
-		if prompt.Name == PROMPT_NAME then
+		if prompt.Name == PROMPT_NAME and not Loader.HidingService:IsHidden(player) then
 			self:Take(player, prompt)
 		end
 	end)

@@ -15,8 +15,10 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local ObjectiveSnapshot = Packet("ObjectiveSnapshot")
 local RequestObjectives = Packet("RequestObjectives")
@@ -30,10 +32,9 @@ local CLUE_TAG = "JoeCodeClue"
 local ID_ATTRIBUTE = "ObjectiveId"
 local ON_COMPLETE_ATTRIBUTE = "OnComplete"
 local PROMPT_NAME = "ObjectivePrompt"
-local REACH_SLACK = 4
--- The client finishes the hold a frame or two before the server hears about it.
-local HOLD_SLACK = 0.35
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local MAX_CODE_LENGTH = 8
+local WORLD_HOLD_CHECK_SECONDS = 0.25
 
 export type ObjectiveStatus = "Locked" | "Available" | "Done"
 
@@ -67,6 +68,10 @@ local savedLooks: { [BasePart]: SavedLook } = {}
 local active = false
 local stageId = 1
 local holders: { [string]: Player } = {}
+-- A returned key can be taken again; it pays and counts toward quests only the first time.
+local everCompleted: { [string]: boolean } = {}
+local worldHolds: { [Player]: string } = {}
+local roundToken = 0
 
 for _, objective in RoundConfig.Objectives do
 	byId[objective.id] = objective
@@ -125,9 +130,26 @@ local function notifyTeam(text: string, kind: string)
 	end
 end
 
+local function lockedNeeds(objective: RoundConfig.Objective): string?
+	if objective.needs then
+		return objective.needs
+	end
+	for _, prerequisite in objective.requires do
+		if not done[prerequisite] and byId[prerequisite] then
+			return byId[prerequisite].name
+		end
+	end
+	return nil
+end
+
 local function refreshPrompts()
 	for prompt, id in prompts do
-		prompt.Enabled = statusOf(byId[id]) == "Available"
+		local objective = byId[id]
+		local status = statusOf(objective)
+		-- KeypadController opens the keypad on any code prompt, so a locked one stays hidden.
+		local showLocked = status == "Locked" and objective.kind ~= "Code"
+		prompt.Enabled = status == "Available" or showLocked
+		PromptKit.SetLocked(prompt, showLocked, lockedNeeds(objective))
 	end
 end
 
@@ -309,7 +331,10 @@ function ObjectiveService:_complete(player: Player, objective: RoundConfig.Objec
 		holders[objective.id] = player
 	end
 
-	GameEvents.ObjectiveCompleted:Fire(player, objective.id, 0)
+	if not everCompleted[objective.id] then
+		everCompleted[objective.id] = true
+		GameEvents.ObjectiveCompleted:Fire(player, objective.id, 0)
+	end
 	ObjectiveResult:FireClient(player, { objectiveId = objective.id, ok = true })
 	log:Info("%s completed '%s'", player.Name, objective.id)
 
@@ -389,7 +414,7 @@ function ObjectiveService:_onTriggered(player: Player, prompt: ProximityPrompt)
 		reject(player, id, "Locked")
 		return
 	end
-	if not hold or hold.prompt ~= prompt or os.clock() - hold.startedAt < objective.holdSeconds - HOLD_SLACK then
+	if not hold or hold.prompt ~= prompt or os.clock() - hold.startedAt < HoldCheck.Required(player, objective.holdSeconds) then
 		log:Debug("%s finished '%s' without a full hold", player.Name, id)
 		return
 	end
@@ -459,16 +484,17 @@ end
 
 function ObjectiveService:_buildPrompt(id: string, part: BasePart)
 	local objective = byId[id]
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.ActionText = if objective.kind == "Code" then "Enter code" else objective.name
-	prompt.ObjectText = if objective.requiresItem then `Needs {itemName(objective.requiresItem)}` else ""
-	prompt.HoldDuration = objective.holdSeconds
-	prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-	prompt.RequiresLineOfSight = false
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = if objective.kind == "Code" then "Enter code" else objective.name,
+		object = if objective.requiresItem
+			then PromptKit.Needs(itemName(objective.requiresItem))
+			else objective.needs,
+		hold = objective.holdSeconds,
+		parent = part,
+	})
 	prompt:SetAttribute(ID_ATTRIBUTE, id)
 	prompt:SetAttribute("ObjectiveKind", objective.kind)
-	prompt.Parent = part
 	janitor:Add(prompt, "Destroy")
 	prompts[prompt] = id
 end
@@ -537,37 +563,98 @@ function ObjectiveService:_teardown()
 	table.clear(retryAt)
 	table.clear(done)
 	table.clear(holders)
+	table.clear(everCompleted)
+	table.clear(worldHolds)
+	roundToken += 1
 	active = false
 end
 
--- Pressing the needed tool's key at a gate does what holding its prompt would.
+function ObjectiveService:_finishWorldUse(player: Player, objective: RoundConfig.Objective, part: BasePart): boolean
+	if statusOf(objective) ~= "Available" or not Loader.RoundService:IsInRound(player) then
+		return false
+	end
+	if not inReach(player, part) then
+		reject(player, objective.id, "OutOfReach", "You moved away.")
+		return false
+	end
+	if objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
+		reject(player, objective.id, "NoItemSpace", "Your hands are full. Drop a tool first.")
+		return false
+	end
+	local item = objective.requiresItem
+	if item and not Loader.InventoryService:ConsumeCharge(player, item) then
+		reject(player, objective.id, "MissingItem", `You need a {itemName(item)}`)
+		return false
+	end
+	self:_complete(player, objective, part.Position)
+	return true
+end
+
+-- The server times the hold itself, so a key press (or a forged UseItem) takes as long as the prompt.
+function ObjectiveService:_startWorldHold(player: Player, objective: RoundConfig.Objective, part: BasePart)
+	local token = roundToken
+	worldHolds[player] = objective.id
+	Notify:FireClient(player, { text = `{objective.name}... stay close.`, kind = "info" })
+	task.spawn(function()
+		local endsAt = os.clock() + objective.holdSeconds
+		while os.clock() < endsAt do
+			task.wait(WORLD_HOLD_CHECK_SECONDS)
+			if roundToken ~= token or worldHolds[player] ~= objective.id then
+				return
+			end
+			if not inReach(player, part) then
+				worldHolds[player] = nil
+				reject(player, objective.id, "OutOfReach", "You moved away.")
+				return
+			end
+		end
+		worldHolds[player] = nil
+		self:_finishWorldUse(player, objective, part)
+	end)
+end
+
+-- Pressing the needed tool's key at a gate starts the same hold its prompt would.
 function ObjectiveService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
 	if not active then
 		return nil
 	end
+	local reach = GameConfig.Interaction.Reach + REACH_SLACK
+	local objective: RoundConfig.Objective?, part: BasePart?, nearest = nil, nil, reach
+	local anyLocked = false
 	for prompt, id in prompts do
-		local objective = byId[id]
-		local part = prompt.Parent
-		if objective.requiresItem ~= itemId or not part or not part:IsA("BasePart") then
+		local candidate = byId[id]
+		local candidatePart = prompt.Parent
+		if candidate.requiresItem ~= itemId or not candidatePart or not candidatePart:IsA("BasePart") then
 			continue
 		end
-		if (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+		local distance = (candidatePart.Position - position).Magnitude
+		if distance > reach then
 			continue
 		end
-		if statusOf(objective) ~= "Available" then
+		if statusOf(candidate) ~= "Available" then
+			anyLocked = true
+		elseif distance <= nearest then
+			objective, part, nearest = candidate, candidatePart, distance
+		end
+	end
+	if not objective or not part then
+		if anyLocked then
 			return false, "Locked"
 		end
-		if objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
-			Notify:FireClient(player, { text = "Your hands are full. Drop a tool first.", kind = "error" })
-			return false, "NoItemSpace"
-		end
-		if not Loader.InventoryService:ConsumeCharge(player, itemId) then
-			return false, "NotCarried"
-		end
-		self:_complete(player, objective, part.Position)
-		return true
+		return nil
 	end
-	return nil
+	if worldHolds[player] then
+		return false, "Holding"
+	end
+	if objective.grantsItem and not Loader.InventoryService:HasItemSpace(player) then
+		Notify:FireClient(player, { text = "Your hands are full. Drop a tool first.", kind = "error" })
+		return false, "NoItemSpace"
+	end
+	if objective.holdSeconds > 0 then
+		self:_startWorldHold(player, objective, part)
+		return false, "Holding"
+	end
+	return self:_finishWorldUse(player, objective, part), nil
 end
 
 function ObjectiveService:Init() end
@@ -629,6 +716,7 @@ function ObjectiveService:Start()
 		self:ReturnItems(player)
 		holds[player] = nil
 		retryAt[player] = nil
+		worldHolds[player] = nil
 	end)
 end
 

@@ -77,6 +77,7 @@ function PuzzleService:FlashAlarms()
 end
 
 function PuzzleService:RaiseAlarm(player: Player, position: Vector3)
+	Loader.EffectService:PlayAt("Alarm", position)
 	local profile = JoeConfig.Hearing[ALARM_NOISE]
 	GameEvents.NoiseEmitted:Fire(player, ALARM_NOISE :: any, position, profile.loudness)
 	self:FlashAlarms()

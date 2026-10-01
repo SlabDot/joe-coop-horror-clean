@@ -33,7 +33,7 @@ local SPAWN_LIFT = 3
 local START_DELAY = 2
 -- Studs either side of the beam that count as walking through it.
 local LASER_RADIUS = 1.5
-local REACH = GameConfig.Interaction.Reach + 4
+local REACH = GameConfig.Interaction.Reach + GameConfig.Interaction.ReachSlack
 local LOBBY_PAD_GAP = 6
 local ARRIVE_RADIUS = 2.5
 local MOVING_SPEED = 1

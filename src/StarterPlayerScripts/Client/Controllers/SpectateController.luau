@@ -89,7 +89,6 @@ local function setSpectating(on: boolean)
 	spectating = on
 	applyCamera()
 	paint()
-	Loader.HotbarController:SetHidden(on)
 end
 
 function SpectateController:IsSpectating(): boolean
@@ -181,6 +180,9 @@ function SpectateController:Start()
 		if not watched() then
 			watchedUserId = if targets[1] then targets[1].UserId else nil
 		end
+
+		-- Out of the round the hotbar stays hidden whether or not anyone is being watched.
+		Loader.HotbarController:SetHidden(dead and data.phase == "Active")
 
 		setSpectating(
 			RoundConfig.Spectate.Enabled

@@ -86,6 +86,8 @@ ensureGroup("Joe")
 ensureGroup("PlayerBarrier")
 PhysicsService:CollisionGroupSetCollidable("Players", "Joe", false)
 PhysicsService:CollisionGroupSetCollidable("PlayerBarrier", "Joe", false)
+-- Furniture Joe and players shove around (PropPhysicsService); collides with everything.
+ensureGroup("Pushable")
 
 Players.PlayerAdded:Connect(bindPlayer)
 Players.PlayerRemoving:Connect(unbindPlayer)

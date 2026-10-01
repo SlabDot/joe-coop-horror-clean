@@ -19,7 +19,7 @@ local CLEAR_COLOR = Color3.fromRGB(130, 60, 60)
 -- Walking this far from the keypad closes it; the server would reject the answer anyway.
 local CLOSE_DISTANCE = 16
 local INPUT_ACTION = "KeypadInput"
--- Above the hotbar's number-key binding, so typing a code does not also swap the held item.
+-- Above the hotbar's number-key binding, so typing a code does not also use hotbar items.
 local INPUT_PRIORITY = Enum.ContextActionPriority.High.Value + 100
 local DIGIT_NAMES = { "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }
 

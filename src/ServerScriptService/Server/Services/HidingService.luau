@@ -24,13 +24,16 @@ local RequestHideState = Packet("RequestHideState")
 local SPOT_TAG = "JoeHidingSpot"
 -- Matches CraftedItemService: the client fires on its own frame, so the server's copy of the
 -- character is a little behind where the player saw themselves.
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
+local FLAT = Vector3.new(1, 0, 1)
+local MIN_FACING_SPAN = 0.5
 
 type Spot = {
 	id: string,
 	model: Model,
 	enter: BasePart,
 	exit: BasePart,
+	facing: Vector3,
 	capacity: number,
 	peekAllowed: boolean,
 }
@@ -69,6 +72,16 @@ local function pushState(player: Player)
 	})
 end
 
+-- Facing comes from the spot's own layout (inside toward the way out), never from how the authored
+-- parts happen to be rotated, so a turned or cloned locker still looks out through its door.
+local function facingOf(enter: BasePart, exit: BasePart): Vector3
+	local flat = (exit.Position - enter.Position) * FLAT
+	if flat.Magnitude < MIN_FACING_SPAN then
+		flat = enter.CFrame.LookVector * FLAT
+	end
+	return if flat.Magnitude > 1e-3 then flat.Unit else -Vector3.zAxis
+end
+
 local function readSpot(model: Instance): Spot?
 	if not model:IsA("Model") then
 		return nil
@@ -91,6 +104,7 @@ local function readSpot(model: Instance): Spot?
 		model = model,
 		enter = enter,
 		exit = exit,
+		facing = facingOf(enter, exit),
 		capacity = if type(capacity) == "number" then math.max(1, capacity) else 1,
 		peekAllowed = model:GetAttribute("PeekAllowed") == true,
 	}
@@ -139,13 +153,14 @@ local function joeSawEntry(spot: Spot, character: Model): boolean
 	return Workspace:Raycast(joeRoot.Position, delta, params) == nil
 end
 
-local function seat(player: Player, part: BasePart, anchored: boolean)
+local function seat(player: Player, position: Vector3, facing: Vector3, anchored: boolean)
 	local character = player.Character
 	local root = rootOf(player)
 	if not character or not root then
 		return
 	end
-	character:PivotTo(part.CFrame)
+	character:PivotTo(CFrame.lookAt(position, position + facing))
+	root.AssemblyLinearVelocity = Vector3.zero
 	root.Anchored = anchored
 end
 
@@ -215,7 +230,7 @@ function HidingService:Leave(player: Player, reason: string?): boolean
 		end
 	end
 
-	seat(player, entry.spot.exit, false)
+	seat(player, entry.spot.exit.Position, entry.spot.facing, false)
 	pushState(player)
 	GameEvents.PlayerHidden:Fire(player, entry.spot.id, false)
 	log:Debug("%s left %s (%s)", player.Name, entry.spot.id, reason or "self")
@@ -269,7 +284,7 @@ function HidingService:Enter(player: Player, spotId: string, force: boolean?): b
 	hiding[player] = entry
 	table.insert(list, player)
 
-	seat(player, spot.enter, true)
+	seat(player, spot.enter.Position, spot.facing, true)
 	pushState(player)
 	GameEvents.PlayerHidden:Fire(player, spot.id, true)
 	log:Debug("%s entered %s (seen=%s)", player.Name, spot.id, tostring(entry.seen))

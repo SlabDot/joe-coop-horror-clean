@@ -54,7 +54,8 @@ return {
 	-- Progress and Claimed are keyed by tostring(questId). Pending holds rewards whose
 	-- system could not grant them yet, retried on join and after each claim.
 	Quests = { Index = 1, Progress = {}, Claimed = {}, Pending = {} },
-	DailyQuests = { Index = 1, Progress = {}, Claimed = {}, Pending = {} },
+	-- Day is the UTC day number the daily set was last rolled for.
+	DailyQuests = { Index = 1, Day = 0, Progress = {}, Claimed = {}, Pending = {} },
 
 	-- Cached only; RankService recomputes the points from its sources on load.
 	RankPoints = 0,

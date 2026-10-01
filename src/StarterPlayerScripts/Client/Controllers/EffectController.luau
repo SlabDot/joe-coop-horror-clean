@@ -59,11 +59,11 @@ local function playSound(soundKey: string?, cf: CFrame?)
 	local preset = EffectRegistry.Sounds[soundKey]
 	if not preset then return end
 	if not preset.SoundId or preset.SoundId == 0 then
-		local lib = preset.Library
-		if not lib then return end
+		local lib = preset.Library or soundKey
 		local sfx = Loader.SFXController
 		if not sfx then return end
-		local props = { Volume = preset.Volume }
+		local maxDistance = preset.RollOffMax
+		local props = { Volume = preset.Volume, MaxDistance = if maxDistance and maxDistance > 0 then maxDistance else nil }
 		if cf and typeof(sfx.PlayAt) == "function" then
 			pcall(function() sfx:PlayAt(lib, cf.Position, props) end)
 		elseif typeof(sfx.Play) == "function" then

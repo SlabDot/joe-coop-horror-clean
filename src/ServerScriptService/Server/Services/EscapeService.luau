@@ -66,15 +66,18 @@ function EscapeService:_escape(player: Player)
 	GameEvents.PlayerEscaped:Fire(player, secondsLeft)
 	PlayerEscapedPacket:Fire({ userId = player.UserId, timeSurvived = RoundService:ActiveSeconds() - secondsLeft })
 	log:Info("%s escaped with %ds left", player.Name, secondsLeft)
+end
 
-	if graceTimer then
+function EscapeService:_startGrace(deliverer: Player)
+	local RoundService = Loader.RoundService
+	if graceTimer or RoundService:GetPhase() ~= "Active" then
 		return
 	end
 	graceTimer = TimerKit.Start(RoundConfig.Timing.EscapeGraceSeconds)
 	for _, member in RoundService:GetPlayers() do
-		if member ~= player and member.Parent and RoundService:IsInRound(member) then
+		if member ~= deliverer and member.Parent and RoundService:IsInRound(member) then
 			Notify:FireClient(member, {
-				text = `{player.DisplayName} escaped! {RoundConfig.Timing.EscapeGraceSeconds}s to get out`,
+				text = `{deliverer.DisplayName} escaped! {RoundConfig.Timing.EscapeGraceSeconds}s to get out`,
 				kind = "info",
 			})
 		end
@@ -108,8 +111,10 @@ function EscapeService:_tick()
 		return
 	end
 
+	local JoeSecretService = Loader.JoeSecretService
+	local secretOut = JoeSecretService:IsDelivered()
 	for _, player in RoundService:GetPlayers() do
-		if not RoundService:IsInRound(player) then
+		if not RoundService:IsInRound(player) or (not secretOut and JoeSecretService:Carrier() ~= player) then
 			resetProgress(player)
 			continue
 		end
@@ -164,6 +169,10 @@ function EscapeService:Start()
 
 	GameEvents.RoundEnded:Connect(function()
 		self:_reset()
+	end)
+
+	GameEvents.SecretDelivered:Connect(function(player: Player)
+		self:_startGrace(player)
 	end)
 
 	-- A grab interrupts an escape in progress; the player has to stand in the zone again.

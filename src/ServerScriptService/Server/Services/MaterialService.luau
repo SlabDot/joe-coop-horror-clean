@@ -36,7 +36,7 @@ local PLACEHOLDER_COLORS: { [string]: Color3 } = {
 }
 -- Slack on the configured reach, so a player at the very edge is not rejected over one frame
 -- of movement between their click and the server reading their position.
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 
 type Node = {
 	uid: string,

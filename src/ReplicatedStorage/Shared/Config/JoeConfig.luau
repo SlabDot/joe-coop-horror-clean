@@ -212,6 +212,13 @@ JoeConfig.Hiding = {
 	-- Seconds before the same player may enter a spot again, so it cannot be flicked on and off
 	-- in front of him.
 	ReEnterCooldown = 1.5,
+	-- Client feel only: camera blend in and out, the look cone while hidden, and the peek lean.
+	CameraBlendSeconds = 0.35,
+	LookYawDegrees = 55,
+	LookPitchDegrees = 30,
+	LookDegreesPerPixel = 0.25,
+	PeekLeanStuds = 1.75,
+	PeekBlendSeconds = 0.2,
 }
 
 JoeConfig.Interaction = {
@@ -245,6 +252,42 @@ JoeConfig.Learning = {
 		-- Studs from the trap centre that count as stepping in it.
 		Radius = 2.5,
 	},
+}
+
+-- Joe notices his house changing, but only what he sees: a door he left shut now open, a window
+-- opened, a light switched, a prop moved or knocked over. Never during a chase or a pressure plan.
+JoeConfig.Noticing = {
+	ScanInterval = 0.4,
+	-- Seconds between any two reactions, and before the same object can draw him again.
+	Cooldown = 25,
+	ObjectCooldown = 60,
+	-- Chance he goes to look when he sees each kind of change.
+	Chance = {
+		Door = 0.8,
+		Window = 0.7,
+		Light = 0.6,
+		Prop = 0.6,
+	},
+	-- Chance he walks to a prop that is out of place and puts it back, when the prop system can.
+	PutBackChance = 0.35,
+	-- Chance he shuts a noticed door once he is through it.
+	DoorCloseChance = 0.7,
+	-- Studs past the doorway he walks to look into the room behind it.
+	RoomDepth = 8,
+	-- He closes the door only from within this many studs, and not on a player this close to it.
+	CloseReach = 12,
+	CloseClearance = 4,
+	ResetReach = 6,
+	-- Seconds a close or put-back stays planned before he gives up on it.
+	FollowUpSeconds = 25,
+	CueSeconds = 3,
+	-- A prop counts as moved past this many studs, or tilted past this many degrees.
+	MoveStuds = 3,
+	TiltDegrees = 35,
+	-- A prop still moving faster than this is not looked at yet.
+	RestSpeed = 2,
+	-- A prop Joe shoved himself within this many seconds is not a change he investigates.
+	SelfMoveSeconds = 3,
 }
 
 return JoeConfig

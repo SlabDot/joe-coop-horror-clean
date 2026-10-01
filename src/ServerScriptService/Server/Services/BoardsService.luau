@@ -1,6 +1,8 @@
 --!strict
+local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
@@ -12,7 +14,9 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local Notify = Packet("Notify")
 
@@ -21,7 +25,9 @@ local Notify = Packet("Notify")
 local BOARDS_TAG = "JoeBoards"
 local PROMPT_NAME = "BoardsPrompt"
 local PRY_NOISE = "Scripted"
-local REACH_SLACK = 6
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
+-- Board parts are doorway-wide and the prompt sits at their centre, so they reach a little further.
+local BOARDS_REACH = 2
 local PLANK_COLOR = Color3.fromRGB(120, 85, 55)
 local PLANK_THICKNESS = 0.4
 local PLANK_HEIGHT = 0.9
@@ -48,6 +54,7 @@ local janitor = Janitor.new()
 local byPrompt: { [ProximityPrompt]: Boards } = {}
 local byId: { [string]: Boards } = {}
 local savedLooks: { [BasePart]: SavedLook } = {}
+local holds: { [Player]: { prompt: ProximityPrompt, startedAt: number } } = {}
 
 local function partsOf(instance: Instance): { BasePart }
 	local parts: { BasePart } = {}
@@ -89,22 +96,22 @@ local function toolName(): string
 	return if recipe then recipe.Name else RoundConfig.Boards.Tool
 end
 
+local function acceptReach(): number
+	return GameConfig.Interaction.Reach + BOARDS_REACH + REACH_SLACK
+end
+
 local function newPrompt(part: BasePart, boards: Boards, sealedUntil: number?): ProximityPrompt
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.MaxActivationDistance = GameConfig.Interaction.Reach + 2
-	prompt.RequiresLineOfSight = false
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = if sealedUntil then "Boarded shut" else "Pry off boards",
+		object = if sealedUntil then `Opens in Stage {sealedUntil}` else PromptKit.Needs(toolName()),
+		hold = if sealedUntil then 0 else RoundConfig.Boards.HoldSeconds,
+		distance = GameConfig.Interaction.Reach + BOARDS_REACH,
+		parent = part,
+	})
 	if sealedUntil then
-		prompt.ActionText = "Boarded shut"
-		prompt.ObjectText = `Opens in Stage {sealedUntil}`
-		prompt.HoldDuration = 0
 		prompt:SetAttribute("SealedUntil", sealedUntil)
-	else
-		prompt.ActionText = "Pry off boards"
-		prompt.ObjectText = `Needs {toolName()}`
-		prompt.HoldDuration = RoundConfig.Boards.HoldSeconds
 	end
-	prompt.Parent = part
 	janitor:Add(prompt, "Destroy")
 	byPrompt[prompt] = boards
 	boards.prompt = prompt
@@ -185,6 +192,16 @@ function BoardsService:_clear(player: Player, boards: Boards)
 	log:Info("%s pried the boards off '%s'", player.Name, boards.id)
 end
 
+-- Roblox does not enforce HoldDuration on the server, so a fired prompt would skip the hold.
+local function heldLongEnough(player: Player, prompt: ProximityPrompt): boolean
+	local hold = holds[player]
+	holds[player] = nil
+	if prompt.HoldDuration <= 0 then
+		return true
+	end
+	return hold ~= nil and hold.prompt == prompt and os.clock() - hold.startedAt >= HoldCheck.Required(player, prompt.HoldDuration)
+end
+
 function BoardsService:_onTriggered(player: Player, prompt: ProximityPrompt): boolean
 	local boards = byPrompt[prompt]
 	local part = prompt.Parent
@@ -196,12 +213,15 @@ function BoardsService:_onTriggered(player: Player, prompt: ProximityPrompt): bo
 		Notify:FireClient(player, { text = `Boarded shut. This opens in Stage {sealedUntil}.`, kind = "error" })
 		return false
 	end
+	if not heldLongEnough(player, prompt) then
+		return false
+	end
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then
 		return false
 	end
-	if (root.Position - part.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+	if (root.Position - part.Position).Magnitude > acceptReach() then
 		return false
 	end
 	if not Loader.InventoryService:ConsumeCharge(player, RoundConfig.Boards.Tool) then
@@ -249,15 +269,31 @@ function BoardsService:_teardown()
 	table.clear(savedLooks)
 end
 
-function BoardsService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+function BoardsService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?, ProximityPrompt?)
 	if itemId ~= RoundConfig.Boards.Tool then
 		return nil
 	end
+	local open: ProximityPrompt?, sealed: ProximityPrompt? = nil, nil
+	local openDistance, sealedDistance = acceptReach(), acceptReach()
 	for prompt in byPrompt do
 		local part = prompt.Parent
-		if part and part:IsA("BasePart") and (part.Position - position).Magnitude <= GameConfig.Interaction.Reach + REACH_SLACK then
-			return self:_onTriggered(player, prompt), "Sealed"
+		if not part or not part:IsA("BasePart") then
+			continue
 		end
+		local distance = (part.Position - position).Magnitude
+		if prompt:GetAttribute("SealedUntil") ~= nil then
+			if distance <= sealedDistance then
+				sealed, sealedDistance = prompt, distance
+			end
+		elseif distance <= openDistance then
+			open, openDistance = prompt, distance
+		end
+	end
+	if open then
+		return false, "HoldPrompt", open
+	end
+	if sealed then
+		return self:_onTriggered(player, sealed), "Sealed"
 	end
 	return nil
 end
@@ -269,10 +305,18 @@ function BoardsService:Start()
 		return self:_worldUse(player, itemId, position)
 	end)
 
+	ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt: ProximityPrompt, player: Player)
+		if prompt.Name == PROMPT_NAME then
+			holds[player] = { prompt = prompt, startedAt = os.clock() }
+		end
+	end)
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then
 			self:_onTriggered(player, prompt)
 		end
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		holds[player] = nil
 	end)
 	GameEvents.RoundStarted:Connect(function()
 		self:_setup()

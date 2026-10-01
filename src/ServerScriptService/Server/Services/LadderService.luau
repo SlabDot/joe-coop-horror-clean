@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
@@ -14,8 +15,10 @@ local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
 local Awareness = require(ServerStorage.Modules.JoeAI.Awareness)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local Notify = Packet("Notify")
 
@@ -27,11 +30,11 @@ local PROP_TAG = "JoeLadderProp"
 local PROMPT_NAME = "LadderPrompt"
 local PLACE_NOISE = "Scripted"
 local CLIMB_NOISE = "Door"
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local ARRIVAL_LIFT = 3
 local STREAM_TIMEOUT = 3
 local TICK_SECONDS = 1
-local CALM_STATES = { roaming = true, idle = true, activity = true }
+local CALM_STATES = { roaming = true, idle = true }
 
 type Role = "Place" | "Climb" | "Sealed"
 
@@ -52,6 +55,7 @@ local janitor = Janitor.new()
 local spots: { [string]: Spot } = {}
 local prompts: { [ProximityPrompt]: { spot: Spot, role: Role } } = {}
 local lastClimb: { [Player]: number } = {}
+local holds: { [Player]: { prompt: ProximityPrompt, startedAt: number } } = {}
 local savedLooks: { [BasePart]: { transparency: number, canCollide: boolean } } = {}
 local joeAbove: Spot? = nil
 local calmSeconds = 0
@@ -95,14 +99,13 @@ local function setPropShown(id: string, shown: boolean)
 end
 
 local function addPrompt(part: BasePart, spot: Spot, role: Role, action: string, objectText: string, hold: number)
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.ActionText = action
-	prompt.ObjectText = objectText
-	prompt.HoldDuration = hold
-	prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = part
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = action,
+		object = objectText,
+		hold = hold,
+		parent = part,
+	})
 	janitor:Add(prompt, "Destroy")
 	prompts[prompt] = { spot = spot, role = role }
 end
@@ -204,6 +207,10 @@ function LadderService:_climb(player: Player, spot: Spot, from: BasePart)
 	if not to or not root or not Loader.RoundService:IsInRound(player) then
 		return
 	end
+	-- Anchored means a trap or Joe holds them; moving the root would free them early.
+	if root.Anchored then
+		return
+	end
 	if spot.boarded and from == spot.bottom then
 		return
 	end
@@ -216,12 +223,22 @@ function LadderService:_climb(player: Player, spot: Spot, from: BasePart)
 	end
 	lastClimb[player] = now
 
+	local character = player.Character
+	local CatchService = Loader.CatchService
+	local wasInGrace = CatchService:IsInGrace(player)
 	local arrival = to.CFrame + Vector3.new(0, ARRIVAL_LIFT, 0)
 	pcall(function()
 		player:RequestStreamAroundAsync(arrival.Position, STREAM_TIMEOUT)
 	end)
-	local character = player.Character
-	if not character or not character.Parent then
+	-- A catch or the round ending can move the player during the yield; climbing then would undo it.
+	root = rootOf(player)
+	if not character or not character.Parent or player.Character ~= character or not root then
+		return
+	end
+	if not Loader.RoundService:IsInRound(player) or (CatchService:IsInGrace(player) and not wasInGrace) then
+		return
+	end
+	if (root.Position - from.Position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
 		return
 	end
 	emit(player, CLIMB_NOISE, from.Position)
@@ -236,10 +253,23 @@ function LadderService:_climb(player: Player, spot: Spot, from: BasePart)
 	end
 end
 
+-- Roblox does not enforce HoldDuration on the server, so a fired prompt would skip the hold.
+local function heldLongEnough(player: Player, prompt: ProximityPrompt): boolean
+	local hold = holds[player]
+	holds[player] = nil
+	if prompt.HoldDuration <= 0 then
+		return true
+	end
+	return hold ~= nil and hold.prompt == prompt and os.clock() - hold.startedAt >= HoldCheck.Required(player, prompt.HoldDuration)
+end
+
 function LadderService:_onTriggered(player: Player, prompt: ProximityPrompt)
 	local entry = prompts[prompt]
 	local part = prompt.Parent
 	if not entry or not part or not part:IsA("BasePart") or not Loader.RoundService:IsInRound(player) then
+		return
+	end
+	if not heldLongEnough(player, prompt) then
 		return
 	end
 	local root = rootOf(player)
@@ -264,6 +294,10 @@ function LadderService:_tick()
 	end
 	local controller = Loader.JoeService:Controller()
 	local joe = Loader.JoeService:Position()
+	-- A seated activity pivots Joe back to where he sat when it ends, which would undo a Relocate.
+	if controller and controller.state == "activity" then
+		return
+	end
 	if not controller or not joe or not CALM_STATES[controller.state] then
 		calmSeconds = 0
 		return
@@ -273,6 +307,12 @@ function LadderService:_tick()
 
 	local above = joeAbove
 	if above then
+		local top, bottom = above.top, above.bottom
+		if not top or not bottom or joe.Y < (top.Position.Y + bottom.Position.Y) / 2 then
+			joeAbove = nil
+			calmSeconds = 0
+			return
+		end
 		if calmSeconds >= config.JoeReturnCalmSeconds and above.bottom and controller:Relocate(above.bottom.Position) then
 			joeAbove = nil
 			calmSeconds = 0
@@ -344,21 +384,31 @@ function LadderService:_teardown()
 	followToken += 1
 end
 
-function LadderService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+function LadderService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?, ProximityPrompt?)
 	if itemId ~= RoundConfig.Ladders.Item then
 		return nil
 	end
+	local reach = GameConfig.Interaction.Reach + REACH_SLACK
+	local usable: ProximityPrompt?, usableDistance = nil, reach
+	local sealed: Spot?, sealedDistance = nil, reach
 	for prompt, entry in prompts do
 		local part = prompt.Parent
-		local inReach = part and part:IsA("BasePart")
-			and (part.Position - position).Magnitude <= GameConfig.Interaction.Reach + REACH_SLACK
-		if inReach and entry.role == "Sealed" then
-			Notify:FireClient(player, { text = `Too high to reach. This opens in Stage {entry.spot.opensAt}.`, kind = "error" })
-			return false, "Sealed"
-		elseif inReach and entry.role == "Place" then
-			self:_place(player, entry.spot)
-			return entry.spot.placed, "Failed"
+		if not part or not part:IsA("BasePart") then
+			continue
 		end
+		local distance = (part.Position - position).Magnitude
+		if entry.role == "Place" and distance <= usableDistance then
+			usable, usableDistance = prompt, distance
+		elseif entry.role == "Sealed" and distance <= sealedDistance then
+			sealed, sealedDistance = entry.spot, distance
+		end
+	end
+	if usable then
+		return false, "HoldPrompt", usable
+	end
+	if sealed then
+		Notify:FireClient(player, { text = `Too high to reach. This opens in Stage {sealed.opensAt}.`, kind = "error" })
+		return false, "Sealed"
 	end
 	return nil
 end
@@ -370,6 +420,11 @@ function LadderService:Start()
 		return self:_worldUse(player, itemId, position)
 	end)
 
+	ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt: ProximityPrompt, player: Player)
+		if prompt.Name == PROMPT_NAME then
+			holds[player] = { prompt = prompt, startedAt = os.clock() }
+		end
+	end)
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then
 			self:_onTriggered(player, prompt)
@@ -383,6 +438,7 @@ function LadderService:Start()
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		lastClimb[player] = nil
+		holds[player] = nil
 	end)
 
 	task.spawn(function()

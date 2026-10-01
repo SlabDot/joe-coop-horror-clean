@@ -1,24 +1,28 @@
 --!strict
+local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
-local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
+local ItemPreview = require(ReplicatedStorage.Shared.Util.ItemPreview)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
+local PromptKit = require(ReplicatedStorage.Shared.Util.PromptKit)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
+local HoldCheck = require(ServerScriptService.Modules.HoldCheck)
 
 local Notify = Packet("Notify")
 
 local HATCH_TAG = "JoeHatch"
 local PROMPT_NAME = "HatchLockPrompt"
 local BOARDS_GATE = "HatchBoards"
-local REACH_SLACK = 4
+local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local PLANK_SIZE = Vector3.new(7, 0.4, 1)
 local PLANK_COLOR = Color3.fromRGB(120, 85, 55)
 local PADLOCK_SIZE = Vector3.new(0.8, 1, 0.4)
@@ -46,6 +50,7 @@ local HatchService = {}
 local log = Log.new("HatchService")
 local janitor = Janitor.new()
 local locks: { [ProximityPrompt]: Lock } = {}
+local holds: { [Player]: { prompt: ProximityPrompt, startedAt: number } } = {}
 local remaining = 0
 
 local function hatchTop(): BasePart?
@@ -58,8 +63,7 @@ local function hatchTop(): BasePart?
 end
 
 local function itemName(itemId: string): string
-	local recipe = CraftingConfig.GetRecipe(itemId)
-	return if recipe then recipe.Name else itemId
+	return ItemPreview.DisplayName("Item", itemId)
 end
 
 local function propPart(parent: Instance, name: string, size: Vector3, color: Color3, cframe: CFrame): Part
@@ -133,15 +137,15 @@ local function placePadlock(parent: Instance, floor: CFrame, color: string): (In
 	return padlock, padlock
 end
 
-local function addPrompt(part: BasePart, lock: Lock, action: string, objectText: string, hold: number)
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = PROMPT_NAME
-	prompt.ActionText = action
-	prompt.ObjectText = objectText
-	prompt.HoldDuration = hold
-	prompt.MaxActivationDistance = GameConfig.Interaction.Reach
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = part
+local function addPrompt(part: BasePart, lock: Lock, action: string, objectText: string, hold: number, slot: number)
+	local prompt = PromptKit.new({
+		name = PROMPT_NAME,
+		action = action,
+		object = objectText,
+		hold = hold,
+		slot = slot,
+		parent = part,
+	})
 	locks[prompt] = lock
 end
 
@@ -168,10 +172,23 @@ function HatchService:_remove(player: Player, prompt: ProximityPrompt, lock: Loc
 	end
 end
 
+-- Roblox does not enforce HoldDuration on the server, so a fired prompt would skip the hold.
+local function heldLongEnough(player: Player, prompt: ProximityPrompt): boolean
+	local hold = holds[player]
+	holds[player] = nil
+	if prompt.HoldDuration <= 0 then
+		return true
+	end
+	return hold ~= nil and hold.prompt == prompt and os.clock() - hold.startedAt >= HoldCheck.Required(player, prompt.HoldDuration)
+end
+
 function HatchService:_onTriggered(player: Player, prompt: ProximityPrompt): boolean
 	local lock = locks[prompt]
 	local part = prompt.Parent
 	if not lock or not part or not part:IsA("BasePart") or not Loader.RoundService:IsInRound(player) then
+		return false
+	end
+	if not heldLongEnough(player, prompt) then
 		return false
 	end
 	local character = player.Character
@@ -222,7 +239,14 @@ function HatchService:_setup()
 
 	local floor = top.CFrame * CFrame.new(0, top.Size.Y / 2, 0)
 	local boards, boardsPart = placeBoards(folder, floor)
-	addPrompt(boardsPart, { kind = "Boards", model = boards }, "Pry off boards", `Needs {itemName(config.Tool)}`, config.BoardsHoldSeconds)
+	addPrompt(
+		boardsPart,
+		{ kind = "Boards", model = boards },
+		"Pry off boards",
+		PromptKit.Needs(itemName(config.Tool)),
+		config.BoardsHoldSeconds,
+		1
+	)
 	remaining = 1
 
 	for index, color in stage.padlocks do
@@ -233,8 +257,9 @@ function HatchService:_setup()
 			padlockPart,
 			{ kind = "Padlock", color = color, model = padlock },
 			`Unlock {color:lower()} padlock`,
-			`Needs {itemName(key)}`,
-			config.PadlockHoldSeconds
+			PromptKit.Needs(`{itemName(key)} or {itemName(config.UniversalKey)}`),
+			config.PadlockHoldSeconds,
+			index + 1
 		)
 		remaining += 1
 	end
@@ -251,19 +276,26 @@ function HatchService:_teardown()
 	remaining = 0
 end
 
-function HatchService:_worldUse(player: Player, itemId: string, position: Vector3): (boolean?, string?)
+function HatchService:_worldUse(_player: Player, itemId: string, position: Vector3): (boolean?, string?, ProximityPrompt?)
 	local config = RoundConfig.Hatch
+	local nearest: ProximityPrompt? = nil
+	local nearestDistance = GameConfig.Interaction.Reach + REACH_SLACK
 	for prompt, lock in locks do
 		local part = prompt.Parent
-		if not part or not part:IsA("BasePart") or (part.Position - position).Magnitude > GameConfig.Interaction.Reach + REACH_SLACK then
+		if not prompt.Enabled or not part or not part:IsA("BasePart") then
 			continue
 		end
+		local distance = (part.Position - position).Magnitude
 		local fits = if lock.kind == "Boards"
 			then itemId == config.Tool
 			else itemId == config.UniversalKey or itemId == config.PadlockKeys[lock.color or ""]
-		if fits then
-			return self:_onTriggered(player, prompt), "Failed"
+		if fits and distance <= nearestDistance then
+			nearest = prompt
+			nearestDistance = distance
 		end
+	end
+	if nearest then
+		return false, "HoldPrompt", nearest
 	end
 	return nil
 end
@@ -275,10 +307,18 @@ function HatchService:Start()
 		return self:_worldUse(player, itemId, position)
 	end)
 
+	ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt: ProximityPrompt, player: Player)
+		if prompt.Name == PROMPT_NAME then
+			holds[player] = { prompt = prompt, startedAt = os.clock() }
+		end
+	end)
 	ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, player: Player)
 		if prompt.Name == PROMPT_NAME then
 			self:_onTriggered(player, prompt)
 		end
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		holds[player] = nil
 	end)
 	-- BasementService builds its hatch prompts on RoundStarted too; deferring lets them exist
 	-- before the locks disable the way down.

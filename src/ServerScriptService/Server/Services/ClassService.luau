@@ -23,6 +23,9 @@ local Notify = Packet("Notify")
 
 local DEFAULT_CLASS = "Scavenger"
 local EQUIP_GAP = 0.3
+-- Perks the client applies to its own feel (prompt holds, material pings), mirrored as
+-- "Perk<Name>" Player attributes. The server never reads these back.
+local CLIENT_PERKS = { "InteractSpeedMul", "MaterialPingRadius" }
 
 local ClassService = {}
 
@@ -138,10 +141,17 @@ function ClassService:Equip(player: Player, classId: string): (boolean, string?)
 	return true, nil
 end
 
+function ClassService:_publishClientPerks(player: Player)
+	for _, perk in CLIENT_PERKS do
+		player:SetAttribute(`Perk{perk}`, self:Perk(player, perk))
+	end
+end
+
 function ClassService:SendSnapshot(player: Player)
 	if not PlayerProfile.IsLoaded(player) then
 		return
 	end
+	self:_publishClientPerks(player)
 	local ShopService = Loader.ShopService
 	local equipped = self:Equipped(player)
 	local list = {}

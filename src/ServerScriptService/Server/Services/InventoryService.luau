@@ -1,6 +1,6 @@
 --!strict
--- The per-round carry: materials and crafted items. Match state, never saved — a player who
--- leaves mid-round loses what they were holding, by design.
+-- The per-round carry: materials and crafted items. Match state, never saved. A player who is
+-- caught for good or leaves mid-round puts what they held back in the house for the team.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -8,10 +8,13 @@ local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
+local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 
 local CarrySnapshot = Packet("CarrySnapshot")
+
+local ITEM_SPREAD = 2
 
 export type CarriedItem = {
 	itemId: string,
@@ -60,6 +63,12 @@ local function materialUnits(carry: Carry): number
 		total += count
 	end
 	return total
+end
+
+local function rootPosition(player: Player): Vector3?
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return if root and root:IsA("BasePart") then root.Position else nil
 end
 
 local function push(player: Player)
@@ -137,10 +146,21 @@ function InventoryService:SpendMaterials(player: Player, cost: { [string]: numbe
 	return true
 end
 
+-- The freed space can be refilled while a craft runs, so a refund that no longer fits lands at
+-- the player's feet. Without a character there is nowhere to put it, so it is kept over capacity.
 function InventoryService:RefundMaterials(player: Player, cost: { [string]: number })
 	local carry = carryOf(player)
+	local at = rootPosition(player)
+	local overflow: { [string]: number } = {}
 	for materialId, amount in cost do
-		carry.materials[materialId] = (carry.materials[materialId] or 0) + amount
+		local kept = if at then math.min(amount, self:RoomFor(player, materialId)) else amount
+		carry.materials[materialId] = (carry.materials[materialId] or 0) + kept
+		if amount > kept then
+			overflow[materialId] = amount - kept
+		end
+	end
+	if at and next(overflow) then
+		Loader.MaterialService:Spill(at, overflow)
 	end
 	push(player)
 end
@@ -298,6 +318,44 @@ function InventoryService:DropOnDown(player: Player): { [string]: number }
 	return dropped
 end
 
+local function isObjectiveKey(itemId: string): boolean
+	local recipe = CraftingConfig.GetRecipe(itemId)
+	return recipe ~= nil and recipe.Found == true and recipe.Use == Enums.ItemUse.Objective
+end
+
+-- Everything the player carries goes back into the house, so a lost crafter never takes the
+-- team's only Ladder or Crowbar with them. Objective keys are ObjectiveService's to return.
+function InventoryService:SpillAll(player: Player, reason: string)
+	Loader.CraftingService:Cancel(player, reason)
+	local carry = carried[player]
+	if not carry then
+		return
+	end
+	local at = rootPosition(player)
+	if at then
+		local spilled = 0
+		for _, item in carry.items do
+			if isObjectiveKey(item.itemId) then
+				continue
+			end
+			local angle = spilled * math.pi * 2 / CraftingConfig.Carry.ItemCapacity
+			spilled += 1
+			local offset = Vector3.new(math.cos(angle), 0, math.sin(angle)) * ITEM_SPREAD
+			Loader.ItemSpawnService:Drop(item.itemId, item.charges, at + offset)
+		end
+		if next(carry.materials) then
+			Loader.MaterialService:Spill(at, table.clone(carry.materials))
+		end
+	else
+		log:Warn("%s has no character, so their carry is lost", player.Name)
+	end
+	if player.Parent then
+		self:Clear(player)
+	else
+		carried[player] = nil
+	end
+end
+
 function InventoryService:Clear(player: Player)
 	carried[player] = emptyCarry()
 	push(player)
@@ -338,9 +396,15 @@ function InventoryService:Start()
 	end
 	GameEvents.PlayerDowned:Connect(spill)
 	GameEvents.PlayerGrabbed:Connect(spill)
+	GameEvents.PlayerCaught:Connect(function(player: Player)
+		self:SpillAll(player, "Caught")
+	end)
 
+	-- Deferred so RoundService's own PlayerRemoving can still spill the carry into the house.
 	Players.PlayerRemoving:Connect(function(player)
-		carried[player] = nil
+		task.defer(function()
+			carried[player] = nil
+		end)
 	end)
 end
 
