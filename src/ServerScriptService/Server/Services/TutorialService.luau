@@ -407,7 +407,7 @@ function TutorialService:_enter(session: Session, step: number)
 			local recipe = CraftingConfig.GetRecipe(distraction)
 			InventoryService:AddItem(session.player, distraction, if recipe then recipe.Charges else 1)
 			Notify:FireClient(session.player, {
-				text = `You got a {itemName(distraction)}. Use it from your hotbar.`,
+				text = `You got a {itemName(distraction)}. Press its number to hold it, then click to throw it.`,
 				kind = "info",
 			})
 		end

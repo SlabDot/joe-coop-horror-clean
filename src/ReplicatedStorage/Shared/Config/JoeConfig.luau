@@ -212,6 +212,9 @@ JoeConfig.Hiding = {
 	-- Seconds before the same player may enter a spot again, so it cannot be flicked on and off
 	-- in front of him.
 	ReEnterCooldown = 1.5,
+	-- Studs from a spot at which a hunting Joe opens it when he saw someone climb in. Wider than
+	-- his catch range, since he cannot reach a player inside a closed locker.
+	RevealRadius = 6,
 	-- Client feel only: camera blend in and out, the look cone while hidden, and the peek lean.
 	CameraBlendSeconds = 0.35,
 	LookYawDegrees = 55,

@@ -26,6 +26,7 @@ local SPOT_TAG = "JoeHidingSpot"
 -- character is a little behind where the player saw themselves.
 local REACH_SLACK = GameConfig.Interaction.ReachSlack
 local FLAT = Vector3.new(1, 0, 1)
+local REVEAL_TICK = 0.2
 local MIN_FACING_SPAN = 0.5
 
 type Spot = {
@@ -310,6 +311,20 @@ function HidingService:Reveal(spotId: string, reason: string?): { Player }
 	return revealed
 end
 
+-- Joe walked up to a spot he saw someone climb into: he opens it and they are out in front of him.
+function HidingService:_revealSeen()
+	local JoeService = Loader.JoeService
+	local joe = JoeService and JoeService:Position()
+	if not joe or not JoeService:IsHunting() then
+		return
+	end
+	for _, entry in table.clone(hiding) do
+		if entry.seen and (entry.spot.enter.Position - joe).Magnitude <= JoeConfig.Hiding.RevealRadius then
+			self:Reveal(entry.spot.id, "JoeOpened")
+		end
+	end
+end
+
 function HidingService:SetPeeking(player: Player, peeking: boolean)
 	local entry = hiding[player]
 	if not entry or entry.peeking == peeking then
@@ -364,6 +379,20 @@ function HidingService:Start()
 
 	PacketGuard.connect(RequestHideState, "RequestHideState", 1, function(player)
 		pushState(player)
+	end)
+
+	task.spawn(function()
+		while true do
+			task.wait(REVEAL_TICK)
+			if next(hiding) then
+				local ok, err = pcall(function()
+					self:_revealSeen()
+				end)
+				if not ok then
+					log:Error("reveal check failed: %s", tostring(err))
+				end
+			end
+		end
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)

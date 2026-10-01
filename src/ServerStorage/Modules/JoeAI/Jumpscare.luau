@@ -67,7 +67,6 @@ function Jumpscare.Run(context, target, isActive)
 	local targetJumpPower = targetHumanoid.JumpPower
 	local targetJumpHeight = targetHumanoid.JumpHeight
 	local targetAutoRotate = targetHumanoid.AutoRotate
-	local targetAnchored = targetRoot.Anchored
 
 	local function targetIsCurrent()
 		return isActive()
@@ -94,8 +93,10 @@ function Jumpscare.Run(context, target, isActive)
 			context.humanoid.AutoRotate = joeAutoRotate
 		end
 
+		-- Players are never meant to stay anchored after a grab. A hidden player was anchored in
+		-- their spot when it started, and the catch handler has since moved them out of it.
 		if targetRoot.Parent then
-			targetRoot.Anchored = targetAnchored
+			targetRoot.Anchored = false
 		end
 
 		if player.Character == character

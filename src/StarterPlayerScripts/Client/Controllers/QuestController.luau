@@ -1,23 +1,22 @@
 --!strict
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local Format = require(ReplicatedStorage.Shared.Util.Format)
+local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local PullRetry = require(ReplicatedStorage.Shared.Util.PullRetry)
-local WorldLabel = require(ReplicatedStorage.Shared.Util.WorldLabel)
 
 local QuestSnapshot = Packet("QuestSnapshot")
 local RequestQuestData = Packet("RequestQuestData")
 local ClaimQuest = Packet("ClaimQuest")
 
-local ICON_ORDER = 4
-local PANEL_WIDTH = 460
-local ROW_HEIGHT = 64
-local MUTED = Color3.fromRGB(150, 156, 172)
-local BAR_BACK = Color3.fromRGB(40, 46, 64)
-local BUTTON_IDLE = Color3.fromRGB(70, 76, 96)
+local PANEL_NAME = "Quests"
+local ROW_NAME = "Quest"
+local DONE_FILL = Color3.fromRGB(150, 156, 172)
+local OPEN_FILL = Color3.fromRGB(120, 235, 120)
+local TAB_ACTIVE = 0
+local TAB_IDLE = 0.55
 
 type QuestRow = {
 	id: number,
@@ -39,232 +38,99 @@ type Board = {
 
 local QuestController = {}
 
-local player = Players.LocalPlayer
 local boards: { [string]: Board } = {}
-local screen: ScreenGui? = nil
-local mainHeader: TextLabel? = nil
-local dailyHeader: TextLabel? = nil
-local mainList: Frame? = nil
-local dailyList: Frame? = nil
-local icon: any = nil
 local pendingClaims: { [number]: boolean } = {}
+local shown = "Main"
+local panel: Frame? = nil
+local list: Instance? = nil
+local template: Frame? = nil
+local launcherNotice: GuiObject? = nil
 
-local function text(parent: Instance, value: string, size: UDim2, position: UDim2, color: Color3): TextLabel
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = size
-	label.Position = position
-	label.Font = WorldLabel.Font
-	label.TextScaled = true
-	label.TextColor3 = color
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.Text = value
-	label.Parent = parent
-	return label
+local function setText(parent: Instance?, name: string, value: string)
+	HudKit.SetLabel(parent, name, value)
 end
 
-local function corner(parent: Instance, radius: number)
-	local ui = Instance.new("UICorner")
-	ui.CornerRadius = UDim.new(0, radius)
-	ui.Parent = parent
+local function buttonLabel(button: Instance?): TextLabel?
+	local label = button and button:FindFirstChild("TextLabel")
+	return if label and label:IsA("TextLabel") then label else nil
 end
 
-local function list(parent: Instance, order: number): Frame
-	local frame = Instance.new("Frame")
-	frame.BackgroundTransparency = 1
-	frame.AutomaticSize = Enum.AutomaticSize.Y
-	frame.Size = UDim2.fromScale(1, 0)
-	frame.LayoutOrder = order
-	frame.Parent = parent
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 6)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = frame
-	return frame
-end
-
-local function header(parent: Instance, order: number): TextLabel
-	local label = text(parent, "", UDim2.new(1, 0, 0, 24), UDim2.new(), WorldLabel.Accent)
-	label.LayoutOrder = order
-	return label
-end
-
-local function setOpen(open: boolean)
-	if screen then
-		screen.Enabled = open
-	end
-	if open then
-		RequestQuestData:Fire({})
+local function setButtonText(button: Instance?, value: string)
+	local label = buttonLabel(button)
+	if label then
+		label.Text = value
 	end
 end
 
-local function makeGui()
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "Quests"
-	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 6
-	gui.Enabled = false
+local function dim(button: Instance?, transparency: number)
+	if button and button:IsA("GuiObject") then
+		button.BackgroundTransparency = transparency
+	end
+	local label = buttonLabel(button)
+	if label then
+		label.TextTransparency = transparency * 0.6
+	end
+end
 
-	local panel = Instance.new("Frame")
-	panel.Name = "Panel"
-	panel.AnchorPoint = Vector2.new(0.5, 0.5)
-	panel.Position = UDim2.fromScale(0.5, 0.5)
-	panel.Size = UDim2.new(0.9, 0, 0, 0)
-	panel.AutomaticSize = Enum.AutomaticSize.Y
-	panel.BackgroundColor3 = WorldLabel.Ink
-	panel.BackgroundTransparency = 0.1
-	panel.Parent = gui
-	corner(panel, 12)
+local function makeRow(quest: QuestRow, order: number): Frame?
+	if not template then
+		return nil
+	end
+	local row = template:Clone()
+	row.Name = ROW_NAME
+	row.LayoutOrder = order
+	row.Visible = true
 
-	local limit = Instance.new("UISizeConstraint")
-	limit.MaxSize = Vector2.new(PANEL_WIDTH, math.huge)
-	limit.Parent = panel
+	setText(row, "Title", quest.text)
+	setText(row, "Reward", `+{Format.Comma(quest.reward)}`)
+	local bar = row:FindFirstChild("Bar")
+	local fill = bar and bar:FindFirstChild("Fill")
+	HudKit.SetFill(fill, quest.progress / math.max(quest.target, 1))
+	if fill and fill:IsA("Frame") then
+		fill.BackgroundColor3 = if quest.claimed then DONE_FILL else OPEN_FILL
+	end
+	setText(bar, "Progress", `{Format.Comma(quest.progress)}/{Format.Comma(quest.target)}`)
 
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 14)
-	padding.PaddingBottom = UDim.new(0, 14)
-	padding.PaddingLeft = UDim.new(0, 14)
-	padding.PaddingRight = UDim.new(0, 14)
-	padding.Parent = panel
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 8)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = panel
-
-	local titleBar = Instance.new("Frame")
-	titleBar.BackgroundTransparency = 1
-	titleBar.Size = UDim2.new(1, 0, 0, 34)
-	titleBar.LayoutOrder = 0
-	titleBar.Parent = panel
-	text(titleBar, "Quests", UDim2.new(1, -40, 1, 0), UDim2.new(), WorldLabel.Face)
-
-	local close = Instance.new("TextButton")
-	close.AnchorPoint = Vector2.new(1, 0)
-	close.Position = UDim2.fromScale(1, 0)
-	close.Size = UDim2.fromOffset(34, 34)
-	close.BackgroundColor3 = BUTTON_IDLE
-	close.Font = WorldLabel.Font
-	close.TextScaled = true
-	close.TextColor3 = WorldLabel.Face
-	close.Text = "X"
-	close.Parent = titleBar
-	corner(close, 8)
-	close.Activated:Connect(function()
-		if icon then
-			pcall(function()
-				icon:deselect()
+	local claim = row:FindFirstChild("Claim")
+	if claim and claim:IsA("GuiObject") then
+		claim.Visible = quest.claimable or quest.claimed
+		if quest.claimed then
+			setButtonText(claim, "Done")
+			dim(claim, TAB_IDLE)
+		elseif quest.claimable then
+			setButtonText(claim, if pendingClaims[quest.id] then "..." else "Claim")
+			HudKit.Button(claim, function()
+				if pendingClaims[quest.id] then
+					return
+				end
+				pendingClaims[quest.id] = true
+				setButtonText(claim, "...")
+				ClaimQuest:Fire({ id = quest.id })
 			end)
 		end
-		setOpen(false)
-	end)
-
-	mainHeader = header(panel, 1)
-	mainList = list(panel, 2)
-	dailyHeader = header(panel, 3)
-	dailyList = list(panel, 4)
-
-	gui.Parent = player:WaitForChild("PlayerGui")
-	screen = gui
-end
-
-local function makeRow(quest: QuestRow, order: number): Frame
-	local row = Instance.new("Frame")
-	row.BackgroundColor3 = Color3.fromRGB(28, 33, 48)
-	row.Size = UDim2.new(1, 0, 0, ROW_HEIGHT)
-	row.LayoutOrder = order
-	corner(row, 8)
-
-	local done = quest.claimed
-	text(row, quest.text, UDim2.new(0.68, -10, 0, 22), UDim2.fromOffset(10, 8), if done then MUTED else WorldLabel.Face)
-
-	local bar = Instance.new("Frame")
-	bar.BackgroundColor3 = BAR_BACK
-	bar.BorderSizePixel = 0
-	bar.Position = UDim2.fromOffset(10, 38)
-	bar.Size = UDim2.new(0.5, -10, 0, 12)
-	bar.Parent = row
-	corner(bar, 6)
-
-	local fill = Instance.new("Frame")
-	fill.BackgroundColor3 = if done then MUTED else WorldLabel.Good
-	fill.BorderSizePixel = 0
-	fill.Size = UDim2.fromScale(math.clamp(quest.progress / math.max(quest.target, 1), 0, 1), 1)
-	fill.Parent = bar
-	corner(fill, 6)
-
-	local count = text(
-		row,
-		`{Format.Comma(quest.progress)}/{Format.Comma(quest.target)}`,
-		UDim2.new(0.18, 0, 0, 16),
-		UDim2.new(0.5, 6, 0, 36),
-		MUTED
-	)
-	count.TextXAlignment = Enum.TextXAlignment.Left
-
-	local button = Instance.new("TextButton")
-	button.AnchorPoint = Vector2.new(1, 0.5)
-	button.Position = UDim2.new(1, -10, 0.5, 0)
-	button.Size = UDim2.new(0.3, -10, 0, 40)
-	button.Font = WorldLabel.Font
-	button.TextScaled = true
-	button.TextColor3 = WorldLabel.Face
-	button.Parent = row
-	corner(button, 8)
-
-	if done then
-		button.Text = "Done"
-		button.BackgroundColor3 = BUTTON_IDLE
-		button.AutoButtonColor = false
-	elseif quest.claimable then
-		button.Text = if pendingClaims[quest.id] then "..." else `Claim +{Format.Comma(quest.reward)}`
-		button.BackgroundColor3 = Color3.fromRGB(46, 160, 82)
-		button.Activated:Connect(function()
-			if pendingClaims[quest.id] then
-				return
-			end
-			pendingClaims[quest.id] = true
-			button.Text = "..."
-			ClaimQuest:Fire({ id = quest.id })
-		end)
-	else
-		button.Text = `+{Format.Comma(quest.reward)}`
-		button.BackgroundColor3 = BUTTON_IDLE
-		button.AutoButtonColor = false
 	end
 	return row
 end
 
-local function fillList(frame: Frame?, quests: { QuestRow }, emptyText: string)
-	if not frame then
-		return
-	end
-	for _, child in frame:GetChildren() do
-		if child:IsA("GuiObject") then
-			child:Destroy()
-		end
-	end
-	if #quests == 0 then
-		local empty = text(frame, emptyText, UDim2.new(1, 0, 0, 22), UDim2.new(), MUTED)
-		empty.LayoutOrder = 1
-		return
-	end
-	for index, quest in quests do
-		makeRow(quest, index).Parent = frame
-	end
-end
-
-local function updateDailyHeader()
+local function resetText(): string
 	local daily = boards.Daily
-	if not dailyHeader then
-		return
-	end
 	local left = if daily and daily.resetsAt then math.max(0, daily.resetsAt - os.clock()) else 0
-	dailyHeader.Text = `Daily quests - new in {Format.ClockLong(left)}`
+	return `New daily quests in {Format.ClockLong(left)}`
 end
 
-local function updateIcon()
-	if not icon then
+local function infoText(): string
+	if shown == "Daily" then
+		return resetText()
+	end
+	local main = boards.Main
+	if main and main.step and main.total then
+		return `Step {main.step} of {main.total}`
+	end
+	return ""
+end
+
+local function updateNotice()
+	if not launcherNotice then
 		return
 	end
 	local claimable = false
@@ -273,25 +139,38 @@ local function updateIcon()
 			claimable = claimable or quest.claimable
 		end
 	end
-	pcall(function()
-		icon:clearNotices()
-		if claimable then
-			icon:notify()
-		end
-	end)
+	launcherNotice.Visible = claimable
 end
 
 local function render()
-	local main = boards.Main
-	if mainHeader then
-		mainHeader.Text = if main and main.step and main.total
-			then `Main quest - step {main.step} of {main.total}`
-			else "Main quest"
+	if not panel then
+		return
 	end
-	fillList(mainList, if main then main.quests else {}, "Every main quest is done. Nice work!")
-	updateDailyHeader()
-	fillList(dailyList, if boards.Daily then boards.Daily.quests else {}, "Loading...")
-	updateIcon()
+	dim(panel:FindFirstChild("MainTab"), if shown == "Main" then TAB_ACTIVE else TAB_IDLE)
+	dim(panel:FindFirstChild("DailyTab"), if shown == "Daily" then TAB_ACTIVE else TAB_IDLE)
+	setText(panel, "Info", infoText())
+
+	HudKit.ClearNamed(list, ROW_NAME)
+	local board = boards[shown]
+	local quests: { QuestRow } = if board then board.quests else {}
+	for order, quest in quests do
+		local row = makeRow(quest, order)
+		if row then
+			row.Parent = list
+		end
+	end
+
+	local empty = panel:FindFirstChild("Empty")
+	if empty and empty:IsA("GuiObject") then
+		empty.Visible = #quests == 0
+		if empty:IsA("TextLabel") then
+			empty.Text = if not board
+				then "Loading..."
+				elseif shown == "Main" then "Every main quest is done!"
+				else "All done for today!"
+		end
+	end
+	updateNotice()
 end
 
 local function readQuests(raw: any): { QuestRow }
@@ -337,38 +216,42 @@ local function onSnapshot(data: any)
 	render()
 end
 
-local function addIcon()
-	local packages = ReplicatedStorage:FindFirstChild("Packages")
-	local topbar = packages and packages:FindFirstChild("TopbarPlus")
-	if not topbar then
+local function show(board: string)
+	shown = board
+	render()
+end
+
+-- A dot on the launcher so a claimable reward is seen without opening the panel.
+local function makeNotice(launcher: Instance?)
+	local button = launcher and launcher:FindFirstChildWhichIsA("GuiButton")
+	if not button then
 		return
 	end
-	local ok, Icon = pcall(require, topbar)
-	if not ok or not Icon then
-		return
-	end
-	pcall(function()
-		local created = (Icon :: any).new()
-		created:setName("QuestsIcon")
-		created:setLabel("Quests")
-		created:setOrder(ICON_ORDER)
-		created:setRight()
-		created:bindEvent("selected", function()
-			setOpen(true)
-		end)
-		created:bindEvent("deselected", function()
-			setOpen(false)
-		end)
-		icon = created
-	end)
+	local dot = Instance.new("Frame")
+	dot.Name = "Notice"
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Position = UDim2.fromScale(0.9, 0.1)
+	dot.Size = UDim2.fromScale(0.26, 0.26)
+	dot.SizeConstraint = Enum.SizeConstraint.RelativeYY
+	dot.BackgroundColor3 = Color3.fromRGB(235, 60, 60)
+	dot.Visible = false
+	dot.ZIndex = button.ZIndex + 5
+	local round = Instance.new("UICorner")
+	round.CornerRadius = UDim.new(1, 0)
+	round.Parent = dot
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 2
+	stroke.Parent = dot
+	dot.Parent = button
+	launcherNotice = dot
 end
 
 local function tickClock()
 	while true do
 		task.wait(1)
 		local daily = boards.Daily
-		if screen and screen.Enabled then
-			updateDailyHeader()
+		if panel and panel.Visible and shown == "Daily" then
+			setText(panel, "Info", resetText())
 		end
 		if daily and daily.resetsAt and os.clock() >= daily.resetsAt then
 			daily.resetsAt = nil
@@ -382,8 +265,29 @@ end
 function QuestController:Init() end
 
 function QuestController:Start()
-	makeGui()
-	addIcon()
+	panel = HudKit.Panel(PANEL_NAME)
+	if not panel then
+		warn("[QuestController] Main.Quests not found")
+		return
+	end
+	list = panel:FindFirstChild("ScrollingFrame")
+	template = HudKit.TakeTemplate(list, ROW_NAME)
+	HudKit.Button(panel:FindFirstChild("MainTab"), function()
+		show("Main")
+	end)
+	HudKit.Button(panel:FindFirstChild("DailyTab"), function()
+		show("Daily")
+	end)
+	panel:GetPropertyChangedSignal("Visible"):Connect(function()
+		if panel and panel.Visible then
+			RequestQuestData:Fire({})
+		end
+	end)
+	local main = HudKit.Main()
+	local left = main and main:FindFirstChild("Left")
+	makeNotice(left and left:FindFirstChild(PANEL_NAME))
+	render()
+
 	QuestSnapshot.OnClientEvent:Connect(onSnapshot)
 	PullRetry.Run(RequestQuestData, function()
 		return boards.Main ~= nil and boards.Daily ~= nil

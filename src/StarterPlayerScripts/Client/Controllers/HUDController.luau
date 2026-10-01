@@ -60,6 +60,7 @@ function HUDController:Start()
 		"Settings",
 		"Inventory",
 		"Crafting",
+		"Quests",
 	}
 
 	local panels: { [string]: GuiObject } = {}

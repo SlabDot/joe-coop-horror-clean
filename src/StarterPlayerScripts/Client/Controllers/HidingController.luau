@@ -30,19 +30,16 @@ local MIN_FACING_SPAN = 0.5
 local EYE_HEIGHT = 1.5
 local STICK_DEGREES_PER_SECOND = 140
 local STICK_DEADZONE = 0.15
-local SLIT_KIND = "Locker"
-local SLIT_COVER = 0.36
-local SLAT_COUNT = 3
-local OVERLAY_COLOR = Color3.fromRGB(6, 6, 8)
--- The slit draws under Main so open panels and the hotbar stay readable; the buttons stay on top.
-local SLIT_DISPLAY_ORDER = -1
+local BUTTON_COLOR = Color3.fromRGB(6, 6, 8)
 local BUTTONS_DISPLAY_ORDER = 5
+-- Out of the spot by more than this when the camera hands back, the player was moved (caught,
+-- sent to the yard), so the camera snaps to them instead of gliding across the house.
+local SNAP_BACK_DISTANCE = 12
 local PANELS = { "Crafting", "Inventory", "Settings" }
 
 type Hidden = {
 	origin: Vector3,
 	forward: Vector3,
-	slit: boolean,
 }
 
 local HidingController = {}
@@ -65,7 +62,7 @@ local blendStart = 0
 local exitZoom = 10
 local promptsDisabled = false
 local overlay = Janitor.new()
-local overlayParts: { root: Frame?, top: Frame?, bottom: Frame?, slats: Frame?, peekButton: TextButton? } = {}
+local peekButton: TextButton? = nil
 
 local function smooth(alpha: number): number
 	local a = math.clamp(alpha, 0, 1)
@@ -111,7 +108,6 @@ local function readHidden(model: Model): Hidden?
 	return {
 		origin = origin,
 		forward = forward,
-		slit = model:GetAttribute("SpotKind") == SLIT_KIND,
 	}
 end
 
@@ -165,33 +161,10 @@ local function setPeekHeld(held: boolean)
 	end
 end
 
-local function makeBar(parent: Instance, name: string, transparency: number): Frame
-	local bar = Instance.new("Frame")
-	bar.Name = name
-	bar.BackgroundColor3 = OVERLAY_COLOR
-	bar.BackgroundTransparency = transparency
-	bar.BorderSizePixel = 0
-	bar.Parent = parent
-	return bar
-end
-
-local function makeEdge(parent: Instance, rotation: number)
-	local edge = makeBar(parent, "Edge", 0)
-	edge.Size = UDim2.fromScale(1, 1)
-	local gradient = Instance.new("UIGradient")
-	gradient.Rotation = rotation
-	gradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.15),
-		NumberSequenceKeypoint.new(0.22, 1),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	gradient.Parent = edge
-end
-
 local function makeButton(parent: Instance, text: string, order: number): TextButton
 	local button = Instance.new("TextButton")
 	button.AutoButtonColor = true
-	button.BackgroundColor3 = OVERLAY_COLOR
+	button.BackgroundColor3 = BUTTON_COLOR
 	button.BackgroundTransparency = 0.35
 	button.BorderSizePixel = 0
 	button.Font = Enum.Font.GothamBold
@@ -207,20 +180,13 @@ local function makeButton(parent: Instance, text: string, order: number): TextBu
 	return button
 end
 
-local function buildOverlay(spot: Hidden)
+local function buildButtons()
 	overlay:Cleanup()
-	table.clear(overlayParts)
+	peekButton = nil
 	local playerGui = player:FindFirstChildOfClass("PlayerGui")
 	if not playerGui then
 		return
 	end
-
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "HidingOverlay"
-	gui.IgnoreGuiInset = true
-	gui.ResetOnSpawn = false
-	gui.DisplayOrder = SLIT_DISPLAY_ORDER
-	overlay:Add(gui, "Destroy")
 
 	local buttons = Instance.new("ScreenGui")
 	buttons.Name = "HidingButtons"
@@ -228,34 +194,6 @@ local function buildOverlay(spot: Hidden)
 	buttons.ResetOnSpawn = false
 	buttons.DisplayOrder = BUTTONS_DISPLAY_ORDER
 	overlay:Add(buttons, "Destroy")
-
-	local root = Instance.new("Frame")
-	root.BackgroundTransparency = 1
-	root.Size = UDim2.fromScale(1, 1)
-	root.Parent = gui
-	overlayParts.root = root
-
-	for _, rotation in { 0, 90, 180, 270 } do
-		makeEdge(root, rotation)
-	end
-
-	if spot.slit then
-		local top = makeBar(root, "SlitTop", 0.05)
-		local bottom = makeBar(root, "SlitBottom", 0.05)
-		bottom.AnchorPoint = Vector2.new(0, 1)
-		bottom.Position = UDim2.fromScale(0, 1)
-		local slats = Instance.new("Frame")
-		slats.BackgroundTransparency = 1
-		slats.Size = UDim2.fromScale(1, 1)
-		slats.Parent = root
-		for i = 1, SLAT_COUNT do
-			local slat = makeBar(slats, "Slat", 0.55)
-			slat.AnchorPoint = Vector2.new(0, 0.5)
-			slat.Size = UDim2.new(1, 0, 0, 6)
-			slat.Position = UDim2.fromScale(0, SLIT_COVER + (1 - 2 * SLIT_COVER) * i / (SLAT_COUNT + 1))
-		end
-		overlayParts.top, overlayParts.bottom, overlayParts.slats = top, bottom, slats
-	end
 
 	local bar = Instance.new("Frame")
 	bar.BackgroundTransparency = 1
@@ -278,7 +216,7 @@ local function buildOverlay(spot: Hidden)
 
 	local peek = makeButton(bar, if touch then "Peek" else "Hold [Q] Peek", 2)
 	peek.Visible = peekAllowed
-	overlayParts.peekButton = peek
+	peekButton = peek
 	overlay:Add(peek.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 			setPeekHeld(true)
@@ -290,25 +228,7 @@ local function buildOverlay(spot: Hidden)
 		end
 	end), "Disconnect")
 
-	gui.Parent = playerGui
 	buttons.Parent = playerGui
-end
-
-local function drawOverlay(fade: number)
-	local root = overlayParts.root
-	if root then
-		root.Visible = fade > 0.01
-	end
-	local open = smooth(peekAlpha)
-	local cover = SLIT_COVER * (1 - 0.6 * open) * fade
-	local top, bottom, slats = overlayParts.top, overlayParts.bottom, overlayParts.slats
-	if top and bottom then
-		top.Size = UDim2.fromScale(1, cover)
-		bottom.Size = UDim2.fromScale(1, cover)
-	end
-	if slats then
-		slats.Visible = open < 0.5 and fade > 0.5
-	end
 end
 
 local function renderHidden(dt: number)
@@ -337,9 +257,8 @@ local function renderHidden(dt: number)
 	suppressWorldPrompts()
 
 	local target = hiddenCFrame(spot)
-	local fade = 1
 	if blendFrom then
-		fade = smooth((os.clock() - blendStart) / Hiding.CameraBlendSeconds)
+		local fade = smooth((os.clock() - blendStart) / Hiding.CameraBlendSeconds)
 		camera.CFrame = blendFrom:Lerp(target, fade)
 		if fade >= 1 then
 			blendFrom = nil
@@ -347,7 +266,6 @@ local function renderHidden(dt: number)
 	else
 		camera.CFrame = target
 	end
-	drawOverlay(fade)
 end
 
 local function headPosition(): Vector3?
@@ -358,9 +276,26 @@ end
 
 -- The default camera reads its look direction back from camera.CFrame, so ending the blend facing
 -- out of the spot leaves the player looking where they were already looking.
+local function restoreCamera()
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	camera.CameraType = Enum.CameraType.Custom
+	if humanoid then
+		camera.CameraSubject = humanoid
+	end
+end
+
 local function blendOut(spot: Hidden)
 	local camera = Workspace.CurrentCamera
 	if not camera then
+		return
+	end
+	local landed = headPosition()
+	if not landed or (landed - spot.origin).Magnitude > SNAP_BACK_DISTANCE then
+		restoreCamera()
 		return
 	end
 	local from = camera.CFrame
@@ -374,11 +309,7 @@ local function blendOut(spot: Hidden)
 		end
 		if alpha >= 1 or not head then
 			RunService:UnbindFromRenderStep(RENDER_STEP)
-			local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-			camera.CameraType = Enum.CameraType.Custom
-			if humanoid then
-				camera.CameraSubject = humanoid
-			end
+			restoreCamera()
 		end
 	end)
 end
@@ -394,7 +325,7 @@ local function enterSpot(spot: Hidden)
 	yaw, pitch, peekAlpha, stick = 0, 0, 0, Vector2.zero
 	blendFrom, blendStart = camera.CFrame, os.clock()
 	suppressWorldPrompts()
-	buildOverlay(spot)
+	buildButtons()
 	RunService:BindToRenderStep(RENDER_STEP, Enum.RenderPriority.Camera.Value + 1, renderHidden)
 end
 
@@ -403,7 +334,7 @@ local function leaveSpot()
 	hidden = nil
 	peekHeld = false
 	overlay:Cleanup()
-	table.clear(overlayParts)
+	peekButton = nil
 	RunService:UnbindFromRenderStep(RENDER_STEP)
 	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	restoreWorldPrompts()
@@ -483,7 +414,6 @@ function HidingController:Start()
 		spotId = if type(data.uid) == "string" then data.uid else nil
 		peekAllowed = data.peekAllowed == true
 		setPromptsEnabled(spotId == nil)
-		local peekButton = overlayParts.peekButton
 		if peekButton then
 			peekButton.Visible = peekAllowed
 		end

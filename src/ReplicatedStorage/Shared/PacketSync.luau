@@ -136,4 +136,6 @@ Packet("SubmitCode", Packet.Any) -- client -> server { objectiveId, code } keypa
 
 Packet("DropSecret", Packet.Any) -- client -> server {} put Joe's secret down where you stand
 
+Packet("HoldItem", Packet.Any) -- client -> server { itemId? } the crafted item in the player's hand, or none
+
 return {}
