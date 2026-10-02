@@ -1,4 +1,5 @@
 --!strict
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -9,10 +10,12 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local PullRetry = require(ReplicatedStorage.Shared.Util.PullRetry)
+local RoundView = require(ReplicatedStorage.Shared.Util.RoundView)
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
 local HungerState = Packet("HungerState")
 local RequestHungerState = Packet("RequestHungerState")
+local RoundState = Packet("RoundState")
 
 local FILL_TWEEN = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local FLASH_TWEEN = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -42,6 +45,7 @@ local starvingNow = false
 local wasLow = false
 local lastStarvingPulse = 0
 local answered = false
+local inMatch = false
 local refreshChrome: () -> () = function() end
 
 -- The authored panel holds two same-named `Number` labels: a standing hint and the readout.
@@ -183,7 +187,7 @@ function HungerController:Start()
 
 	hunger.Visible = false
 	refreshChrome = UIAnim.Chrome(hunger, function()
-		return answered
+		return answered and inMatch
 	end)
 
 	local Hotbar = Loader.HotbarController
@@ -200,7 +204,14 @@ function HungerController:Start()
 		end
 		receive(data.hunger, data.max, data.starving == true)
 		answered = true
-		-- Not gated on being in a round: RoundService doesn't put anyone in a match yet.
+		refreshChrome()
+	end)
+
+	RoundState.OnClientEvent:Connect(function(data: any)
+		if type(data) ~= "table" then
+			return
+		end
+		inMatch = RoundView.InMatch(data, Players.LocalPlayer.UserId)
 		refreshChrome()
 	end)
 

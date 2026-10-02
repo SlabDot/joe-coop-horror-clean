@@ -123,15 +123,15 @@ RoundConfig.Party = {
 	MinPlayers = 2,
 	MaxPlayers = 4,
 	-- Seconds the queue waits for MaxPlayers once MinPlayers are ready before starting anyway.
-	FillSeconds = 30,
+	FillSeconds = 15,
 	-- A solo player can start after this long if nobody else queues, at HouseScaling's 1-player values.
-	SoloFallbackSeconds = 90,
+	SoloFallbackSeconds = 15,
 	AllowSolo = true,
 }
 
 -- Seconds each phase lasts. The round clock players see comes from the stage.
 RoundConfig.Phases = {
-	Countdown = 10,
+	Countdown = 5,
 	Ending = 20,
 	-- Seconds in the lobby between rounds before the queue reopens.
 	LobbyCooldown = 20,
