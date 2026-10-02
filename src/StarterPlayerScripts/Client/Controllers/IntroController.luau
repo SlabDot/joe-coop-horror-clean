@@ -132,9 +132,10 @@ end
 
 local function setNight(janitor: any)
 	local saved = {}
+	local lighting: any = Lighting
 	for key, value in NIGHT do
-		saved[key] = (Lighting :: any)[key]
-		(Lighting :: any)[key] = value
+		saved[key] = lighting[key]
+		lighting[key] = value
 	end
 	janitor:Add(function()
 		TweenService:Create(Lighting, RESTORE_TWEEN, saved):Play()

@@ -16,20 +16,32 @@ local QueueState = Packet("QueueState")
 local RequestQueue = Packet("RequestQueue")
 local JoinQueue = Packet("JoinQueue")
 local LeaveQueue = Packet("LeaveQueue")
+local SetQueueSettings = Packet("SetQueueSettings")
 local Notify = Packet("Notify")
 
 local TICK_SECONDS = 0.5
 local ZONE_TAG = "JoeZone"
 local QUEUE_ZONE_KIND = "Queue"
 local STAGE_ATTRIBUTE = "Stage"
--- Seconds between "this stage is locked" notices for someone standing on a locked pad.
-local LOCKED_NOTICE_SECONDS = 6
+-- Seconds between "can't join" notices for someone standing at a pad they can't enter.
+local NOTICE_SECONDS = 6
+-- A player put outside a pad can't be pulled back in for this long, so stepping off the exit
+-- spot toward the pad doesn't rejoin them by accident.
+local REJOIN_COOLDOWN_SECONDS = 2
+local ENTRY_NAME = "JoinPad"
+local EXIT_NAME = "ExitPoint"
+local STAND_HEIGHT = 3
+local SETTINGS_MIN_GAP = 0.2
 
 -- One queue per house stage. Only one house exists, so whichever queue fills first plays next.
+-- The first player in is the host and sets how many may join and whether only their friends can.
 type Queue = {
 	players: { Player },
 	fillTimer: TimerKit.Timer?,
 	soloTimer: TimerKit.Timer?,
+	host: Player?,
+	maxPlayers: number,
+	friendsOnly: boolean,
 }
 
 local MatchmakingService = {}
@@ -39,12 +51,37 @@ local queues: { [number]: Queue } = {}
 local queuedStage: { [Player]: number } = {}
 local open = true
 local zoneJoined: { [Player]: boolean } = {}
--- Set by Leave while standing in the zone, so the next tick doesn't re-queue them on the spot.
-local optedOut: { [Player]: boolean } = {}
-local lockedNoticeAt: { [Player]: number } = {}
+local noticeAt: { [Player]: number } = {}
+local ejectedAt: { [Player]: number } = {}
+local settingsAt: { [Player]: number } = {}
+local friendsCache: { [string]: boolean } = {}
 
 for _, stage in RoundConfig.Stages do
-	queues[stage.id] = { players = {} }
+	queues[stage.id] = { players = {}, maxPlayers = RoundConfig.Party.MaxPlayers, friendsOnly = false }
+end
+
+local function resetSettings(queue: Queue)
+	queue.host = nil
+	queue.maxPlayers = RoundConfig.Party.MaxPlayers
+	queue.friendsOnly = false
+end
+
+-- IsFriendsWith is a web call, so each pair is asked once per server.
+local function areFriends(a: Player, b: Player): boolean
+	local low, high = math.min(a.UserId, b.UserId), math.max(a.UserId, b.UserId)
+	local key = `{low}:{high}`
+	local cached = friendsCache[key]
+	if cached ~= nil then
+		return cached
+	end
+	local ok, result = pcall(function()
+		return a:IsFriendsWith(b.UserId)
+	end)
+	if not ok then
+		return false
+	end
+	friendsCache[key] = result
+	return result
 end
 
 local function queueOf(stage: number): Queue
@@ -59,6 +96,8 @@ local function stageList(player: Player): { { [string]: any } }
 			id = stage.id,
 			name = stage.name,
 			size = #queueOf(stage.id).players,
+			max = queueOf(stage.id).maxPlayers,
+			friendsOnly = queueOf(stage.id).friendsOnly,
 			unlocked = StageService:IsUnlocked(player, stage.id),
 		})
 	end
@@ -78,6 +117,9 @@ local function snapshotFor(player: Player): { [string]: any }
 		open = open,
 		startsIn = if timer then TimerKit.Remaining(timer) else nil,
 		highestStage = Loader.StageService:HighestEscaped(player),
+		isHost = queuedStage[player] ~= nil and queue.host == player,
+		maxPlayers = queue.maxPlayers,
+		friendsOnly = queue.friendsOnly,
 		stages = stageList(player),
 	}
 end
@@ -107,19 +149,52 @@ local function isInside(zone: BasePart, point: Vector3): boolean
 	return math.abs(offset.X) <= half.X and math.abs(offset.Y) <= half.Y and math.abs(offset.Z) <= half.Z
 end
 
-local function zoneUnder(player: Player, zones: { BasePart }): BasePart?
+local function livingRoot(player: Player): BasePart?
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0 then
 		return nil
 	end
+	return root
+end
+
+local function sibling(zone: BasePart, name: string): BasePart?
+	local found = zone.Parent and zone.Parent:FindFirstChild(name)
+	return if found and found:IsA("BasePart") then found else nil
+end
+
+local function zoneAt(zones: { BasePart }, point: Vector3): BasePart?
 	for _, zone in zones do
-		if isInside(zone, root.Position) then
+		if isInside(zone, point) then
 			return zone
 		end
 	end
 	return nil
+end
+
+local function entryAt(zones: { BasePart }, point: Vector3): BasePart?
+	for _, zone in zones do
+		local entry = sibling(zone, ENTRY_NAME)
+		if entry and isInside(entry, point) then
+			return zone
+		end
+	end
+	return nil
+end
+
+local function moveCharacter(player: Player, target: CFrame)
+	local character = player.Character
+	if character then
+		character:PivotTo(target + Vector3.new(0, STAND_HEIGHT, 0))
+	end
+end
+
+local function insideSpot(zone: BasePart): CFrame
+	local floor = zone.Position - Vector3.new(0, zone.Size.Y / 2, 0)
+	local exit = sibling(zone, EXIT_NAME)
+	local facing = if exit then Vector3.new(exit.Position.X, floor.Y, exit.Position.Z) else floor + zone.CFrame.LookVector
+	return CFrame.lookAt(floor, facing)
 end
 
 local function broadcast()
@@ -150,7 +225,9 @@ end
 
 local function isReady(queue: Queue): boolean
 	local size = #queue.players
-	if size >= RoundConfig.Party.MaxPlayers then
+	if size == 0 then
+		return false
+	elseif size >= queue.maxPlayers then
 		return true
 	elseif size >= RoundConfig.Party.MinPlayers then
 		return queue.fillTimer ~= nil and TimerKit.IsDone(queue.fillTimer)
@@ -168,6 +245,7 @@ local function clearQueue(queue: Queue)
 	table.clear(queue.players)
 	queue.fillTimer = nil
 	queue.soloTimer = nil
+	resetSettings(queue)
 end
 
 function MatchmakingService:QueueZones(): { BasePart }
@@ -186,19 +264,38 @@ function MatchmakingService:QueueSize(stage: number?): number
 	return #queueOf(stage or 1).players
 end
 
+-- Why the player can't join that stage's queue right now, or nil if they can.
+function MatchmakingService:_joinProblem(player: Player, stage: number): string?
+	if not open then
+		return "A round is in progress. Wait for it to end."
+	end
+	if not Loader.StageService:IsUnlocked(player, stage) then
+		return `Escape Stage {stage - 1} to unlock Stage {stage}.`
+	end
+	local queue = queueOf(stage)
+	if #queue.players >= queue.maxPlayers then
+		return `Stage {stage} is full.`
+	end
+	local host = queue.host
+	if queue.friendsOnly and host and host ~= player and not areFriends(host, player) then
+		return "This group is friends only."
+	end
+	return nil
+end
+
 -- With no stage, the player joins the highest stage they have unlocked.
 function MatchmakingService:Add(player: Player, stage: number?): boolean
-	if not open or queuedStage[player] or Loader.TutorialService:IsActive(player) then
+	if queuedStage[player] or Loader.TutorialService:IsActive(player) then
 		return false
 	end
-	local StageService = Loader.StageService
-	local wanted = stage or StageService:HighestUnlocked(player)
-	if not StageService:IsUnlocked(player, wanted) then
+	local wanted = stage or Loader.StageService:HighestUnlocked(player)
+	if self:_joinProblem(player, wanted) then
 		return false
 	end
 	local queue = queueOf(wanted)
-	if #queue.players >= RoundConfig.Party.MaxPlayers then
-		return false
+	if #queue.players == 0 then
+		resetSettings(queue)
+		queue.host = player
 	end
 
 	queuedStage[player] = wanted
@@ -219,6 +316,12 @@ function MatchmakingService:Remove(player: Player): boolean
 	local index = table.find(queue.players, player)
 	if index then
 		table.remove(queue.players, index)
+	end
+	if queue.host == player then
+		queue.host = queue.players[1]
+		if not queue.host then
+			resetSettings(queue)
+		end
 	end
 	refreshTimers(queue)
 	broadcast()
@@ -261,40 +364,90 @@ function MatchmakingService:TakeReadyParty(): ({ Player }?, number?)
 	return nil, nil
 end
 
-function MatchmakingService:_noticeLocked(player: Player, stage: number)
+function MatchmakingService:_notice(player: Player, text: string)
 	local now = os.clock()
-	if now - (lockedNoticeAt[player] or -math.huge) < LOCKED_NOTICE_SECONDS then
+	if now - (noticeAt[player] or -math.huge) < NOTICE_SECONDS then
 		return
 	end
-	lockedNoticeAt[player] = now
-	Notify:FireClient(player, { text = `Escape Stage {stage - 1} to unlock Stage {stage}.`, kind = "error" })
+	noticeAt[player] = now
+	Notify:FireClient(player, { text = text, kind = "error" })
 end
 
--- Standing in a queue zone is the queue: walking in joins that zone's stage, walking out leaves.
--- Players who queued some other way (Play Again) are left alone when they are outside every zone.
+function MatchmakingService:_eject(player: Player, zone: BasePart)
+	local exit = sibling(zone, EXIT_NAME)
+	if not exit then
+		log:Warn("%s has no %s; %s stays inside", zone:GetFullName(), EXIT_NAME, player.Name)
+		return
+	end
+	ejectedAt[player] = os.clock()
+	moveCharacter(player, exit.CFrame)
+end
+
+function MatchmakingService:_tryEnter(player: Player, zone: BasePart)
+	if os.clock() - (ejectedAt[player] or -math.huge) < REJOIN_COOLDOWN_SECONDS then
+		return
+	end
+	if Loader.TutorialService:IsActive(player) then
+		return
+	end
+	local stage = zoneStage(zone)
+	local problem = self:_joinProblem(player, stage)
+	if problem then
+		self:_notice(player, problem)
+		return
+	end
+	self:Remove(player)
+	if self:Add(player, stage) then
+		zoneJoined[player] = true
+		moveCharacter(player, insideSpot(zone))
+	end
+end
+
+function MatchmakingService:_applySettings(player: Player, data: any)
+	local stage = queuedStage[player]
+	local queue = if stage then queueOf(stage) else nil
+	if not queue or queue.host ~= player or type(data) ~= "table" then
+		return
+	end
+	local now = os.clock()
+	if now - (settingsAt[player] or -math.huge) < SETTINGS_MIN_GAP then
+		return
+	end
+	settingsAt[player] = now
+	local wanted = data.maxPlayers
+	if type(wanted) == "number" and wanted == wanted then
+		queue.maxPlayers = math.clamp(math.floor(wanted), math.max(1, #queue.players), RoundConfig.Party.MaxPlayers)
+	end
+	if type(data.friendsOnly) == "boolean" then
+		queue.friendsOnly = data.friendsOnly
+	end
+	broadcast()
+end
+
+-- A pad is a walled box: walking into its entry puts a player inside and queues them, and only
+-- queued players may stay inside. Anyone else in there (left, or their queue was cleared) is put
+-- back out. Players who queued some other way (Play Again) are left alone outside the pads.
 function MatchmakingService:_syncQueueZones()
 	local zones = queueZones()
 	for _, player in Players:GetPlayers() do
-		local zone = zoneUnder(player, zones)
-		if not zone then
-			optedOut[player] = nil
-			if zoneJoined[player] then
+		local root = livingRoot(player)
+		if not root then
+			continue
+		end
+		local zone = zoneAt(zones, root.Position)
+		if zone then
+			if queuedStage[player] ~= zoneStage(zone) and not Loader.RoundService:IsInRound(player) then
 				self:Remove(player)
+				self:_eject(player, zone)
 			end
 			continue
 		end
-
-		local stage = zoneStage(zone)
-		if zoneJoined[player] and queuedStage[player] ~= stage then
+		if zoneJoined[player] then
 			self:Remove(player)
 		end
-		if queuedStage[player] or optedOut[player] or not open then
-			continue
-		end
-		if not Loader.StageService:IsUnlocked(player, stage) then
-			self:_noticeLocked(player, stage)
-		elseif self:Add(player, stage) then
-			zoneJoined[player] = true
+		local entered = entryAt(zones, root.Position)
+		if entered then
+			self:_tryEnter(player, entered)
 		end
 	end
 end
@@ -311,16 +464,24 @@ function MatchmakingService:Start()
 		self:Add(player, stage)
 	end)
 
+	SetQueueSettings.OnServerEvent:Connect(function(player, data: any)
+		self:_applySettings(player, data)
+	end)
+
 	LeaveQueue.OnServerEvent:Connect(function(player)
-		if self:Remove(player) then
-			optedOut[player] = true
+		self:Remove(player)
+		local root = livingRoot(player)
+		local zone = root and zoneAt(queueZones(), root.Position)
+		if zone then
+			self:_eject(player, zone)
 		end
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
 		self:Remove(player)
-		optedOut[player] = nil
-		lockedNoticeAt[player] = nil
+		noticeAt[player] = nil
+		ejectedAt[player] = nil
+		settingsAt[player] = nil
 	end)
 
 	task.spawn(function()

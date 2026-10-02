@@ -112,6 +112,22 @@ local function seatAt(player: Player, target: CFrame)
 	character:PivotTo(lifted)
 end
 
+-- Starts loading each player's house spawn during the countdown, so seating them when it ends
+-- doesn't wait on streaming.
+local function prestreamSpawns()
+	local spawns = Loader.HouseService:PlayerSpawns()
+	for player, entry in matchPlayers do
+		local spawn = spawns[entry.seat] or spawns[1]
+		if spawn then
+			task.spawn(function()
+				pcall(function()
+					player:RequestStreamAroundAsync(spawn.Position, STREAM_TIMEOUT)
+				end)
+			end)
+		end
+	end
+end
+
 local function sendToLobby(player: Player)
 	local spawns = Maps.LobbySpawns()
 	local spawn = spawns[math.random(math.max(1, #spawns))]
@@ -260,6 +276,7 @@ function RoundService:StartRound(party: { Player }, stage: number?, countdownSec
 
 	Loader.MatchmakingService:SetOpen(false)
 	setPhase("Countdown", math.max(0, countdownSeconds or RoundConfig.Phases.Countdown))
+	prestreamSpawns()
 	return true
 end
 

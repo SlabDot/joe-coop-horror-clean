@@ -18,7 +18,7 @@ local REPAINT_SECONDS = 0.25
 local QueueZoneController = {}
 
 type Sign = { title: TextLabel, count: TextLabel, status: TextLabel, stage: number }
-type StageState = { size: number, unlocked: boolean }
+type StageState = { size: number, max: number, friendsOnly: boolean, unlocked: boolean }
 
 local signs: { [BasePart]: Sign } = {}
 local state = {
@@ -32,7 +32,7 @@ local state = {
 }
 
 local function stageState(stageId: number): StageState
-	return state.stages[stageId] or { size = 0, unlocked = stageId == 1 }
+	return state.stages[stageId] or { size = 0, max = state.max, friendsOnly = false, unlocked = stageId == 1 }
 end
 
 local function statusText(stageId: number): string
@@ -44,7 +44,10 @@ local function statusText(stageId: number): string
 		return string.format("Escape Stage %d to unlock", stageId - 1)
 	end
 	if not state.inQueue or state.stage ~= stageId then
-		return "Step inside to join"
+		if info.size >= info.max then
+			return "Full"
+		end
+		return if info.friendsOnly then "Friends only" else "Walk in to join"
 	end
 	local deadline = state.deadline
 	if deadline then
@@ -57,7 +60,8 @@ local function paint()
 	for _, sign in signs do
 		local stage = RoundConfig.GetStage(sign.stage)
 		sign.title.Text = string.format("Stage %d: %s", stage.id, stage.name)
-		sign.count.Text = string.format("%d/%d", stageState(sign.stage).size, state.max)
+		local info = stageState(sign.stage)
+		sign.count.Text = if info.size == 0 then "Empty" else string.format("%d/%d", info.size, info.max)
 		sign.status.Text = statusText(sign.stage)
 	end
 end
@@ -113,6 +117,8 @@ function QueueZoneController:Start()
 				if type(row) == "table" and type(row.id) == "number" then
 					state.stages[row.id] = {
 						size = if type(row.size) == "number" then row.size else 0,
+						max = if type(row.max) == "number" then row.max else state.max,
+						friendsOnly = row.friendsOnly == true,
 						unlocked = row.unlocked == true,
 					}
 				end
