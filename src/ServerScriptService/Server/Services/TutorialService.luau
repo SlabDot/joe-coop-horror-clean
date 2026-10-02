@@ -703,6 +703,9 @@ function TutorialService:_build(session: Session): boolean
 end
 
 function TutorialService:Begin(player: Player): boolean
+	if GameConfig.TutorialEnabled == false then
+		return false
+	end
 	if sessions[player] or not player:GetAttribute("DataLoaded") or Loader.RoundService:GetStatus(player) ~= nil then
 		return false
 	end

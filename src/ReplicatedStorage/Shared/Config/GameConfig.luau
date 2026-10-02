@@ -55,7 +55,7 @@ GameConfig.Badges = {
 
 -- While false, TutorialService reports every player as completed and writes nothing to the
 -- profile, so flipping it back resumes each player's saved progress.
-GameConfig.TutorialEnabled = true
+GameConfig.TutorialEnabled = false
 
 -- PlayerWalkSpeed and PlayerJumpHeight are duplicated in default.project.json
 -- (StarterPlayer.CharacterWalkSpeed / CharacterJumpHeight). Change both together.
@@ -165,7 +165,7 @@ GameConfig.Debug = {
 	UnlimitedMoney = false,
 	Sound = false,
 	-- Studio only: joining a playtest drops you straight into a round, no pad or queue needed.
-	AutoStartRound = true,
+	AutoStartRound = false,
 }
 
 GameConfig.Leaderboards = {
