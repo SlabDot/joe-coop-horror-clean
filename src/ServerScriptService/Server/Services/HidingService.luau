@@ -1,13 +1,16 @@
 --!strict
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local BreathGame = require(ReplicatedStorage.Shared.Util.BreathGame)
 local Janitor = require(ReplicatedStorage.Packages.Janitor)
+local HidingDoors = require(ServerScriptService.Modules.HidingDoors)
 local PacketGuard = require(ServerScriptService.Modules.PacketGuard)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
@@ -20,6 +23,9 @@ local HideExit = Packet("HideExit")
 local HidePeek = Packet("HidePeek")
 local HideState = Packet("HideState")
 local RequestHideState = Packet("RequestHideState")
+local BreathCheck = Packet("BreathCheck")
+local BreathInput = Packet("BreathInput")
+local BreathResult = Packet("BreathResult")
 
 local SPOT_TAG = "JoeHidingSpot"
 -- Matches CraftedItemService: the client fires on its own frame, so the server's copy of the
@@ -46,6 +52,13 @@ type Occupancy = {
 	janitor: any,
 }
 
+type Breathing = {
+	state: BreathGame.State,
+	holding: boolean,
+	inputs: number,
+	windowStart: number,
+}
+
 local HidingService = {}
 
 local log = Log.new("HidingService")
@@ -53,6 +66,8 @@ local spots: { [string]: Spot } = {}
 local occupants: { [string]: { Player } } = {}
 local hiding: { [Player]: Occupancy } = {}
 local lastLeft: { [Player]: number } = {}
+local stepping: { [Player]: boolean } = {}
+local breathing: { [Player]: Breathing } = {}
 
 local function rootOf(player: Player): BasePart?
 	local character = player.Character
@@ -123,6 +138,7 @@ local function indexSpots()
 			else
 				spots[spot.id] = spot
 				occupants[spot.id] = {}
+				HidingDoors.Track(spot.model, spot.enter.Position, spot.exit.Position)
 			end
 		end
 	end
@@ -220,6 +236,7 @@ function HidingService:Leave(player: Player, reason: string?): boolean
 	end
 
 	hiding[player] = nil
+	stepping[player] = nil
 	entry.janitor:Destroy()
 	lastLeft[player] = os.clock()
 
@@ -230,6 +247,7 @@ function HidingService:Leave(player: Player, reason: string?): boolean
 			table.remove(list, index)
 		end
 	end
+	HidingDoors.Swing(entry.spot.model, list ~= nil and #list > 0)
 
 	seat(player, entry.spot.exit.Position, entry.spot.facing, false)
 	pushState(player)
@@ -284,6 +302,7 @@ function HidingService:Enter(player: Player, spotId: string, force: boolean?): b
 	}
 	hiding[player] = entry
 	table.insert(list, player)
+	HidingDoors.Swing(spot.model, true)
 
 	seat(player, spot.enter.Position, spot.facing, true)
 	pushState(player)
@@ -327,14 +346,113 @@ end
 
 function HidingService:SetPeeking(player: Player, peeking: boolean)
 	local entry = hiding[player]
-	if not entry or entry.peeking == peeking then
+	if not entry or entry.peeking == peeking or stepping[player] then
 		return
 	end
 	if peeking and not entry.spot.peekAllowed then
 		return
 	end
 	entry.peeking = peeking
+	HidingDoors.Peek(entry.spot.model, peeking)
 	pushState(player)
+end
+
+-- The player's own way out: the doors swing wide first and they step out once they are open.
+-- Anything that pulls them out sooner (Joe, the round ending) goes straight through Leave.
+function HidingService:StepOut(player: Player)
+	local entry = hiding[player]
+	if not entry or stepping[player] then
+		return
+	end
+	stepping[player] = true
+	HidingDoors.Swing(entry.spot.model, false)
+	task.delay(JoeConfig.Hiding.DoorOpenSeconds, function()
+		if stepping[player] and hiding[player] == entry then
+			self:Leave(player)
+		end
+	end)
+end
+
+-- Where Joe stands to check a spot (out in front of its door), the point he faces, and where he
+-- comes in from when he has to be brought there.
+function HidingService:CheckStand(spotId: string): (Vector3?, Vector3?, Vector3?)
+	local spot = spots[spotId]
+	if not spot then
+		return nil, nil, nil
+	end
+	local Breath = JoeConfig.Breath
+	local stand = spot.exit.Position + spot.facing * Breath.StandOffStuds
+	return stand, spot.enter.Position, spot.exit.Position + spot.facing * Breath.ApproachStuds
+end
+
+-- Joe's search asks, at each waypoint, whether to check a spot near it and which one. He does not
+-- know who is inside: the nearest spot he has not tried yet this search.
+function HidingService:PickSpotToCheck(position: Vector3, skip: { [string]: boolean }): string?
+	if math.random() >= JoeConfig.Search.CheckHidingSpotChance then
+		return nil
+	end
+	local bestId: string? = nil
+	local best = JoeConfig.Search.Radius
+	for id, spot in spots do
+		local distance = (spot.enter.Position - position).Magnitude
+		if not skip[id] and distance <= best then
+			best, bestId = distance, id
+		end
+	end
+	return bestId
+end
+
+-- Runs one player's breath minigame from the inputs they send. True when Joe heard them.
+local function holdBreath(player: Player, keepGoing: () -> boolean): boolean
+	local session: Breathing = {
+		state = BreathGame.new(math.random() * 1000),
+		holding = false,
+		inputs = 0,
+		windowStart = os.clock(),
+	}
+	breathing[player] = session
+	BreathCheck:FireClient(player, { seed = session.state.seed, seconds = JoeConfig.Breath.CheckSeconds })
+	while hiding[player] and breathing[player] == session and keepGoing() do
+		BreathGame.Step(session.state, session.holding, RunService.Heartbeat:Wait())
+		if BreathGame.Heard(session.state) or BreathGame.Finished(session.state) then
+			break
+		end
+	end
+	if breathing[player] == session then
+		breathing[player] = nil
+	end
+	return BreathGame.Heard(session.state)
+end
+
+-- Joe stands at a spot while everyone inside holds their breath. Anyone he hears is pulled out in
+-- front of him. Yields until the check is over or keepGoing turns false.
+function HidingService:CheckSpot(spotId: string, keepGoing: () -> boolean): { Player }
+	local inside = table.clone(occupants[spotId] or {})
+	local found: { Player } = {}
+	local pending = #inside
+	for _, player in inside do
+		task.spawn(function()
+			local heard = holdBreath(player, keepGoing)
+			local entry = hiding[player]
+			if heard and entry then
+				entry.seen = true
+				table.insert(found, player)
+				self:Leave(player, "Heard")
+			end
+			if player.Parent then
+				-- Cut short (Joe was called away, the player climbed out): nothing to announce.
+				local cancelled = not heard and (not keepGoing() or hiding[player] == nil)
+				BreathResult:FireClient(player, { heard = heard, cancelled = cancelled })
+			end
+			pending -= 1
+		end)
+	end
+
+	local started = os.clock()
+	while keepGoing() and (pending > 0 or os.clock() - started < JoeConfig.Breath.CheckSeconds) do
+		task.wait()
+	end
+	return found
 end
 
 function HidingService:Init() end
@@ -367,7 +485,23 @@ function HidingService:Start()
 	end)
 
 	HideExit.OnServerEvent:Connect(function(player: Player)
-		self:Leave(player)
+		self:StepOut(player)
+	end)
+
+	BreathInput.OnServerEvent:Connect(function(player: Player, data: any)
+		local session = breathing[player]
+		if not session or type(data) ~= "table" or type(data.holding) ~= "boolean" then
+			return
+		end
+		local now = os.clock()
+		if now - session.windowStart >= 1 then
+			session.windowStart, session.inputs = now, 0
+		end
+		session.inputs += 1
+		if session.inputs > JoeConfig.Breath.MaxInputsPerSecond then
+			return
+		end
+		session.holding = data.holding
 	end)
 
 	HidePeek.OnServerEvent:Connect(function(player: Player, data: any)
@@ -404,9 +538,12 @@ function HidingService:Start()
 			if list and index then
 				table.remove(list, index)
 			end
+			HidingDoors.Swing(entry.spot.model, list ~= nil and #list > 0)
 		end
 		hiding[player] = nil
 		lastLeft[player] = nil
+		stepping[player] = nil
+		breathing[player] = nil
 	end)
 end
 

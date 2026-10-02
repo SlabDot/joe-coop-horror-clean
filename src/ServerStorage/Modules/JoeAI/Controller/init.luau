@@ -44,6 +44,7 @@ local VALID_STATES: {[string]: boolean} = table.freeze({
 	dormant = true,
 	activity = true,
 	stunned = true,
+	checkingSpot = true,
 }) :: {[string]: boolean}
 
 -- States a stun or a trip may interrupt. Anything else is mid-event, mid-grab or asleep.
@@ -55,6 +56,15 @@ local INTERRUPTIBLE_STATES: {[string]: boolean} = table.freeze({
 	chasing = true,
 	activity = true,
 	tvEvent = true,
+	checkingSpot = true,
+}) :: {[string]: boolean}
+
+-- Calm states Joe may be sent from to check a hiding spot. A hunt or an event is never cut short.
+local SPOT_CHECK_FROM_STATES: {[string]: boolean} = table.freeze({
+	idle = true,
+	roaming = true,
+	investigating = true,
+	activity = true,
 }) :: {[string]: boolean}
 
 local DETECTION_BLOCKED_STATES: {[string]: boolean} = table.freeze({
@@ -82,6 +92,7 @@ Controller.HandleTVEvent = States.HandleTVEvent
 Controller.HandleActivity = States.HandleActivity
 Controller.HandleStunned = States.HandleStunned
 Controller.HandleCarEvent = States.HandleCarEvent
+Controller.HandleCheckingSpot = States.HandleCheckingSpot
 
 -- // Local Methods
 
@@ -170,6 +181,7 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		lastLostAt = -math.huge,
 		stunSeconds = 0,
 		tripAwaySeconds = nil,
+		spotCheck = nil,
 	}, Controller)
 
 	self.context = {
@@ -206,6 +218,12 @@ end
 
 function Controller.SetCaughtHandler(self: any, handler: ((Player) -> boolean?)?)
 	self.caughtHandler = handler
+end
+
+-- Lets a search stop at hiding spots: pick(near, skip) names one worth checking, stand(id) says
+-- where to stand and what to face, check(id, keepGoing) yields while he checks it.
+function Controller.SetSpotChecker(self: any, checker: any?)
+	self.context.spotChecker = checker
 end
 
 -- Swaps every component onto another difficulty profile; they all read it live.
@@ -279,6 +297,17 @@ function Controller.Relocate(self: any, floor: Vector3): boolean
 	return true
 end
 
+-- Sends Joe to check one hiding spot. With `bring` he is placed near it when he is far away or
+-- has no path there, so the check always happens.
+function Controller.CheckSpot(self: any, spotId: string, bring: boolean): boolean
+	if self.destroyed or not SPOT_CHECK_FROM_STATES[self.state] then
+		return false
+	end
+	self.spotCheck = {spotId = spotId, bring = bring}
+	self:SetState("checkingSpot", "spotCheck")
+	return true
+end
+
 -- A trip is the car event with a real wait at the far end, so it only starts from a calm state.
 function Controller.StartTrip(self: any, awaySeconds: number): boolean
 	if self.destroyed or (self.state ~= "roaming" and self.state ~= "idle" and self.state ~= "activity") then
@@ -349,6 +378,7 @@ function Controller.RunStateLoop(self: any)
 		tvEvent = Controller.HandleTVEvent,
 		carEvent = Controller.HandleCarEvent,
 		stunned = Controller.HandleStunned,
+		checkingSpot = Controller.HandleCheckingSpot,
 	} :: {[string]: (self: any, generation: number) -> string?}
 
 	while self.running do

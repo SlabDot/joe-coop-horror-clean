@@ -45,7 +45,7 @@ local function isAdmin(player: Player): boolean
 	return false
 end
 
-local HELP = "Commands: /currency n, /setcurrency n, /stage n, /resettutorial, /results [kind], /spectate [off], /joedebug [on|off], /reset [name|all] (alias /wipe)"
+local HELP = "Commands: /currency n, /setcurrency n, /stage n, /resettutorial, /results [kind], /spectate [off], /joedebug [on|off], /hide [off], /joecheck [breath], /reset [name|all] (alias /wipe)"
 
 local handlers: { [string]: (player: Player, args: { string }) -> () } = {}
 
@@ -269,6 +269,53 @@ handlers["hide"] = function(player, args)
 		reply(player, "Hidden in " .. spotId .. " — E to leave, Q to peek", "success")
 	else
 		reply(player, "Could not enter " .. spotId .. " (full, on cooldown, or out of reach)", "error")
+	end
+end
+
+-- Plays Joe checking your spot without him having to lose you first: hides you in the nearest
+-- spot if you are not in one, then sends Joe over (brought close if he is far away) to check it.
+-- `/joecheck breath` skips Joe and runs only the hold-your-breath check.
+local CHECK_START_DELAY = 1
+
+local function breathOnly(player: Player, spotId: string)
+	task.delay(CHECK_START_DELAY, function()
+		local found = Loader.HidingService:CheckSpot(spotId, function()
+			return player.Parent ~= nil
+		end)
+		reply(player, if #found > 0 then "He heard you" else "He moved on", "info")
+	end)
+end
+
+handlers["joecheck"] = function(player, args)
+	local Hiding = Loader.HidingService
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not Hiding or not (root and root:IsA("BasePart")) then
+		reply(player, "HidingService or character unavailable", "error")
+		return
+	end
+
+	local spotId = Hiding:SpotOf(player)
+	if not spotId then
+		spotId = Hiding:NearestSpot(root.Position, HIDE_SEARCH_STUDS)
+		if not spotId or not Hiding:Enter(player, spotId, true) then
+			reply(player, "Stand by a hiding spot (within " .. HIDE_SEARCH_STUDS .. " studs) first", "error")
+			return
+		end
+	end
+
+	if (args[1] or ""):lower() == "breath" then
+		reply(player, "Breath check on " .. spotId, "info")
+		breathOnly(player, spotId)
+		return
+	end
+
+	local sent, why = Loader.JoeService:SendToCheck(spotId)
+	if sent then
+		reply(player, "Joe is coming to check " .. spotId .. " — stay quiet", "info")
+	else
+		reply(player, "Joe can't come (" .. tostring(why) .. "); running the breath check alone", "error")
+		breathOnly(player, spotId)
 	end
 end
 

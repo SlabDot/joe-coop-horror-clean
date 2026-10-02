@@ -7,6 +7,7 @@ local Chase = require(script.Parent.Chase)
 local Config = require(script.Parent.Parent.Config)
 local Diagnostics = require(script.Parent.Parent.Diagnostics)
 local Ground = require(script.Parent.Ground)
+local SpotCheck = require(script.Parent.SpotCheck)
 
 -- // Types
 
@@ -160,6 +161,24 @@ local function buildSearchQueue(context: any): {SearchPoint}
 	return queue
 end
 
+local function checkSpotNear(
+	context: any,
+	near: Vector3,
+	checked: {[string]: boolean},
+	keepGoing: () -> boolean
+)
+	local checker = context.spotChecker
+	if not checker then
+		return
+	end
+	local spotId: string? = checker.pick(near, checked)
+	if not spotId then
+		return
+	end
+	checked[spotId] = true
+	SpotCheck.Run(context, spotId, keepGoing, false)
+end
+
 local function getInterruption(context: any, isActive: () -> boolean): string?
 	if not isActive() then
 		return "cancelled"
@@ -200,6 +219,7 @@ function Search.Hidden(
 	end
 
 	local queue = buildSearchQueue(context)
+	local checkedSpots: {[string]: boolean} = {}
 	local searchPoints: {Vector3} = {}
 	for _, searchPoint in queue do
 		table.insert(searchPoints, searchPoint.position)
@@ -268,6 +288,13 @@ function Search.Hidden(
 					return interruption
 				end
 				task.wait(0.1)
+			end
+			checkSpotNear(context, searchPoint.position, checkedSpots, function()
+				return getInterruption(context, isActive) == nil
+			end)
+			interruption = endInterrupted()
+			if interruption then
+				return interruption
 			end
 		end
 	end

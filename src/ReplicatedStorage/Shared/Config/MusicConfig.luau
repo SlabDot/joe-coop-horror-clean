@@ -16,7 +16,7 @@ local MusicConfig = {
 		Tension_Chase = { fadeIn = 0.35, fadeOut = 2.5 },
 	},
 
-	PulseStates = { "investigating", "shocked" },
+	PulseStates = { "investigating", "shocked", "checkingSpot" },
 	ChaseStates = { "chasing", "jumpscare" },
 	AwayStates = { "carEvent", "Away" },
 

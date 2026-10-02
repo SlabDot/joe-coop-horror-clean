@@ -3,7 +3,7 @@
 
 -- // Types
 
-export type State = "idle" | "roaming" | "investigating" | "shocked" | "chasing" | "jumpscare" | "tvEvent" | "carEvent" | "dormant" | "activity"
+export type State = "idle" | "roaming" | "investigating" | "shocked" | "chasing" | "jumpscare" | "tvEvent" | "carEvent" | "dormant" | "activity" | "checkingSpot"
 export type Difficulty = "Easy" | "Medium" | "Hard"
 export type PursuitResult = "caught" | "lost" | "unreachable" | "investigate" | "cancelled"
 export type NavigationResult = "arrived" | "cancelled" | "noPath" | "stuck"
