@@ -170,7 +170,7 @@ function JoeClientAnimation.UpdateForState(state: string, eventType: string?, ev
 	end
 
 	local desired = STATE_TRACKS[state] or "Idle"
-	if state == "roaming" or state == "investigating" then
+	if state == "roaming" or state == "investigating" or state == "checkingSpot" then
 		desired = horizontalSpeed > 1 and "Walk" or "Idle"
 	elseif state == "chasing" then
 		desired = horizontalSpeed > 1 and "Run" or "Idle"

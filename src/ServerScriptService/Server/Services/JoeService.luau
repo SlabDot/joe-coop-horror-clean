@@ -19,6 +19,7 @@ local JoeStunnedPacket = Packet("JoeStunned")
 local REACH_SLACK = GameConfig.Interaction.ReachSlack
 -- Alarms and objective machinery: Joe hears these wherever he is.
 local GLOBAL_NOISE = "Scripted"
+local WAKE_TIMEOUT_SECONDS = 2
 
 local JoeService = {}
 
@@ -78,6 +79,17 @@ local function bind(joeModel: Model, bound: any)
 	model = joeModel
 	bound:SetTargetFilter(targetable)
 	bound:SetCaughtHandler(onCaught)
+	bound:SetSpotChecker({
+		pick = function(near: Vector3, skip: { [string]: boolean }): string?
+			return Loader.HidingService:PickSpotToCheck(near, skip)
+		end,
+		stand = function(spotId: string): (Vector3?, Vector3?, Vector3?)
+			return Loader.HidingService:CheckStand(spotId)
+		end,
+		check = function(spotId: string, keepGoing: () -> boolean)
+			Loader.HidingService:CheckSpot(spotId, keepGoing)
+		end,
+	})
 	if Loader.RoundService:GetPhase() == "Active" then
 		applyStage(bound)
 		bound:Wake(spawnPart())
@@ -136,6 +148,38 @@ function JoeService:Stun(player: Player?, cause: GameEvents.StunCause, from: Vec
 	GameEvents.JoeStunned:Fire(player, cause, seconds)
 	JoeStunnedPacket:Fire({ seconds = seconds, cause = cause })
 	log:Info("Joe stunned for %ds by %s (%s)", seconds, if player then player.Name else "the house", cause)
+	return true, nil
+end
+
+-- Sends Joe straight to a hiding spot to check it, bringing him over when he is far away. Outside
+-- a round he is asleep, so he is woken for the check and put back to sleep after it. Yields until
+-- he has been sent; the check itself runs in his own state loop.
+function JoeService:SendToCheck(spotId: string): (boolean, string?)
+	local bound = controller
+	if not bound then
+		return false, "NoJoe"
+	end
+	local roundActive = Loader.RoundService:GetPhase() == "Active"
+	if bound.state == "dormant" then
+		bound:Wake(nil)
+		local deadline = os.clock() + WAKE_TIMEOUT_SECONDS
+		while bound.state == "dormant" and os.clock() < deadline do
+			task.wait(0.1)
+		end
+	end
+	if not bound:CheckSpot(spotId, true) then
+		return false, "Busy (" .. tostring(bound.state) .. ")"
+	end
+	if not roundActive then
+		task.spawn(function()
+			while bound.state == "checkingSpot" do
+				task.wait(0.25)
+			end
+			if Loader.RoundService:GetPhase() ~= "Active" and bound.state ~= "dormant" then
+				bound:Sleep()
+			end
+		end)
+	end
 	return true, nil
 end
 

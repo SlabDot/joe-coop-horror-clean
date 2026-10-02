@@ -11,6 +11,7 @@ local Config = require(script.Parent.Parent.Config)
 local Diagnostics = require(script.Parent.Parent.Diagnostics)
 local Jumpscare = require(script.Parent.Parent.Jumpscare)
 local Pursuit = require(script.Parent.Parent.Pursuit)
+local SpotCheck = require(script.Parent.Parent.Pursuit.SpotCheck)
 local Replication = require(script.Parent.Parent.Replication)
 local ActivitySpot = require(script.Parent.Parent.Events.ActivitySpot)
 local CarEvent = require(script.Parent.Parent.Events.CarEvent)
@@ -403,6 +404,23 @@ function States.HandleStunned(self: any, generation: number): string?
 	self.humanoid.WalkSpeed = Config.RoamWalkSpeed
 	self.presentation:SetEmotion("normal")
 	return finished and "idle" or nil
+end
+
+function States.HandleCheckingSpot(self: any, generation: number): string?
+	local request = self.spotCheck
+	self.spotCheck = nil
+	if not request then
+		return self:IsActive("checkingSpot", generation) and "roaming" or nil
+	end
+
+	self.humanoid.AutoRotate = true
+	self.humanoid.WalkSpeed = Config.RoamWalkSpeed
+	self.presentation:SetEmotion("normal")
+	SpotCheck.Run(self.context, request.spotId, function()
+		return self:IsActive("checkingSpot", generation) and self.perception:GetTarget() == nil
+	end, request.bring)
+	self.humanoid.AutoRotate = true
+	return self:IsActive("checkingSpot", generation) and "roaming" or nil
 end
 
 function States.HandleCarEvent(self: any, generation: number): string?

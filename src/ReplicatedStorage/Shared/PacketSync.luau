@@ -138,4 +138,8 @@ Packet("DropSecret", Packet.Any) -- client -> server {} put Joe's secret down wh
 
 Packet("HoldItem", Packet.Any) -- client -> server { itemId? } the crafted item in the player's hand, or none
 
+Packet("BreathCheck", Packet.Any) -- server -> one client { seed, seconds } Joe is checking your spot: hold your breath
+Packet("BreathInput", Packet.Any) -- client -> server { holding } breath held or let go during a check
+Packet("BreathResult", Packet.Any) -- server -> one client { heard, cancelled } how the check ended
+
 return {}

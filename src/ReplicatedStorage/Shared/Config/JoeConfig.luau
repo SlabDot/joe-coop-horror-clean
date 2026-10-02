@@ -215,13 +215,64 @@ JoeConfig.Hiding = {
 	-- Studs from a spot at which a hunting Joe opens it when he saw someone climb in. Wider than
 	-- his catch range, since he cannot reach a player inside a closed locker.
 	RevealRadius = 6,
-	-- Client feel only: camera blend in and out, the look cone while hidden, and the peek lean.
+	-- Client feel only: camera blend in and out, the look cone while hidden, the peek lean, a
+	-- wider lens so the gap shows more of the room, and a slow breath so the view is never still.
 	CameraBlendSeconds = 0.35,
-	LookYawDegrees = 55,
-	LookPitchDegrees = 30,
+	LookYawDegrees = 80,
+	LookPitchDegrees = 40,
 	LookDegreesPerPixel = 0.25,
 	PeekLeanStuds = 1.75,
 	PeekBlendSeconds = 0.2,
+	HiddenFieldOfView = 85,
+	-- Getting in and out: the camera curves through the doorway (DoorwayStuds out in front of the
+	-- spot) on the way in. On the way out it pushes ExitLeanStuds toward the doors while they swing
+	-- open, then glides past the player's head to its usual place over ExitBlendSeconds, dipping
+	-- ExitDipStuds like a step down.
+	DoorwayStuds = 2,
+	ExitLeanStuds = 1.6,
+	ExitBlendSeconds = 0.75,
+	ExitDipStuds = 0.3,
+	BreathStuds = 0.04,
+	BreathSeconds = 4,
+	-- A spot's Door* children stand open while it is empty. With someone inside they pull to,
+	-- leaving a gap wide enough to see out of.
+	DoorOpenDegrees = 100,
+	DoorAjarDegrees = 40,
+	DoorOpenSeconds = 0.3,
+	DoorCloseSeconds = 0.45,
+	DoorPeekDegrees = 70,
+	DoorPeekSeconds = 0.2,
+	-- Client feel only: while hidden the HUD is put away and the screen darkens toward the edges.
+	DarkFadeSeconds = 0.4,
+	DarkBrightness = -0.06,
+	DarkContrast = 0.1,
+	DarkSaturation = -0.3,
+	DarkTint = Color3.fromRGB(215, 220, 235),
+	VignetteDepth = 0.22,
+	VignetteTransparency = 0.2,
+}
+
+-- Joe checking a hiding spot during a search, and the hold-your-breath minigame for whoever is
+-- inside. Holding pushes the breath marker up, letting go lets it sink; the calm zone drifts on
+-- its own. Time spent outside the zone adds up, and past ExposureSeconds he hears you.
+JoeConfig.Breath = {
+	CheckSeconds = 4.5,
+	ReadySeconds = 0.8,
+	ZoneSize = 0.3,
+	RiseSpeed = 0.85,
+	FallSpeed = 0.7,
+	ExposureSeconds = 0.9,
+	-- The zone's drift: two sine waves, as a share of the bar's height and radians per second.
+	DriftSlow = { amplitude = 0.26, speed = 1.1 },
+	DriftFast = { amplitude = 0.1, speed = 2.9 },
+	-- Joe stands this far out from a spot's ExitPoint while he checks it.
+	StandOffStuds = 3.5,
+	-- When Joe is sent to a spot from further than BringBeyondStuds (or has no path), he is placed
+	-- at the approach point, this far out from the spot, and walks the last stretch to it.
+	ApproachStuds = 12,
+	BringBeyondStuds = 70,
+	-- Most inputs a client may send per second during a check.
+	MaxInputsPerSecond = 30,
 }
 
 JoeConfig.Interaction = {
