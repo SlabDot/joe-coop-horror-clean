@@ -3,10 +3,17 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
+require(ReplicatedStorage.Shared.PacketSync)
+local Packet = require(ReplicatedStorage.Packages.Packet)
+local RoundView = require(ReplicatedStorage.Shared.Util.RoundView)
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 local UIAnim = require(script.Parent:WaitForChild("UIAnim"))
 
 local Sfx = require(ReplicatedStorage.Shared.Util.Sfx)
+
+local RoundState = Packet("RoundState")
+
+local MATCH_ONLY_PANELS = { "Crafting", "Inventory" }
 
 local player = Players.LocalPlayer
 
@@ -190,6 +197,26 @@ function HUDController:Start()
 		-- A wrapper can arrive after this Start.
 		left.ChildAdded:Connect(wireOpener)
 	end
+
+	local function setInMatch(inMatch: boolean)
+		if left and left:IsA("GuiObject") then
+			left.Visible = inMatch
+		end
+		if inMatch then
+			return
+		end
+		for _, name in MATCH_ONLY_PANELS do
+			if isVisible(panels[name]) then
+				hidePanel(panels[name])
+			end
+		end
+	end
+	setInMatch(false)
+	RoundState.OnClientEvent:Connect(function(data: any)
+		if type(data) == "table" then
+			setInMatch(RoundView.InMatch(data, player.UserId))
+		end
+	end)
 
 	for name, frame in pairs(panels) do
 		-- The two kits name the X differently.

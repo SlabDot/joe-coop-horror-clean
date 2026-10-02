@@ -66,10 +66,7 @@
         "Areas": {
           "$className": "Folder",
           "Forest": {
-            "$className": "Folder",
-            "Model": {
-              "$className": "Model"
-            }
+            "$className": "Folder"
           }
         }
       }
