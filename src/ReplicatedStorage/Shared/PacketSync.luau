@@ -142,5 +142,6 @@ Packet("BreathCheck", Packet.Any) -- server -> one client { seed, seconds } Joe 
 Packet("BreathInput", Packet.Any) -- client -> server { holding } breath held or let go during a check
 Packet("BreathResult", Packet.Any) -- server -> one client { heard, cancelled } how the check ended
 Packet("PlayIntro", Packet.Any) -- server -> one client {} first round: play the engine-stolen intro
+Packet("SetQueueSettings", Packet.Any) -- client -> server { maxPlayers?, friendsOnly? } host of a stage pad box
 
 return {}

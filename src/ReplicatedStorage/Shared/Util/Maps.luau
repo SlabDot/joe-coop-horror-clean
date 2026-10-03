@@ -51,6 +51,10 @@ function Maps.Lobby(): Instance?
 	return resolve("Lobby")
 end
 
+function Maps.LobbyInteractible(): Instance?
+	return resolve("Lobby/Props/Interactible")
+end
+
 function Maps.House(): Instance?
 	return resolve("House")
 end
