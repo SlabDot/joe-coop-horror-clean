@@ -34,6 +34,17 @@ local R6_LEG_HEIGHT = 2
 local KEEP_SHOWN = { HUD = "Notifications" }
 local MAIN_NAME = "Main"
 local HIDDEN_CORE_GUIS = { Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.Backpack, Enum.CoreGuiType.EmotesMenu }
+local OUTFIT_CLASSES = {
+	Accessory = true,
+	Shirt = true,
+	Pants = true,
+	ShirtGraphic = true,
+	BodyColors = true,
+	CharacterMesh = true,
+}
+local PREVIEW_REFRESH_DELAY = 0.5
+local STAGE_RETRY_GAP = 2
+local STAGE_RETRIES = 30
 
 local ClassesController = {}
 
@@ -46,6 +57,8 @@ local list: Instance? = nil
 local template: Frame? = nil
 local actionConnection: RBXScriptConnection? = nil
 local stage: any = nil
+local preview: Model? = nil
+local previewQueued = false
 
 local function classes(): { { [string]: any } }
 	local rows = {}
@@ -252,7 +265,9 @@ local function makePreview(character: Model, floor: CFrame): Model?
 			part.CanCollide = false
 			part.CanQuery = false
 			part.CanTouch = false
-		elseif part:IsA("ForceField") or part:IsA("Sound") then
+			-- The real body may be hidden by the stage view right now; the copy must not inherit that.
+			part.LocalTransparencyModifier = 0
+		elseif part:IsA("ForceField") or part:IsA("Sound") or part:IsA("Tool") then
 			part:Destroy()
 		end
 	end
@@ -269,6 +284,54 @@ local function makePreview(character: Model, floor: CFrame): Model?
 		end
 	end
 	return preview
+end
+
+local function rebuildPreview()
+	if preview then
+		preview:Destroy()
+		preview = nil
+	end
+	local spot = stageSpots()
+	local character = player.Character
+	if spot and character then
+		preview = makePreview(character, spot.CFrame)
+	end
+end
+
+local function queueRebuild()
+	if previewQueued then
+		return
+	end
+	previewQueued = true
+	task.delay(PREVIEW_REFRESH_DELAY, function()
+		previewQueued = false
+		rebuildPreview()
+	end)
+end
+
+local function watchCharacter(character: Model)
+	local function onOutfitChanged(child: Instance)
+		if OUTFIT_CLASSES[child.ClassName] then
+			queueRebuild()
+		end
+	end
+	character.ChildAdded:Connect(onOutfitChanged)
+	character.ChildRemoved:Connect(onOutfitChanged)
+	if not player:HasAppearanceLoaded() then
+		player.CharacterAppearanceLoaded:Wait()
+	end
+	queueRebuild()
+end
+
+-- Under streaming the stage may arrive after the character does.
+local function waitForStage()
+	for _ = 1, STAGE_RETRIES do
+		if preview then
+			return
+		end
+		rebuildPreview()
+		task.wait(STAGE_RETRY_GAP)
+	end
 end
 
 local function hideOwnCharacter(janitor: any)
@@ -386,10 +449,8 @@ local function enterStage()
 		end
 	end, true)
 
-	local character = player.Character
-	local preview = character and makePreview(character, spot.CFrame)
-	if preview then
-		janitor:Add(preview, "Destroy")
+	if not preview then
+		rebuildPreview()
 	end
 	hideOwnCharacter(janitor)
 	hideHud(janitor)
@@ -424,6 +485,12 @@ function ClassesController:Start()
 
 	ClassSnapshot.OnClientEvent:Connect(onSnapshot)
 	task.spawn(bindCoins)
+
+	player.CharacterAdded:Connect(watchCharacter)
+	if player.Character then
+		task.spawn(watchCharacter, player.Character)
+	end
+	task.spawn(waitForStage)
 end
 
 return ClassesController

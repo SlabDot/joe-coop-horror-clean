@@ -28,6 +28,9 @@ local NIGHT = {
 	OutdoorAmbient = Color3.fromRGB(35, 35, 60),
 }
 local RESTORE_TWEEN = TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+-- The player has just been teleported from the lobby, so the house area may still be streaming in.
+local TRUCK_WAIT_SECONDS = 3
+local TRUCK_POLL_SECONDS = 0.2
 
 local player = Players.LocalPlayer
 
@@ -41,6 +44,16 @@ local function truckModel(): Model?
 	local vehicles = camp and camp:FindFirstChild("Vehicles")
 	local truck = vehicles and vehicles:FindFirstChild("Broken Truck")
 	return if truck and truck:IsA("Model") then truck else nil
+end
+
+local function waitForTruck(): Model?
+	local deadline = os.clock() + TRUCK_WAIT_SECONDS
+	local truck = truckModel()
+	while not truck and os.clock() < deadline do
+		task.wait(TRUCK_POLL_SECONDS)
+		truck = truckModel()
+	end
+	return truck
 end
 
 local function frontDoor(): Instance?
@@ -190,7 +203,7 @@ local function easeOut(alpha: number): number
 end
 
 local function play(janitor: any)
-	local truck = truckModel()
+	local truck = waitForTruck()
 	if not truck then
 		warn("[IntroController] World.SpawnCamp.Vehicles['Broken Truck'] not found; skipping intro")
 		return
