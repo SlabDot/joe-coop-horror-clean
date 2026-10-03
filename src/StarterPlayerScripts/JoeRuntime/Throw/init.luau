@@ -43,9 +43,10 @@ local throwOffsetValue = Instance.new("CFrameValue")
 throwOffsetValue.Value = CFrame.new()
 local throwToken = 0
 local throwState = "idle"
-local windupCFrame = CFrame.new(-0.1, 2, 0.12) * CFrame.Angles(math.rad(30), math.rad(20), math.rad(5))
-local throwCFrame = CFrame.new(-5, -2, -1.20) * CFrame.Angles(math.rad(-85.5), math.rad(52.5), math.rad(-6.0))
-local chargeCFrame = CFrame.new(-0.3, 3, 0.12) * CFrame.Angles(math.rad(50), math.rad(0), math.rad(5))
+-- Offsets of the first-person arm about its shoulder, in camera space.
+local windupCFrame = CFrame.new(0.35, 0.3, 0.15) * CFrame.Angles(math.rad(32), math.rad(-14), math.rad(-8))
+local throwCFrame = CFrame.new(-0.6, 0.15, -0.5) * CFrame.Angles(math.rad(-4), math.rad(34), math.rad(10))
+local chargeCFrame = CFrame.new(0.45, 0.4, 0.25) * CFrame.Angles(math.rad(40), math.rad(-18), math.rad(-8))
 local ThrowPhysics = require(ReplicatedStorage.SharedModules:WaitForChild("ThrowPhysics"))
 
 local landingIndicator = Instance.new("Part")

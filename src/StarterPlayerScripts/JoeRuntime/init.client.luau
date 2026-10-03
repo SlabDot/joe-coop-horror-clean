@@ -16,6 +16,7 @@ local InteractionControls = require(script:WaitForChild("InteractionControls"))
 local JoeClient = require(script:WaitForChild("JoeClient"))
 local ThrowModule = require(script:WaitForChild("Throw"))
 local ItemGrip = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Util"):WaitForChild("ItemGrip"))
+local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 
 -- <- Constants -> --
 
@@ -37,16 +38,29 @@ local CURSOR_TWEEN_INFO = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.Easing
 -- The drawn cursor replaces the system one, so turning it off has to hand the real mouse icon back.
 local CUSTOM_CURSOR = false
 
-local VIEWMODEL_OFFSET = Vector3.new(2.12, -2.56, -2.52)
-local VIEWMODEL_ROTATION = Vector3.new(122.4, 87.84, -15.84)
+-- Camera space: where the hand rests, and the direction from the hand back to the shoulder.
+local VIEWMODEL_HAND = Vector3.new(1.35, -1.3, -3.2)
+local VIEWMODEL_REACH = Vector3.new(0.28, -0.32, 0.9)
+local VIEWMODEL_ROLL = -30
 local VIEWMODEL_REFERENCE_ASPECT = 16 / 9
+local VIEWMODEL_MIN_ASPECT_SCALE = 0.8
+local VIEWMODEL_MAX_ASPECT_SCALE = 1.3
+local VIEWMODEL_SWAY_GAIN = 0.02
+local VIEWMODEL_SWAY_MAX = math.rad(6)
+local VIEWMODEL_SWAY_SMOOTHING = 10
+local VIEWMODEL_BREATH_Y = 0.03
+local VIEWMODEL_BREATH_SPEED = 1.6
+local VIEWMODEL_SPRINT_DROP = 0.35
+local VIEWMODEL_SPRINT_PITCH = math.rad(-12)
+local VIEWMODEL_SPRINT_SMOOTHING = 8
+local VIEWMODEL_SPRINT_SPEED = (GameConfig.Movement.PlayerWalkSpeed + GameConfig.Movement.PlayerSprintSpeed) / 2
 local VIEWMODEL_BOB_X = 0.08
 local VIEWMODEL_BOB_Y = 0.05
 local VIEWMODEL_BOB_SPEED = 4
 local VIEWMODEL_BOB_SMOOTHING = 9
 local VIEWMODEL_FALL_SMOOTHING = 6
 local VIEWMODEL_FALL_OFFSET_SCALE = 0.012
-local VIEWMODEL_FALL_TILT_SCALE = 0.3
+local VIEWMODEL_FALL_TILT_SCALE = 0.15
 local VIEWMODEL_MAX_FALL_VELOCITY = 60
 
 -- <- Variables -> --
@@ -345,6 +359,14 @@ local function onToolUnequipped(tool)
 	destroyToolViewmodel()
 end
 
+local function armRestRotation()
+	local up = VIEWMODEL_REACH.Unit
+	local forward = Vector3.new(0, 0, -1)
+	local look = (forward - up * forward:Dot(up)).Unit
+	return CFrame.fromMatrix(Vector3.zero, up:Cross(-look), up, -look)
+		* CFrame.Angles(0, math.rad(VIEWMODEL_ROLL), 0)
+end
+
 local function getHumanoidDescription(character)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	if humanoid then
@@ -409,6 +431,13 @@ local function setupViewmodel(character, generation)
 		return
 	end
 
+	local rightArm = viewmodel:FindFirstChild("Right Arm")
+	local shoulder = torso and torso:FindFirstChild("Right Shoulder")
+	if not rightArm or not shoulder or not shoulder:IsA("Motor6D") then
+		viewmodel:Destroy()
+		return
+	end
+
 	torso.Anchored = true
 	torso.Transparency = 1
 
@@ -434,6 +463,16 @@ local function setupViewmodel(character, generation)
 	local bobIntensity = 0
 	local fallOffsetY = 0
 	local fallTilt = 0
+	local swayPitch = 0
+	local swayYaw = 0
+	local sprintBlend = 0
+	local breathTime = 0
+	local lastCameraCFrame = nil
+
+	local armLength = rightArm.Size.Y
+	local restRotation = armRestRotation()
+	local restShoulder = VIEWMODEL_HAND + VIEWMODEL_REACH.Unit * armLength
+	local shoulderToTorso = shoulder.C1 * shoulder.C0:Inverse()
 
 	viewmodelConnection = RunService.RenderStepped:Connect(function(deltaTime)
 		if
@@ -477,24 +516,47 @@ local function setupViewmodel(character, generation)
 		fallOffsetY += (targetFallOffsetY - fallOffsetY) * fallAlpha
 		fallTilt += (targetFallTilt - fallTilt) * fallAlpha
 
+		local cameraCFrame = camera.CFrame
+		local targetSwayPitch, targetSwayYaw = 0, 0
+		if lastCameraCFrame and deltaTime > 0 then
+			local turnPitch, turnYaw = lastCameraCFrame:ToObjectSpace(cameraCFrame):ToEulerAnglesYXZ()
+			targetSwayPitch =
+				math.clamp(-turnPitch / deltaTime * VIEWMODEL_SWAY_GAIN, -VIEWMODEL_SWAY_MAX, VIEWMODEL_SWAY_MAX)
+			targetSwayYaw =
+				math.clamp(-turnYaw / deltaTime * VIEWMODEL_SWAY_GAIN, -VIEWMODEL_SWAY_MAX, VIEWMODEL_SWAY_MAX)
+		end
+		lastCameraCFrame = cameraCFrame
+		local swayAlpha = smoothingAlpha(VIEWMODEL_SWAY_SMOOTHING, deltaTime)
+		swayPitch += (targetSwayPitch - swayPitch) * swayAlpha
+		swayYaw += (targetSwayYaw - swayYaw) * swayAlpha
+
+		local sprinting = moveAlpha > 0 and horizontalSpeed > VIEWMODEL_SPRINT_SPEED
+		sprintBlend += ((sprinting and 1 or 0) - sprintBlend) * smoothingAlpha(VIEWMODEL_SPRINT_SMOOTHING, deltaTime)
+		breathTime += deltaTime * VIEWMODEL_BREATH_SPEED
+		local breathY = math.sin(breathTime) * VIEWMODEL_BREATH_Y * (1 - bobIntensity)
+
 		local viewportSize = camera.ViewportSize
 		local aspect = viewportSize.Y > 0 and viewportSize.X / viewportSize.Y
 			or VIEWMODEL_REFERENCE_ASPECT
-		local aspectScale = aspect / VIEWMODEL_REFERENCE_ASPECT
-		local scaledOffset = Vector3.new(
-			(VIEWMODEL_OFFSET.X + bobX) * aspectScale,
-			VIEWMODEL_OFFSET.Y + bobY + fallOffsetY,
-			VIEWMODEL_OFFSET.Z
+		local aspectScale = math.clamp(
+			aspect / VIEWMODEL_REFERENCE_ASPECT,
+			VIEWMODEL_MIN_ASPECT_SCALE,
+			VIEWMODEL_MAX_ASPECT_SCALE
+		)
+		local shoulderAt = Vector3.new(
+			restShoulder.X * aspectScale + bobX,
+			restShoulder.Y + bobY + fallOffsetY + breathY - VIEWMODEL_SPRINT_DROP * sprintBlend,
+			restShoulder.Z
 		)
 
-		torso.CFrame = camera.CFrame
-			* CFrame.new(scaledOffset)
+		-- Everything pivots at the shoulder, so sway and the throw swing the arm instead of sliding it.
+		local armCFrame = cameraCFrame
+			* CFrame.new(shoulderAt)
+			* CFrame.Angles(swayPitch + math.rad(fallTilt) + VIEWMODEL_SPRINT_PITCH * sprintBlend, swayYaw, 0)
 			* throwOffsetValue.Value
-			* CFrame.Angles(
-				math.rad(VIEWMODEL_ROTATION.X + fallTilt),
-				math.rad(VIEWMODEL_ROTATION.Y),
-				math.rad(VIEWMODEL_ROTATION.Z)
-			)
+			* restRotation
+			* CFrame.new(0, -armLength / 2, 0)
+		torso.CFrame = armCFrame * shoulderToTorso
 	end)
 
 	if equippedTool and equippedTool.Parent == character then
