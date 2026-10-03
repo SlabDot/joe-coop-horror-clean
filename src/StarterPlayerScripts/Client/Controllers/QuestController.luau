@@ -284,8 +284,8 @@ function QuestController:Start()
 		end
 	end)
 	local main = HudKit.Main()
-	local left = main and main:FindFirstChild("Left")
-	makeNotice(left and left:FindFirstChild(PANEL_NAME))
+	local lobby = main and main:FindFirstChild("Lobby")
+	makeNotice(lobby and lobby:FindFirstChild(PANEL_NAME))
 	render()
 
 	QuestSnapshot.OnClientEvent:Connect(onSnapshot)

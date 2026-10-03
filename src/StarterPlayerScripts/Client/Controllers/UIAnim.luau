@@ -68,6 +68,7 @@ UIAnim.Stamp = Emphasis.Stamp
 UIAnim.Hold = Emphasis.Hold
 
 -- The backdrop is ref-counted on this set: blur and dim are up exactly while it is non-empty.
+-- The value is whether that panel wants the backdrop.
 local openFrames: { [GuiObject]: boolean } = {}
 local states: { [GuiObject]: State } = {}
 local shakeTokens: { [GuiObject]: number } = {}
@@ -76,6 +77,15 @@ local anyPanelOpen = false
 
 local function anyOpen(): boolean
 	return next(openFrames) ~= nil
+end
+
+local function anyBackdropOpen(): boolean
+	for _, wantsBackdrop in openFrames do
+		if wantsBackdrop then
+			return true
+		end
+	end
+	return false
 end
 
 local function notifyPanelState()
@@ -106,13 +116,13 @@ local function stateFor(frame: GuiObject): State
 	-- hides, so it never trips this.
 	frame:GetPropertyChangedSignal("Visible"):Connect(function()
 		if frame.Visible then return end
-		if not openFrames[frame] then return end
+		if openFrames[frame] == nil then return end
 		openFrames[frame] = nil
 		st.token += 1
 		frame:SetAttribute("UIAnimClosing", nil)
 		st.scale.Scale = st.base
 		frame.Position = st.home
-		if not anyOpen() then
+		if not anyBackdropOpen() then
 			Backdrop.Set(false)
 		end
 		notifyPanelState()
@@ -138,7 +148,7 @@ local function restAt(frame: GuiObject, st: State)
 end
 
 function UIAnim.SuspendBackdrop(): () -> ()
-	return Backdrop.Suspend(anyOpen)
+	return Backdrop.Suspend(anyBackdropOpen)
 end
 
 function UIAnim.BaseScale(obj: GuiObject?): number
@@ -204,10 +214,9 @@ function UIAnim.Open(frame: GuiObject?, opts: OpenOptions?)
 	local st = stateFor(frame)
 	st.token += 1
 
-	openFrames[frame] = true
-	frame:SetAttribute("UIAnimClosing", nil)
-
 	local o: OpenOptions = opts or {}
+	openFrames[frame] = o.backdrop ~= false
+	frame:SetAttribute("UIAnimClosing", nil)
 
 	if Motion.IsReduced() then
 		restAt(frame, st)
@@ -240,7 +249,7 @@ function UIAnim.Open(frame: GuiObject?, opts: OpenOptions?)
 		-- replacements.
 		local myToken = st.token
 		task.defer(function()
-			if st.token ~= myToken or not openFrames[frame] then return end
+			if st.token ~= myToken or openFrames[frame] == nil then return end
 			Stagger.Run(Stagger.TargetOf(frame))
 		end)
 	end
@@ -275,7 +284,7 @@ function UIAnim.Close(frame: GuiObject?, onDone: (() -> ())?)
 		frame.Visible = false
 		frame:SetAttribute("UIAnimClosing", nil)
 		restAt(frame, st)
-		if not anyOpen() then
+		if not anyBackdropOpen() then
 			Backdrop.Set(false)
 		end
 		notifyPanelState()
@@ -303,7 +312,7 @@ function UIAnim.Close(frame: GuiObject?, onDone: (() -> ())?)
 
 	-- Callers swapping panels Open the new one before Closing the old, so the blur
 	-- never flickers between the two.
-	if not anyOpen() then
+	if not anyBackdropOpen() then
 		Backdrop.Set(false)
 	end
 
@@ -320,7 +329,7 @@ function UIAnim.Snap(frame: GuiObject?)
 	Stagger.Settle(Stagger.TargetOf(frame))
 	frame.Visible = false
 	restAt(frame, st)
-	if not anyOpen() and Backdrop.IsOn() then
+	if not anyBackdropOpen() and Backdrop.IsOn() then
 		Backdrop.Set(false)
 	end
 	notifyPanelState()

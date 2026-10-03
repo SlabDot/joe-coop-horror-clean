@@ -2,7 +2,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local RoundView = require(ReplicatedStorage.Shared.Util.RoundView)
@@ -14,6 +13,7 @@ local Sfx = require(ReplicatedStorage.Shared.Util.Sfx)
 local RoundState = Packet("RoundState")
 
 local MATCH_ONLY_PANELS = { "Crafting", "Inventory" }
+local LOBBY_ONLY_PANELS = { "Shop", "Classes" }
 
 local player = Players.LocalPlayer
 
@@ -68,6 +68,8 @@ function HUDController:Start()
 		"Inventory",
 		"Crafting",
 		"Quests",
+		"Shop",
+		"Classes",
 	}
 
 	local panels: { [string]: GuiObject } = {}
@@ -95,16 +97,11 @@ function HUDController:Start()
 		local anyClosed = false
 		local opened = false
 
-		local progression = Loader.ProgressionMenuController
-		if progression then
-			progression:Close()
-		end
-
 		-- Open the incoming panel BEFORE closing the outgoing one. UIAnim drops the
 		-- blur/dim the moment nothing is open, so closing first would fade the
 		-- backdrop out and straight back in on every panel-to-panel switch.
 		if target and target:IsA("GuiObject") and not isVisible(target) then
-			UIAnim.Open(target)
+			UIAnim.Open(target, { backdrop = target:GetAttribute("NoBackdrop") ~= true })
 			opened = true
 		end
 
@@ -174,10 +171,11 @@ function HUDController:Start()
 		end
 	end
 
-	-- The in-match kit opens panels from its own button strip: a wrapper in Main.Left named
+	-- Panels open from a button strip: a wrapper in Main.Left (in a match) or Main.Lobby named
 	-- after the panel. A panel added to PANEL_NAMES gets its button wired here.
 	local main = playerGui:FindFirstChild("Main")
 	local left = main and main:FindFirstChild("Left")
+	local lobby = main and main:FindFirstChild("Lobby")
 
 	local function wireOpener(opener: Instance)
 		if not panels[opener.Name] or opener:GetAttribute("OpenerWired") then
@@ -190,22 +188,39 @@ function HUDController:Start()
 		end)
 	end
 
-	if left then
-		for _, child in ipairs(left:GetChildren()) do
+	for _, strip: Instance? in { left, lobby } do
+		if not strip then
+			continue
+		end
+		for _, child in ipairs(strip:GetChildren()) do
 			wireOpener(child)
 		end
 		-- A wrapper can arrive after this Start.
-		left.ChildAdded:Connect(wireOpener)
+		strip.ChildAdded:Connect(wireOpener)
+	end
+
+	local inMatchNow = false
+	local railsHidden = false
+
+	local function showRails()
+		if left and left:IsA("GuiObject") then
+			left.Visible = inMatchNow and not railsHidden
+		end
+		if lobby and lobby:IsA("GuiObject") then
+			lobby.Visible = not inMatchNow and not railsHidden
+		end
+	end
+
+	-- For full-screen views (the Classes stage) that want the button strips out of the shot.
+	HUDController.SetRailsHidden = function(_, hidden: boolean)
+		railsHidden = hidden
+		showRails()
 	end
 
 	local function setInMatch(inMatch: boolean)
-		if left and left:IsA("GuiObject") then
-			left.Visible = inMatch
-		end
-		if inMatch then
-			return
-		end
-		for _, name in MATCH_ONLY_PANELS do
+		inMatchNow = inMatch
+		showRails()
+		for _, name in if inMatch then LOBBY_ONLY_PANELS else MATCH_ONLY_PANELS do
 			if isVisible(panels[name]) then
 				hidePanel(panels[name])
 			end
