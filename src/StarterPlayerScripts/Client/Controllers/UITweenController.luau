@@ -26,8 +26,8 @@ local SHOP_FRAMES = {
 local ICON_RAILS = { "LeftButtons", "TopButtons", "ButtonDoubles" }
 
 -- Keep "Settings" in step with HUDController's PANEL_NAMES; the rest are non-panel
--- ScreenGuis the player clicks ("Main" is the in-match kit).
-local HOOKED_GUIS = { "Settings", "Main", "TutorialGui", "AdminPanel" }
+-- ScreenGuis the player clicks ("Main" is the in-match kit, "Lobby" the lobby one).
+local HOOKED_GUIS = { "Settings", "Main", "Lobby", "TutorialGui", "AdminPanel" }
 
 local UITweenController = {}
 

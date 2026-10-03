@@ -13,7 +13,7 @@ local Sfx = require(ReplicatedStorage.Shared.Util.Sfx)
 local RoundState = Packet("RoundState")
 
 local MATCH_ONLY_PANELS = { "Crafting", "Inventory" }
-local LOBBY_ONLY_PANELS = { "Shop", "Classes" }
+local LOBBY_ONLY_PANELS = { "Shop", "Classes", "Quests" }
 
 local player = Players.LocalPlayer
 
@@ -171,11 +171,12 @@ function HUDController:Start()
 		end
 	end
 
-	-- Panels open from a button strip: a wrapper in Main.Left (in a match) or Main.Lobby named
+	-- Panels open from a button strip: a wrapper in Main.Left (in a match) or Lobby.Buttons named
 	-- after the panel. A panel added to PANEL_NAMES gets its button wired here.
 	local main = playerGui:FindFirstChild("Main")
 	local left = main and main:FindFirstChild("Left")
-	local lobby = main and main:FindFirstChild("Lobby")
+	local lobbyGui = playerGui:FindFirstChild("Lobby")
+	local lobby = lobbyGui and lobbyGui:FindFirstChild("Buttons")
 
 	local function wireOpener(opener: Instance)
 		if not panels[opener.Name] or opener:GetAttribute("OpenerWired") then
@@ -218,8 +219,13 @@ function HUDController:Start()
 	end
 
 	local function setInMatch(inMatch: boolean)
+		local changed = inMatch ~= inMatchNow
 		inMatchNow = inMatch
 		showRails()
+		-- Only on a real change: LoadingHandler owns Enabled until the loading screen is gone.
+		if changed and lobbyGui and lobbyGui:IsA("ScreenGui") then
+			lobbyGui.Enabled = not inMatch
+		end
 		for _, name in if inMatch then LOBBY_ONLY_PANELS else MATCH_ONLY_PANELS do
 			if isVisible(panels[name]) then
 				hidePanel(panels[name])

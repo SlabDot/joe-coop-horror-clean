@@ -7,11 +7,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UIKit = require(ReplicatedStorage.Shared.Util.UIKit)
 
 local MAIN_NAME = "Main"
+local LOBBY_NAME = "Lobby"
 local RESOLVE_TIMEOUT = 30
 
 local HudKit = {}
 
 local cachedMain: Instance? = nil
+local cachedLobby: Instance? = nil
 
 function HudKit.PlayerGui(): Instance?
 	local player = Players.LocalPlayer
@@ -30,9 +32,23 @@ function HudKit.Main(): Instance?
 	return cachedMain
 end
 
+function HudKit.Lobby(): Instance?
+	if cachedLobby and cachedLobby.Parent then
+		return cachedLobby
+	end
+	local playerGui = HudKit.PlayerGui()
+	cachedLobby = playerGui and playerGui:WaitForChild(LOBBY_NAME, RESOLVE_TIMEOUT)
+	return cachedLobby
+end
+
+-- Match panels live in Main, lobby panels in Lobby.
 function HudKit.Panel(name: string): Frame?
 	local main = HudKit.Main()
 	local frame = main and main:FindFirstChild(name)
+	if not frame then
+		local lobby = HudKit.Lobby()
+		frame = lobby and lobby:FindFirstChild(name)
+	end
 	return if frame and frame:IsA("Frame") then frame else nil
 end
 

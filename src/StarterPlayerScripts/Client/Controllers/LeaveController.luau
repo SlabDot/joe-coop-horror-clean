@@ -30,7 +30,7 @@ function LeaveController:Init() end
 function LeaveController:Start()
 	local leave = HudKit.Panel("Leave")
 	if not leave then
-		log:Warn("Main.Leave not found; controller idle")
+		log:Warn("Lobby.Leave not found; controller idle")
 		return
 	end
 	leave.Visible = false

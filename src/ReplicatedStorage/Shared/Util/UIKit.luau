@@ -216,12 +216,15 @@ function UIKit.Panel(playerGui: Instance?, name: string, timeout: number?): Pane
 		end
 	end
 
-	-- (3) a plain Frame under the Main ScreenGui (the in-match kit)
-	if not frame then
-		local main = playerGui:FindFirstChild("Main") or (mayWait and playerGui:WaitForChild("Main", 5) or nil)
-		local f = main and main:FindFirstChild(name)
+	-- (3) a plain Frame under the Main (in-match) or Lobby ScreenGui
+	for _, kitName in { "Main", "Lobby" } do
+		if frame then
+			break
+		end
+		local kit = playerGui:FindFirstChild(kitName) or (mayWait and playerGui:WaitForChild(kitName, 5) or nil)
+		local f = kit and kit:FindFirstChild(name)
 		if f and f:IsA("GuiObject") then
-			gui, frame = main, f
+			gui, frame = kit, f
 		end
 	end
 

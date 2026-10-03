@@ -267,7 +267,7 @@ function QuestController:Init() end
 function QuestController:Start()
 	panel = HudKit.Panel(PANEL_NAME)
 	if not panel then
-		warn("[QuestController] Main.Quests not found")
+		warn("[QuestController] Lobby.Quests not found")
 		return
 	end
 	list = panel:FindFirstChild("ScrollingFrame")
@@ -283,9 +283,9 @@ function QuestController:Start()
 			RequestQuestData:Fire({})
 		end
 	end)
-	local main = HudKit.Main()
-	local lobby = main and main:FindFirstChild("Lobby")
-	makeNotice(lobby and lobby:FindFirstChild(PANEL_NAME))
+	local lobby = HudKit.Lobby()
+	local buttons = lobby and lobby:FindFirstChild("Buttons")
+	makeNotice(buttons and buttons:FindFirstChild(PANEL_NAME))
 	render()
 
 	QuestSnapshot.OnClientEvent:Connect(onSnapshot)

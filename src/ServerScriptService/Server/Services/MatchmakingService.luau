@@ -42,6 +42,8 @@ type Queue = {
 	host: Player?,
 	maxPlayers: number,
 	friendsOnly: boolean,
+	-- The host pressed Start: go with whoever is in, without waiting for the fill timers.
+	startNow: boolean?,
 }
 
 local MatchmakingService = {}
@@ -64,6 +66,7 @@ local function resetSettings(queue: Queue)
 	queue.host = nil
 	queue.maxPlayers = RoundConfig.Party.MaxPlayers
 	queue.friendsOnly = false
+	queue.startNow = nil
 end
 
 -- IsFriendsWith is a web call, so each pair is asked once per server.
@@ -227,6 +230,8 @@ local function isReady(queue: Queue): boolean
 	local size = #queue.players
 	if size == 0 then
 		return false
+	elseif queue.startNow and (size >= RoundConfig.Party.MinPlayers or RoundConfig.Party.AllowSolo) then
+		return true
 	elseif size >= queue.maxPlayers then
 		return true
 	elseif size >= RoundConfig.Party.MinPlayers then
@@ -420,6 +425,9 @@ function MatchmakingService:_applySettings(player: Player, data: any)
 	end
 	if type(data.friendsOnly) == "boolean" then
 		queue.friendsOnly = data.friendsOnly
+	end
+	if data.start == true then
+		queue.startNow = true
 	end
 	broadcast()
 end

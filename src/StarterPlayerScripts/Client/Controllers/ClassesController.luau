@@ -30,9 +30,12 @@ local IDLE_TRANSPARENCY = 0.55
 local STAND_NAME = "Classes"
 local HIDE_STEP = "ClassStageHideSelf"
 local R6_LEG_HEIGHT = 2
--- HUD keeps its purchase/equip feedback; Main holds this panel, and its rails are HUDController's.
-local KEEP_SHOWN = { HUD = "Notifications" }
-local MAIN_NAME = "Main"
+-- Children left alone: purchase/equip feedback, this panel, and the button rails (HUDController's).
+local KEEP_SHOWN = {
+	HUD = { Notifications = true },
+	Lobby = { [PANEL_NAME] = true, Buttons = true },
+	Main = { Left = true },
+}
 local HIDDEN_CORE_GUIS = { Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.Backpack, Enum.CoreGuiType.EmotesMenu }
 local OUTFIT_CLASSES = {
 	Accessory = true,
@@ -360,7 +363,7 @@ local function hideHud(janitor: any)
 	local playerGui = player:FindFirstChildOfClass("PlayerGui")
 	if playerGui then
 		for _, gui in playerGui:GetChildren() do
-			if not gui:IsA("ScreenGui") or not gui.Enabled or gui.Name == MAIN_NAME then
+			if not gui:IsA("ScreenGui") or not gui.Enabled then
 				continue
 			end
 			local keep = KEEP_SHOWN[gui.Name]
@@ -372,7 +375,7 @@ local function hideHud(janitor: any)
 				continue
 			end
 			for _, child in gui:GetChildren() do
-				if child:IsA("GuiObject") and child.Visible and child.Name ~= keep then
+				if child:IsA("GuiObject") and child.Visible and not keep[child.Name] then
 					child.Visible = false
 					janitor:Add(function()
 						child.Visible = true
