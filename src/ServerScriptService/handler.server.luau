@@ -121,7 +121,13 @@ mainRemote.OnServerEvent:Connect(function(player, action, arg1, arg2, arg3)
 		end
 		local thrownPart = General.ThrowTool(player, arg1, arg2, arg3)
 		if thrownPart then
-			Awareness.TrackImpact(player, thrownPart, JoeConfig.ThrowNoiseStrength)
+			local ClassService = Loader.ClassService
+			Awareness.TrackImpact(
+				player,
+				thrownPart,
+				JoeConfig.ThrowNoiseStrength * ClassService:Perk(player, "ThrowNoiseMul"),
+				ClassService:Perk(player, "DistractLingerMul")
+			)
 		end
 	end
 end)

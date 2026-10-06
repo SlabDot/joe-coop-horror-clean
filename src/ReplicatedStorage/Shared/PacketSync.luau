@@ -143,5 +143,6 @@ Packet("BreathInput", Packet.Any) -- client -> server { holding } breath held or
 Packet("BreathResult", Packet.Any) -- server -> one client { heard, cancelled } how the check ended
 Packet("PlayIntro", Packet.Any) -- server -> one client {} each round start: play the engine-stolen intro
 Packet("SetQueueSettings", Packet.Any) -- client -> server { maxPlayers?, friendsOnly?, start? } host of a stage pad box
+Packet("UpgradeClass", Packet.Any) -- client -> server { classId } buy the next level of an owned class
 
 return {}

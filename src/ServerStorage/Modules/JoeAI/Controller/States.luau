@@ -230,9 +230,9 @@ function States.HandleInvestigating(self: any, generation: number): string?
 	end
 
 	local elapsed = 0
-	local duration = cue.kind == "visual"
+	local duration = (cue.kind == "visual"
 		and Config.VisionInvestigationDuration
-		or math.clamp(self.profile.SearchDuration, 2, 4)
+		or math.clamp(self.profile.SearchDuration, 2, 4)) * (cue.linger or 1)
 	while elapsed < duration and self:IsActive("investigating", generation) do
 		if self.perception:GetTarget() then
 			return "shocked"

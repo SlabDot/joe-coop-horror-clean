@@ -40,9 +40,21 @@ ShopConfig.Categories = {
 		name = "Classes",
 		order = 1,
 		entries = {
+			{ id = "Scavenger", name = "Scavenger", kind = "Class", slot = "Scavenger", price = 800 },
 			{ id = "Runner", name = "Runner", kind = "Class", slot = "Runner", price = 1200 },
+			{ id = "Cook", name = "Cook", kind = "Class", slot = "Cook", price = 1600 },
 			{ id = "Ghost", name = "Ghost", kind = "Class", slot = "Ghost", price = 2000 },
+			{ id = "Trickster", name = "Trickster", kind = "Class", slot = "Trickster", price = 2400 },
 			{ id = "Tinkerer", name = "Tinkerer", kind = "Class", slot = "Tinkerer", price = 2800 },
+			{ id = "Gambler", name = "Gambler", kind = "Class", slot = "Gambler", price = 3200 },
+			{
+				id = "Brawler",
+				name = "Brawler",
+				kind = "Class",
+				slot = "Brawler",
+				price = 4200,
+				requirement = { stat = "JoeStuns", atLeast = 5, text = "Stun Joe 5 times" },
+			},
 			{
 				id = "Medic",
 				name = "Medic",

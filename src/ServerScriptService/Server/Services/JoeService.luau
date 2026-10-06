@@ -19,6 +19,7 @@ local JoeStunnedPacket = Packet("JoeStunned")
 local REACH_SLACK = GameConfig.Interaction.ReachSlack
 -- Alarms and objective machinery: Joe hears these wherever he is.
 local GLOBAL_NOISE = "Scripted"
+local THROW_NOISE = "Throw"
 local WAKE_TIMEOUT_SECONDS = 2
 
 local JoeService = {}
@@ -194,8 +195,14 @@ function JoeService:Start()
 	GameEvents.NoiseEmitted:Connect(function(player: Player?, kind: string, position: Vector3, loudness: number)
 		-- Only the round's players can draw Joe; the tutorial's noises belong to its own puppet.
 		if player and Loader.RoundService:IsInRound(player) then
-			local strength = noiseStrength(kind, loudness) * Loader.ClassService:Perk(player, "NoiseMul")
-			Awareness.ReportNoise(player, position, strength, kind == GLOBAL_NOISE)
+			local ClassService = Loader.ClassService
+			local strength = noiseStrength(kind, loudness) * ClassService:Perk(player, "NoiseMul")
+			local linger = nil
+			if kind == THROW_NOISE then
+				strength *= ClassService:Perk(player, "ThrowNoiseMul")
+				linger = ClassService:Perk(player, "DistractLingerMul")
+			end
+			Awareness.ReportNoise(player, position, strength, kind == GLOBAL_NOISE, linger)
 		end
 	end)
 
