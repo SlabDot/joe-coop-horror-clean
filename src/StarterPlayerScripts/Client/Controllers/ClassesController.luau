@@ -19,6 +19,7 @@ local ClassSnapshot = Packet("ClassSnapshot")
 local RequestClasses = Packet("RequestClasses")
 local EquipClass = Packet("EquipClass")
 local UnlockClass = Packet("UnlockClass")
+local UpgradeClass = Packet("UpgradeClass")
 
 local PANEL_NAME = "Classes"
 local ROW_NAME = "Class"
@@ -59,6 +60,7 @@ local panel: Frame? = nil
 local list: Instance? = nil
 local template: Frame? = nil
 local actionConnection: RBXScriptConnection? = nil
+local upgradeConnection: RBXScriptConnection? = nil
 local stage: any = nil
 local preview: Model? = nil
 local previewQueued = false
@@ -96,6 +98,42 @@ local function setLabel(parent: Instance?, name: string, text: string, color: Co
 	end
 end
 
+local function perkText(class: { [string]: any }): string
+	local lines = {}
+	if type(class.perks) == "table" then
+		for _, line in class.perks do
+			if type(line) == "string" then
+				table.insert(lines, line)
+			end
+		end
+	end
+	return table.concat(lines, "\n")
+end
+
+local function renderUpgrade(detail: Instance, class: { [string]: any })
+	local button = detail:FindFirstChild("Upgrade")
+	if not button or not button:IsA("GuiObject") then
+		return
+	end
+	if upgradeConnection then
+		upgradeConnection:Disconnect()
+		upgradeConnection = nil
+	end
+	local cost = tonumber(class.upgradeCost)
+	button.Visible = class.owned == true
+	if not cost then
+		HudKit.SetLabel(button, "TextLabel", "Max level")
+		button.BackgroundTransparency = IDLE_TRANSPARENCY
+		return
+	end
+	HudKit.SetLabel(button, "TextLabel", `Upgrade · {Format.Comma(cost)}`)
+	button.BackgroundTransparency = 0
+	local classId = class.id
+	upgradeConnection = HudKit.Button(button, function()
+		UpgradeClass:Fire({ classId = classId })
+	end)
+end
+
 local function renderDetail(class: { [string]: any }?)
 	local detail = panel and panel:FindFirstChild("Detail")
 	if not detail or not detail:IsA("GuiObject") then
@@ -111,7 +149,7 @@ local function renderDetail(class: { [string]: any }?)
 	local levelXp = tonumber(class.levelXp) or 0
 	setLabel(detail, "Title", tostring(class.name))
 	setLabel(detail, "Level", `Level {level}`)
-	setLabel(detail, "Blurb", tostring(class.blurb or ""))
+	setLabel(detail, "Blurb", `{tostring(class.blurb or "")}\n{perkText(class)}`)
 	local bar = detail:FindFirstChild("Bar")
 	HudKit.SetFill(bar and bar:FindFirstChild("Fill"), if nextXp then levelXp / math.max(nextXp, 1) else 1)
 	setLabel(bar, "Progress", if nextXp then `{Format.Comma(levelXp)}/{Format.Comma(nextXp)} XP` else "Max level")
@@ -130,6 +168,7 @@ local function renderDetail(class: { [string]: any }?)
 		requirementText = `{Format.Comma(tonumber(class.price) or 0)} Coins`
 	end
 	setLabel(detail, "Requirement", requirementText)
+	renderUpgrade(detail, class)
 
 	local action = detail:FindFirstChild("Action")
 	if action and action:IsA("GuiObject") then

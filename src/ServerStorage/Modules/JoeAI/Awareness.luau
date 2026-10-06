@@ -16,7 +16,10 @@ local noiseEvent = Instance.new("BindableEvent")
 
 -- // Public Methods
 
-function Awareness.ReportNoise(player: Player, position: Vector3, strength: number, global: boolean?)
+-- Strength above 1 carries past Joe's normal hearing range; a class perk is the only source of it.
+local MAX_STRENGTH = 2
+
+function Awareness.ReportNoise(player: Player, position: Vector3, strength: number, global: boolean?, linger: number?)
 	if strength ~= strength or strength <= 0 or strength == math.huge
 		or not (position.Magnitude < math.huge) then
 		return
@@ -25,14 +28,15 @@ function Awareness.ReportNoise(player: Player, position: Vector3, strength: numb
 	local cue: NoiseCue = {
 		player = player,
 		position = position,
-		strength = math.clamp(strength, 0, 1),
+		strength = math.clamp(strength, 0, MAX_STRENGTH),
 		timestamp = os.clock(),
 		global = global,
+		linger = linger,
 	}
 	noiseEvent:Fire(cue)
 end
 
-function Awareness.TrackImpact(player: Player, part: BasePart, strength: number)
+function Awareness.TrackImpact(player: Player, part: BasePart, strength: number, linger: number?)
 	local finished = false
 	local touchedConnection: RBXScriptConnection? = nil
 	local destroyingConnection: RBXScriptConnection? = nil
@@ -62,7 +66,7 @@ function Awareness.TrackImpact(player: Player, part: BasePart, strength: number)
 			return
 		end
 
-		Awareness.ReportNoise(player, part.Position, strength)
+		Awareness.ReportNoise(player, part.Position, strength, nil, linger)
 		finish()
 	end)
 	destroyingConnection = part.Destroying:Connect(finish)

@@ -282,6 +282,7 @@ function Perception.HearNoise(self: any, cue: NoiseCue): boolean
 		strength = cue.strength,
 		timestamp = cue.timestamp,
 		expiresAt = cue.timestamp + Config.NoiseCueLifetime,
+		linger = cue.linger,
 	}
 	Diagnostics.Record("contactAccepted", {
 		kind = "sound",

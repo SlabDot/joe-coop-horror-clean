@@ -117,6 +117,10 @@ function HungerService:Feed(player: Player, amount: number): number
 		return 0
 	end
 
+	local ClassService = Loader.ClassService
+	if ClassService then
+		amount *= math.max(ClassService:Perk(player, "NutritionMul"), 0)
+	end
 	local settings = config()
 	local before = valueOf(player)
 	local after = math.min(settings.Max, before + amount)

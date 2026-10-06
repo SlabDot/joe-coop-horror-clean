@@ -52,6 +52,8 @@ export type NoiseCue = {
 	timestamp: number,
 	-- Heard at any distance: alarms and other house-wide events.
 	global: boolean?,
+	-- Scales how long Joe lingers at the spot once he gets there.
+	linger: number?,
 }
 
 export type InvestigationCue = {
@@ -62,6 +64,7 @@ export type InvestigationCue = {
 	timestamp: number,
 	expiresAt: number,
 	global: boolean?,
+	linger: number?,
 }
 
 export type RouteNode = {

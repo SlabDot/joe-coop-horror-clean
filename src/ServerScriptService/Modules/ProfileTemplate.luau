@@ -13,9 +13,9 @@ return {
 	-- AdjustValue auto-tracks Total<Key> for top-level keys, so this must exist as a number.
 	TotalCurrency = 0,
 
-	-- { [classId] = true }. Scavenger is the free starting class; ClassService equips it on a fresh profile.
-	OwnedClasses = { Scavenger = true },
-	EquippedClass = "Scavenger",
+	-- { [classId] = true }. Mechanic is the free starting class; ClassService grants it to every profile.
+	OwnedClasses = { Mechanic = true },
+	EquippedClass = "Mechanic",
 	-- Total XP per class; ProgressionKit.Tracks derives the level from the curve, so a curve
 	-- change re-levels everyone without a migration.
 	ClassXp = {},
