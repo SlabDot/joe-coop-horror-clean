@@ -10,6 +10,7 @@ local TargetModifiers = {}
 
 local rangeScale: Scale? = nil
 local signalScale: Scale? = nil
+local exposureScale: Scale? = nil
 
 local function read(scale: Scale?, player: Player): number
 	if not scale then
@@ -28,6 +29,16 @@ end
 
 function TargetModifiers.SetSignalScale(scale: Scale?)
 	signalScale = scale
+end
+
+-- How visible the player's situation makes them (stance, light), kept apart from the class perk
+-- in Signal so the two systems never overwrite each other's hook.
+function TargetModifiers.SetExposure(scale: Scale?)
+	exposureScale = scale
+end
+
+function TargetModifiers.Exposure(player: Player): number
+	return read(exposureScale, player)
 end
 
 function TargetModifiers.Range(player: Player): number

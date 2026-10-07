@@ -56,6 +56,14 @@ JoeConfig.Perception = {
 	HiddenFactor = 0.0,
 	-- A player who moves inside a hiding spot leaks this much; camping is not free.
 	HiddenMovingFactor = 0.2,
+	-- Below this flat speed (studs/s) a player counts as standing still.
+	StillSpeed = 1.5,
+	-- Light level 0..1 where the player stands: a room part's `LightLevel` attribute, raised to 1 inside
+	-- the Radius of a Lit JoeLight and dropped to UnlitLevel when the only lights in reach are off.
+	DefaultLight = 1,
+	UnlitLevel = 0.25,
+	-- Multiplier at light level 0; it rises linearly to 1 at full light.
+	DarkFactor = 0.3,
 }
 
 JoeConfig.Suspicion = {
@@ -64,14 +72,17 @@ JoeConfig.Suspicion = {
 	DecayPerSecond = 0.12,
 	-- Suspicion holds flat this long after sight is lost, so one frame behind a pillar is not a reset.
 	DecayGraceSeconds = 1.5,
-	-- Crossing this enters Suspicious: Joe turns and walks toward the contact point.
-	SuspiciousAt = 0.35,
+	-- Crossing this sends Joe to check where he glimpsed the player; the client meter marks it too.
+	SuspiciousAt = 0.5,
 	-- Crossing this confirms the player and enters Chase.
 	ChaseAt = 1.0,
 	-- Chase drops back to Search below this, so a brief break in line of sight does not reset Joe.
 	ChaseDropAt = 0.5,
 	-- Seconds Joe stares at a Suspicious contact before committing or shrugging it off.
 	InvestigateSeconds = 6,
+	-- Before walking over to something he glimpsed, Joe stops and stares at it this long: the
+	-- player's fair warning to break line of sight. Facing them, his sight fills fast.
+	StareSeconds = 1.2,
 }
 
 JoeConfig.Chase = {
@@ -96,9 +107,12 @@ JoeConfig.Search = {
 	-- Studs around the last known position that hiding spots and exits are gathered from.
 	Radius = 30,
 	-- Seconds Joe pauses and looks around at each waypoint.
-	DwellSeconds = 3,
-	-- Total search budget; when it expires Joe returns to Routine.
-	MaxSeconds = 35,
+	DwellSeconds = 1.6,
+	-- Hard cap on any difficulty's search budget; when it expires Joe returns to Routine.
+	MaxSeconds = 22,
+	-- After a search fails Joe stays on edge this long: his sight gain is multiplied by OnEdgeSightMul.
+	OnEdgeSeconds = 25,
+	OnEdgeSightMul = 1.5,
 	-- Chance Joe opens a closet or looks under furniture at a waypoint instead of just scanning.
 	CheckHidingSpotChance = 0.6,
 }
@@ -119,6 +133,33 @@ JoeConfig.Hearing = {
 
 -- Joe's hardest difficulty hears this far; a Hearing radius is scaled against it.
 JoeConfig.HearingReferenceRange = 60
+
+-- Joe's noise queue. A noise scores loudness * StimulusKit.Falloff(distance, reach) * recency, and he only
+-- ever weighs the single best entry.
+JoeConfig.Stimulus = {
+	-- Loudness for a noise reported without a kind (the TV, the legacy door script).
+	UnknownLoudness = 0.5,
+	HearingFloor = 0.02,
+	-- Score a noise needs to pull Joe off his routine, and to re-aim him while he is already checking one.
+	InterruptIdle = 0.03,
+	InterruptAlert = 0.1,
+	-- While investigating, a new noise must also beat the one he is walking to by this factor.
+	OutrankFactor = 1.25,
+	TtlSeconds = 8,
+	QueueSize = 16,
+	-- Minimum time between two accepted re-aims.
+	ReactCooldown = 4,
+	-- The same source (kind + position, snapped to SourceGrid studs) raises once per this window.
+	SourceCooldown = 10,
+	SourceGrid = 4,
+	-- Per causing player, per kind. Stops a held key or a footstep loop flooding the queue.
+	PlayerCooldown = 2.5,
+	-- Joe must cover this many studs, or spend MinSecondsBeforeSwitch, before he re-aims.
+	MinTravelBeforeSwitch = 6,
+	MinSecondsBeforeSwitch = 1.5,
+	-- Seconds between footstep noises from a walking or sprinting player. Crouching is silent.
+	StepSeconds = 0.5,
+}
 
 JoeConfig.Routine = {
 	-- Weighted-random activity pick each time the current one ends.
@@ -151,7 +192,12 @@ JoeConfig.Stun = {
 	Trap = 5,
 	Item = 8,
 	-- Seconds after a stun ends before Joe can be stunned again by anything.
-	ImmunitySeconds = 30,
+	ImmunitySeconds = 10,
+	-- Each stun this round lasts DiminishFactor^n of its base, never below DiminishFloor of it.
+	DiminishFactor = 0.85,
+	DiminishFloor = 0.4,
+	-- After recovering Joe heads for where the stunner was and stays on edge (sight ×OnEdgeSightMul) this long.
+	RageSeconds = 15,
 	-- Hard per-round cap across the whole team; Joe can never be permanently disabled.
 	MaxPerRound = 6,
 	-- Per-player cap in one round.

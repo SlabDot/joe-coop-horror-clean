@@ -3,6 +3,8 @@
 
 -- // Imports
 
+local TweenService = game:GetService("TweenService")
+
 local Chase = require(script.Parent.Chase)
 local Config = require(script.Parent.Parent.Config)
 local Diagnostics = require(script.Parent.Parent.Diagnostics)
@@ -27,6 +29,10 @@ local END_REASON_BY_RESULT: {[string]: string} = table.freeze({
 }) :: {[string]: string}
 
 -- // Main
+
+local LOOK_TURN = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+local LOOK_ANGLE_MIN = math.rad(55)
+local LOOK_ANGLE_MAX = math.rad(110)
 
 local Search = {}
 
@@ -179,6 +185,36 @@ local function checkSpotNear(
 	SpotCheck.Run(context, spotId, keepGoing, false)
 end
 
+-- Joe turns one way, then the other, so the pause at a search point reads as him looking for you
+-- and actually sweeps his view cone across the room.
+local function lookAround(context: any, stopAt: number, interrupted: () -> string?): string?
+	local rootPart: BasePart = context.rootPart
+	local humanoid: Humanoid = context.humanoid
+	local side = if math.random() < 0.5 then 1 else -1
+	local base = rootPart.CFrame
+	humanoid.AutoRotate = false
+	local turnsLeft = 2
+	local nextTurnAt = os.clock()
+	local result: string? = nil
+	while os.clock() < stopAt do
+		result = interrupted()
+		if result then
+			break
+		end
+		if turnsLeft > 0 and os.clock() >= nextTurnAt then
+			local angle = side * (LOOK_ANGLE_MIN + math.random() * (LOOK_ANGLE_MAX - LOOK_ANGLE_MIN))
+			local goal = CFrame.new(rootPart.Position) * base.Rotation * CFrame.Angles(0, angle, 0)
+			TweenService:Create(rootPart, LOOK_TURN, {CFrame = goal}):Play()
+			side = -side
+			turnsLeft -= 1
+			nextTurnAt = os.clock() + (stopAt - os.clock()) / 2
+		end
+		task.wait(0.1)
+	end
+	humanoid.AutoRotate = true
+	return result
+end
+
 local function getInterruption(context: any, isActive: () -> boolean): string?
 	if not isActive() then
 		return "cancelled"
@@ -282,12 +318,9 @@ function Search.Hidden(
 				os.clock() + Config.SearchPauseDuration,
 				deadline
 			)
-			while os.clock() < pauseDeadline do
-				interruption = endInterrupted()
-				if interruption then
-					return interruption
-				end
-				task.wait(0.1)
+			interruption = lookAround(context, pauseDeadline, endInterrupted)
+			if interruption then
+				return interruption
 			end
 			checkSpotNear(context, searchPoint.position, checkedSpots, function()
 				return getInterruption(context, isActive) == nil

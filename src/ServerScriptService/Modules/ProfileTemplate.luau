@@ -19,6 +19,8 @@ return {
 	-- Total XP per class; ProgressionKit.Tracks derives the level from the curve, so a curve
 	-- change re-levels everyone without a migration.
 	ClassXp = {},
+	-- { [classId] = perks unlocked }. Missing means only the first perk, which comes with the class.
+	ClassPerks = {},
 
 	-- { [cosmeticId] = true }
 	OwnedCosmetics = {},

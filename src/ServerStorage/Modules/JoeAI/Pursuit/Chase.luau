@@ -204,8 +204,12 @@ end
 -- // Public Methods
 
 function Chase.ShouldInvestigateCue(context: any, visible: boolean): boolean
-	local cue: InvestigationCue? = context.perception:GetInvestigationCue()
+	local cue: InvestigationCue? = context.perception:GetInvestigationCue(Config.Stimulus.InterruptAlert)
 	if not cue then
+		return false
+	end
+	-- Only a deliberate distraction can pull Joe off a chase; footsteps, doors and crafting never do.
+	if cue.kind == "sound" and cue.noiseKind ~= "Throw" then
 		return false
 	end
 	if cue.kind == "visual" then

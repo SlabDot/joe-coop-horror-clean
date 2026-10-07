@@ -223,6 +223,14 @@ local function destroyViewmodel()
 	table.clear(viewmodelParts)
 end
 
+local function armRestRotation()
+	local up = VIEWMODEL_REACH.Unit
+	local forward = Vector3.new(0, 0, -1)
+	local look = (forward - up * forward:Dot(up)).Unit
+	return CFrame.fromMatrix(Vector3.zero, up:Cross(-look), up, -look)
+		* CFrame.Angles(0, math.rad(VIEWMODEL_ROLL), 0)
+end
+
 local function createToolViewmodel(tool)
 	destroyToolViewmodel()
 
@@ -308,7 +316,11 @@ local function createHeldViewmodel(model)
 		end
 	end
 
-	ItemGrip.PlaceInHand(clone, viewmodelArm)
+	-- The resting arm is rolled so its back-of-hand faces the floor; taking "up" from the camera
+	-- instead keeps the item upright on screen.
+	local tip = Vector3.new(0, -rightArm.Size.Y / 2, 0)
+	local upInArm = armRestRotation():VectorToObjectSpace(Vector3.yAxis)
+	ItemGrip.PlaceAt(clone, rightArm.CFrame * CFrame.lookAt(tip, tip - Vector3.yAxis, upInArm))
 	for _, part in clone:GetDescendants() do
 		if part:IsA("BasePart") then
 			local weld = Instance.new("WeldConstraint")
@@ -357,14 +369,6 @@ local function onToolUnequipped(tool)
 	equippedTool = nil
 	ThrowModule.SetEquippedTool(nil)
 	destroyToolViewmodel()
-end
-
-local function armRestRotation()
-	local up = VIEWMODEL_REACH.Unit
-	local forward = Vector3.new(0, 0, -1)
-	local look = (forward - up * forward:Dot(up)).Unit
-	return CFrame.fromMatrix(Vector3.zero, up:Cross(-look), up, -look)
-		* CFrame.Angles(0, math.rad(VIEWMODEL_ROLL), 0)
 end
 
 local function getHumanoidDescription(character)

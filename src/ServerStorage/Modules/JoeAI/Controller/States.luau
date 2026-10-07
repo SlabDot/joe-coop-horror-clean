@@ -202,21 +202,73 @@ function States.HandleRoaming(self: any, generation: number): string?
 	return "roaming"
 end
 
+-- Joe stops, turns to what he glimpsed and stares: the player's warning to get out of sight.
+-- Returns "continue" to go and look, or the next state (nil when the state was changed under him).
+function States.Stare(self: any, generation: number, at: Vector3): string?
+	self.humanoid:MoveTo(self.rootPart.Position)
+	self.humanoid.WalkSpeed = 0
+	self.humanoid.AutoRotate = false
+	self.presentation:Play("Idle")
+	self.presentation:GetSound("thinking"):Play()
+	local offset = at - self.rootPart.Position
+	local flat = Vector3.new(offset.X, 0, offset.Z)
+	if flat.Magnitude > 0.1 then
+		TweenService:Create(
+			self.rootPart,
+			TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{CFrame = CFrame.lookAt(self.rootPart.Position, self.rootPart.Position + flat)}
+		):Play()
+	end
+	local deadline = os.clock() + Config.StareSeconds
+	local result = "continue"
+	while os.clock() < deadline do
+		if not self:IsActive("investigating", generation) then
+			result = nil
+			break
+		end
+		if self.perception:GetTarget() then
+			result = "shocked"
+			break
+		end
+		task.wait(0.05)
+	end
+	self.presentation:GetSound("thinking"):Stop()
+	self.humanoid.AutoRotate = true
+	return result
+end
+
 function States.HandleInvestigating(self: any, generation: number): string?
 	local cue = self.perception:ConsumeInvestigationCue()
 	if not cue then
 		return "roaming"
 	end
 
+	if cue.kind == "visual" then
+		local result = States.Stare(self, generation, cue.position)
+		if result ~= "continue" then
+			return result
+		end
+	end
+
 	self.humanoid.AutoRotate = true
 	self.humanoid.WalkSpeed = Config.RoamWalkSpeed
 	self.presentation:SetEmotion("normal")
+	local startedAt = os.clock()
+	local origin = self.rootPart.Position
+	local function heardBetter(): boolean
+		return self.perception:ShouldReanchor(cue, startedAt, (self.rootPart.Position - origin).Magnitude)
+	end
+	local reanchor = false
 	local token = self.navigation:NewToken()
 	self.navigation:FollowPath(
 		cue.position,
 		token,
 		function()
-			return self:IsActive("investigating", generation) and self.perception:GetTarget() == nil
+			if not self:IsActive("investigating", generation) or self.perception:GetTarget() ~= nil then
+				return false
+			end
+			reanchor = heardBetter()
+			return not reanchor
 		end,
 		function()
 			return self:ServerLagging()
@@ -228,6 +280,10 @@ function States.HandleInvestigating(self: any, generation: number): string?
 	if self.perception:GetTarget() then
 		return "shocked"
 	end
+	if reanchor then
+		self.perception:MarkReanchor()
+		return "investigating"
+	end
 
 	local elapsed = 0
 	local duration = (cue.kind == "visual"
@@ -236,6 +292,10 @@ function States.HandleInvestigating(self: any, generation: number): string?
 	while elapsed < duration and self:IsActive("investigating", generation) do
 		if self.perception:GetTarget() then
 			return "shocked"
+		end
+		if heardBetter() then
+			self.perception:MarkReanchor()
+			return "investigating"
 		end
 		task.wait(0.1)
 		elapsed += 0.1
@@ -300,8 +360,8 @@ function States.HandleChasing(self: any, generation: number): string?
 		local intent = player and self.strategy:GetIntentForPlayer(player) or nil
 		if intent and player then
 			self.strategy:RecordPressure(intent.groupId, intent.sectorId, {player.UserId})
-			self.activityPlanner:RequestDisengage(intent)
 		end
+		self.perception:SetOnEdge(Config.OnEdgeSeconds)
 		if player and result == "unreachable" then
 			self.registry:Ignore(player, Config.ChaseUnreachableIgnoreDuration)
 		elseif player then
@@ -399,11 +459,24 @@ function States.HandleStunned(self: any, generation: number): string?
 	self.presentation:GetSound("gasp"):Play()
 	Replication.Cue("gasp")
 
+	local attacker = self.stunAttacker
+	self.stunAttacker = nil
 	local finished = self:WaitActive("stunned", generation, self.stunSeconds)
 	self.humanoid.AutoRotate = true
 	self.humanoid.WalkSpeed = Config.RoamWalkSpeed
+	if not finished then
+		self.presentation:SetEmotion("normal")
+		return nil
+	end
+	if attacker and attacker.player.Parent and self.registry:IsEligible(attacker.player) then
+		self.presentation:SetEmotion("angry")
+		self.presentation:GetSound("angry"):Play()
+		self.perception:Provoke(attacker.player, attacker.position, Config.SuspicionOnStun)
+		self.perception:SetOnEdge(Config.RageSeconds)
+		return "investigating"
+	end
 	self.presentation:SetEmotion("normal")
-	return finished and "idle" or nil
+	return "idle"
 end
 
 function States.HandleCheckingSpot(self: any, generation: number): string?

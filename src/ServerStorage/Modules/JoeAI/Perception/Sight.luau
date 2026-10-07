@@ -2,7 +2,10 @@
 --!optimize 2
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
+
+local VisionCone = require(ReplicatedStorage.Shared.Util.VisionCone)
 
 local Config = require(script.Parent.Parent.Config)
 local Diagnostics = require(script.Parent.Parent.Diagnostics)
@@ -18,6 +21,7 @@ export type SightRecord = {
 	confirmed: boolean,
 	lastVisiblePosition: Vector3?,
 	lastFraction: number?,
+	lastSeenAt: number?,
 }
 
 local Sight = {}
@@ -37,9 +41,9 @@ local function getSightPositions(snapshot: TargetSnapshot): {Vector3}
 end
 
 local function getDistanceMultiplier(distance: number, maximumDistance: number): number
-	local alpha = math.clamp(distance / maximumDistance, 0, 1)
-	return Config.VisionDistanceMultiplierNear
-		+ (Config.VisionDistanceMultiplierFar - Config.VisionDistanceMultiplierNear) * alpha
+	local nearness = VisionCone.DistanceFactor(distance, 0, maximumDistance)
+	return Config.VisionDistanceMultiplierFar
+		+ (Config.VisionDistanceMultiplierNear - Config.VisionDistanceMultiplierFar) * nearness
 end
 
 function Sight.TracePoint(
@@ -113,8 +117,9 @@ function Sight.MeasureVisibility(
 		return 0, #positions, distance, nil, nil
 	end
 	if requireFieldOfView and distance > 0.1 then
-		local lookVector = self.rootPart.CFrame.LookVector
-		if lookVector:Dot(offset / distance) < self.profile.VisionDotThreshold then
+		local fovDegrees = 2 * math.deg(math.acos(math.clamp(self.profile.VisionDotThreshold, -1, 1)))
+		local eye = self.rootPart.CFrame.Rotation + origin
+		if not VisionCone.InCone(eye, snapshot.rootPart.Position, fovDegrees) then
 			return 0, #positions, distance, nil, nil
 		end
 	end
@@ -159,14 +164,14 @@ function Sight.UpdateSightRecord(
 	local previousConfidence = record.confidence
 	record.lastFraction = fraction
 
+	local now = os.clock()
 	if fraction > 0 then
-		local flatVelocity = Vector3.new(snapshot.velocity.X, 0, snapshot.velocity.Z)
-		local movementBonus = math.min(flatVelocity.Magnitude / 16, 1)
-			* Config.VisionMovementBonusMaximum
 		local signal = fraction * getDistanceMultiplier(distance, self.profile.VisionRange)
-			+ movementBonus
 		if not locked then
-			signal *= TargetModifiers.Signal(snapshot.player)
+			signal *= TargetModifiers.Signal(snapshot.player) * TargetModifiers.Exposure(snapshot.player)
+			if now < self.onEdgeUntil then
+				signal *= Config.OnEdgeSightMul
+			end
 		end
 		record.confidence = math.clamp(
 			record.confidence + scanDelta / self.profile.SightConfirmationDuration * signal,
@@ -174,7 +179,8 @@ function Sight.UpdateSightRecord(
 			1
 		)
 		record.lastVisiblePosition = visiblePosition
-	else
+		record.lastSeenAt = now
+	elseif now - (record.lastSeenAt or -math.huge) > Config.VisionDecayGrace then
 		record.confidence = math.clamp(
 			record.confidence
 				- scanDelta / self.profile.SightConfirmationDuration * Config.VisionConfidenceDecay,

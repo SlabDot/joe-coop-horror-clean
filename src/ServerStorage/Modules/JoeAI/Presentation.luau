@@ -295,7 +295,16 @@ function Presentation.Update(self: Presentation, deltaTime: number, state: strin
 				self.moveStateTimer = 0
 			end
 
-			self:Play(self.moving and (self.humanoid.WalkSpeed > Config.RoamWalkSpeed and "Run" or "Walk") or "Idle")
+			local running = self.humanoid.WalkSpeed > Config.RoamWalkSpeed
+			local track = self:Play(self.moving and (running and "Run" or "Walk") or "Idle")
+			if self.moving then
+				local authored = if running then Config.RunAnimationSpeed else Config.WalkAnimationSpeed
+				track:AdjustSpeed(math.clamp(
+					speed / authored,
+					Config.LocomotionPlaybackMin,
+					Config.LocomotionPlaybackMax
+				))
+			end
 		end
 	end
 

@@ -19,7 +19,14 @@ local noiseEvent = Instance.new("BindableEvent")
 -- Strength above 1 carries past Joe's normal hearing range; a class perk is the only source of it.
 local MAX_STRENGTH = 2
 
-function Awareness.ReportNoise(player: Player, position: Vector3, strength: number, global: boolean?, linger: number?)
+function Awareness.ReportNoise(
+	player: Player,
+	position: Vector3,
+	strength: number,
+	global: boolean?,
+	linger: number?,
+	kind: string?
+)
 	if strength ~= strength or strength <= 0 or strength == math.huge
 		or not (position.Magnitude < math.huge) then
 		return
@@ -32,6 +39,7 @@ function Awareness.ReportNoise(player: Player, position: Vector3, strength: numb
 		timestamp = os.clock(),
 		global = global,
 		linger = linger,
+		kind = kind,
 	}
 	noiseEvent:Fire(cue)
 end

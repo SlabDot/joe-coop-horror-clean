@@ -1,8 +1,10 @@
 --!strict
 --!optimize 2
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local StimulusKit = require(ReplicatedStorage.Shared.Util.StimulusKit)
 local Config = require(script.Parent.Config)
 local Diagnostics = require(script.Parent.Diagnostics)
 local Types = require(script.Parent.Types)
@@ -20,6 +22,8 @@ type PlayerRegistry = {
 	GetSnapshot: (self: any, player: Player) -> TargetSnapshot?,
 	GetSnapshots: (self: any) -> {TargetSnapshot},
 }
+
+local Stimulus = Config.Stimulus
 
 local Perception = {}
 Perception.__index = Perception
@@ -57,6 +61,11 @@ function Perception.new(
 		velocityHistory = {},
 		sightRecords = {},
 		noiseCue = nil,
+		noiseQueue = {},
+		sourceHeardAt = {},
+		playerHeardAt = {},
+		lastReanchorAt = -math.huge,
+		onEdgeUntil = -math.huge,
 		visualCue = nil,
 		changeCue = nil,
 		changes = Changes.new(joeModel),
@@ -264,55 +273,181 @@ function Perception.ForgetTarget(self: any)
 	end
 end
 
-function Perception.HearNoise(self: any, cue: NoiseCue): boolean
-	if not cue.global and (cue.position - self.rootPart.Position).Magnitude > self.profile.HearingRange * cue.strength then
-		return false
+local function sourceKey(kind: string, position: Vector3): string
+	local grid = Stimulus.SourceGrid
+	return string.format(
+		"%s@%d,%d,%d",
+		kind,
+		math.floor(position.X / grid),
+		math.floor(position.Y / grid),
+		math.floor(position.Z / grid)
+	)
+end
+
+local function pruneStamps(stamps: {[string]: number}, now: number, window: number)
+	for key, at in stamps do
+		if now - at >= window then
+			stamps[key] = nil
+		end
 	end
-	local current = self:GetNoiseCue()
-	if current and current.strength > cue.strength then
+end
+
+function Perception._ScoreNoise(self: any, cue: InvestigationCue, now: number): number
+	local loudness = cue.loudness or Stimulus.UnknownLoudness
+	if cue.global then
+		return loudness * math.clamp(1 - (now - cue.timestamp) / Stimulus.TtlSeconds, 0, 1)
+	end
+	local distance = (cue.position - self.rootPart.Position).Magnitude
+	return StimulusKit.Score(loudness, distance, cue.reach or 0, now - cue.timestamp, Stimulus.TtlSeconds)
+end
+
+function Perception._PruneNoise(self: any, now: number)
+	local queue: {InvestigationCue} = self.noiseQueue
+	for index = #queue, 1, -1 do
+		if now - queue[index].timestamp >= Stimulus.TtlSeconds then
+			table.remove(queue, index)
+		end
+	end
+	while #queue > Stimulus.QueueSize do
+		local weakest, weakestScore = 1, math.huge
+		for index, cue in queue do
+			local score = self:_ScoreNoise(cue, now)
+			if score < weakestScore then
+				weakest, weakestScore = index, score
+			end
+		end
+		table.remove(queue, weakest)
+	end
+	pruneStamps(self.sourceHeardAt, now, Stimulus.SourceCooldown)
+	pruneStamps(self.playerHeardAt, now, Stimulus.PlayerCooldown)
+end
+
+-- Joe weighs only the single loudest surviving noise, never a sum.
+function Perception._BestNoise(self: any, now: number): (InvestigationCue?, number)
+	self:_PruneNoise(now)
+	local best: InvestigationCue? = nil
+	local bestScore = 0
+	for _, cue in self.noiseQueue do
+		local score = self:_ScoreNoise(cue, now)
+		if score > bestScore then
+			best, bestScore = cue, score
+		end
+	end
+	if bestScore < Stimulus.HearingFloor then
+		best = nil
+	end
+	self.noiseCue = best
+	if best then
+		best.strength = bestScore
+	end
+	return best, bestScore
+end
+
+function Perception.HearNoise(self: any, cue: NoiseCue): boolean
+	local now = os.clock()
+	local kind = cue.kind or "Unknown"
+	local source = sourceKey(kind, cue.position)
+	local playerKey = string.format("%d:%s", cue.player.UserId, kind)
+	if now - (self.sourceHeardAt[source] or -math.huge) < Stimulus.SourceCooldown
+		or now - (self.playerHeardAt[playerKey] or -math.huge) < Stimulus.PlayerCooldown
+	then
 		return false
 	end
 
+	local profile = cue.kind and Config.Hearing[cue.kind]
 	local angle = math.random() * math.pi * 2
 	local radius = math.random() * Config.NoisePositionUncertainty
-	self.noiseCue = {
+	local heard: InvestigationCue = {
 		kind = "sound",
 		player = cue.player,
 		position = cue.position + Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius),
-		strength = cue.strength,
+		strength = 0,
 		timestamp = cue.timestamp,
-		expiresAt = cue.timestamp + Config.NoiseCueLifetime,
+		expiresAt = cue.timestamp + Stimulus.TtlSeconds,
+		global = cue.global,
 		linger = cue.linger,
+		noiseKind = cue.kind,
+		loudness = if profile then profile.loudness else Stimulus.UnknownLoudness,
+		reach = self.profile.HearingRange * cue.strength,
 	}
+	local score = self:_ScoreNoise(heard, now)
+	if score < Stimulus.HearingFloor then
+		return false
+	end
+
+	self.sourceHeardAt[source] = now
+	self.playerHeardAt[playerKey] = now
+	heard.strength = score
+	table.insert(self.noiseQueue, heard)
+	self:_PruneNoise(now)
 	Diagnostics.Record("contactAccepted", {
 		kind = "sound",
 		userId = cue.player.UserId,
-		position = self.noiseCue.position,
+		position = heard.position,
 	})
 	return true
 end
 
-function Perception.GetNoiseCue(self: any): NoiseCue?
-	local cue: InvestigationCue? = self.noiseCue
-	if cue and os.clock() > cue.expiresAt then
-		self.noiseCue = nil
-		return nil
+function Perception.GetNoiseCue(self: any, threshold: number?): InvestigationCue?
+	local cue, score = self:_BestNoise(os.clock())
+	if cue and score >= (threshold or Stimulus.InterruptIdle) then
+		return cue
 	end
-	return cue
+	return nil
 end
 
-function Perception.GetInvestigationCue(self: any): InvestigationCue?
+-- Whether a heard noise should pull Joe off the cue he is already walking to. Without the travel
+-- and time gates, two noises on either side of him make him pivot on the spot forever.
+function Perception.ShouldReanchor(self: any, current: InvestigationCue, startedAt: number, travelled: number): boolean
+	local now = os.clock()
+	if now - self.lastReanchorAt < Stimulus.ReactCooldown then
+		return false
+	end
+	if travelled < Stimulus.MinTravelBeforeSwitch and now - startedAt < Stimulus.MinSecondsBeforeSwitch then
+		return false
+	end
+	local best, score = self:_BestNoise(now)
+	if not best or best == current or score < Stimulus.InterruptAlert then
+		return false
+	end
+	local currentScore = if current.kind == "sound" then self:_ScoreNoise(current, now) else 1
+	return score >= currentScore * Stimulus.OutrankFactor
+end
+
+-- Joe knows who hurt him: their suspicion jumps and he gets a glimpse to walk to.
+function Perception.Provoke(self: any, player: Player, position: Vector3, suspicion: number)
+	local record: SightRecord? = self.sightRecords[player]
+	if record then
+		record.confidence = math.max(record.confidence, suspicion)
+		record.lastSeenAt = os.clock()
+	end
+	local now = os.clock()
+	self.visualCue = {
+		kind = "visual",
+		player = player,
+		position = position,
+		strength = 1,
+		timestamp = now,
+		expiresAt = now + Config.VisionInvestigationDuration * 3,
+	}
+end
+
+function Perception.SetOnEdge(self: any, seconds: number)
+	self.onEdgeUntil = os.clock() + seconds
+end
+
+function Perception.MarkReanchor(self: any)
+	self.lastReanchorAt = os.clock()
+end
+
+function Perception.GetInvestigationCue(self: any, noiseThreshold: number?): InvestigationCue?
 	local now = os.clock()
 	local visualCue: InvestigationCue? = self.visualCue
 	if visualCue and now > visualCue.expiresAt then
 		self.visualCue = nil
 		visualCue = nil
 	end
-	local noiseCue: InvestigationCue? = self.noiseCue
-	if noiseCue and now > noiseCue.expiresAt then
-		self.noiseCue = nil
-		noiseCue = nil
-	end
+	local noiseCue: InvestigationCue? = self:GetNoiseCue(noiseThreshold)
 	if visualCue and noiseCue then
 		return visualCue.timestamp >= noiseCue.timestamp and visualCue or noiseCue
 	end
@@ -332,7 +467,11 @@ function Perception.ConsumeInvestigationCue(self: any): InvestigationCue?
 	local cue = self:GetInvestigationCue()
 	if cue == self.visualCue then
 		self.visualCue = nil
-	elseif cue == self.noiseCue then
+	elseif cue and cue.kind == "sound" then
+		local index = table.find(self.noiseQueue, cue)
+		if index then
+			table.remove(self.noiseQueue, index)
+		end
 		self.noiseCue = nil
 	elseif cue == self.changeCue then
 		self.changeCue = nil
@@ -343,6 +482,7 @@ end
 function Perception.ClearCues(self: any)
 	self.visualCue = nil
 	self.noiseCue = nil
+	table.clear(self.noiseQueue)
 	self.changeCue = nil
 end
 
@@ -353,6 +493,7 @@ end
 function Perception.Destroy(self: any)
 	self:ForgetTarget()
 	self.noiseCue = nil
+	table.clear(self.noiseQueue)
 	self.visualCue = nil
 	self.changeCue = nil
 	self.changes:Destroy()

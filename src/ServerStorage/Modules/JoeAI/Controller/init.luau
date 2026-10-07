@@ -180,6 +180,7 @@ function Controller.new(joeModel: Model, aiAssets: Script, difficulty: Difficult
 		lastLostPlayer = nil,
 		lastLostAt = -math.huge,
 		stunSeconds = 0,
+		stunAttacker = nil,
 		tripAwaySeconds = nil,
 		spotCheck = nil,
 	}, Controller)
@@ -272,11 +273,13 @@ function Controller.CanBeStunned(self: any): boolean
 	return not self.destroyed and INTERRUPTIBLE_STATES[self.state] == true
 end
 
-function Controller.Stun(self: any, seconds: number): boolean
+-- `attacker` and `at` (where they stood) send Joe after them once he recovers.
+function Controller.Stun(self: any, seconds: number, attacker: Player?, at: Vector3?): boolean
 	if not self:CanBeStunned() then
 		return false
 	end
 	self.stunSeconds = seconds
+	self.stunAttacker = if attacker and at then {player = attacker, position = at} else nil
 	self:SetState("stunned", "stun")
 	return true
 end

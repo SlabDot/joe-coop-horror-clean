@@ -30,7 +30,7 @@
         "CameraMaxZoomDistance": 128,
         "CharacterJumpHeight": 6.2,
         "CharacterUseJumpPower": false,
-        "CharacterWalkSpeed": 16
+        "EnableMouseLockOption": false
       },
       "StarterPlayerScripts": {
         "$path": "src/StarterPlayerScripts"

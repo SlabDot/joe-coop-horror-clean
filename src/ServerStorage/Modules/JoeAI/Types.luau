@@ -54,6 +54,8 @@ export type NoiseCue = {
 	global: boolean?,
 	-- Scales how long Joe lingers at the spot once he gets there.
 	linger: number?,
+	-- JoeConfig.Hearing kind; picks the loudness the noise is scored with.
+	kind: string?,
 }
 
 export type InvestigationCue = {
@@ -65,6 +67,9 @@ export type InvestigationCue = {
 	expiresAt: number,
 	global: boolean?,
 	linger: number?,
+	noiseKind: string?,
+	loudness: number?,
+	reach: number?,
 }
 
 export type RouteNode = {
