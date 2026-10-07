@@ -44,16 +44,16 @@ local function onMaterialCollected(player: Player, materialId: string, rarity: s
 	Notify:FireClient(player, { text = `Found an extra {name} (+{added})`, kind = "success" })
 end
 
-local function rollItem(level: number): string?
+local function rollItem(level: number, rare: boolean): string?
 	local total = 0
 	for _, entry in ClassesConfig.RollTable do
-		if level >= entry.level then
+		if level >= entry.level and (rare or not entry.rare) then
 			total += entry.weight
 		end
 	end
 	local pick = math.random() * total
 	for _, entry in ClassesConfig.RollTable do
-		if level >= entry.level then
+		if level >= entry.level and (rare or not entry.rare) then
 			pick -= entry.weight
 			if pick <= 0 then
 				return entry.item
@@ -70,8 +70,9 @@ local function startingItems(player: Player): { string }
 		rolls += 1
 	end
 	local level = Loader.ClassService:Level(player)
+	local rare = perk(player, "RareRollsAdd") > 0
 	for _ = 1, rolls do
-		local item = rollItem(level)
+		local item = rollItem(level, rare)
 		if item then
 			table.insert(items, item)
 		end

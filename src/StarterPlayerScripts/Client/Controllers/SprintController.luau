@@ -1,9 +1,10 @@
 --!strict
--- Sends sprint intent. It never touches WalkSpeed: SprintService decides whether the sprint is
+-- Sends sprint and crouch intent. It never touches WalkSpeed: SprintService decides whether the sprint is
 -- allowed and how fast the character actually moves. The cost is hunger, billed by HungerService.
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 require(ReplicatedStorage.Shared.PacketSync)
@@ -11,12 +12,18 @@ local Packet = require(ReplicatedStorage.Packages.Packet)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 
 local SprintIntent = Packet("SprintIntent")
+local CrouchIntent = Packet("CrouchIntent")
 
 local ACTION_NAME = "JoeSprint"
+local CROUCH_ACTION = "JoeCrouch"
+local CROUCH_ATTRIBUTE = "Crouching"
+local CROUCH_CAMERA_OFFSET = Vector3.new(0, -1.2, 0)
+local CROUCH_TWEEN = TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 
 local SprintController = {}
 
 local held = false
+local crouched = false
 
 local function send(sprinting: boolean)
 	if sprinting == held then
@@ -44,12 +51,40 @@ local function onAction(_: string, state: Enum.UserInputState): Enum.ContextActi
 	return Enum.ContextActionResult.Pass
 end
 
+function SprintController:IsCrouched(): boolean
+	return crouched
+end
+
+local function onCrouchAction(_: string, state: Enum.UserInputState): Enum.ContextActionResult?
+	if state == Enum.UserInputState.Begin then
+		CrouchIntent:Fire({ crouching = not crouched })
+	end
+	return Enum.ContextActionResult.Pass
+end
+
+-- The server owns the crouch and mirrors it on the character, so a sprint that cancels it
+-- server-side lifts the camera here too.
+local function followCrouch(character: Model)
+	local function apply()
+		crouched = character:GetAttribute(CROUCH_ATTRIBUTE) == true
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			local offset = if crouched then CROUCH_CAMERA_OFFSET else Vector3.zero
+			TweenService:Create(humanoid, CROUCH_TWEEN, { CameraOffset = offset }):Play()
+		end
+	end
+	character:GetAttributeChangedSignal(CROUCH_ATTRIBUTE):Connect(apply)
+	apply()
+end
+
 function SprintController:Init() end
 
 function SprintController:Start()
 	-- CreateTouchButton gives phones the button the keyboard gets for free.
 	ContextActionService:BindAction(ACTION_NAME, onAction, true, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift)
 	ContextActionService:SetTitle(ACTION_NAME, "Sprint")
+	ContextActionService:BindAction(CROUCH_ACTION, onCrouchAction, true, Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonL3)
+	ContextActionService:SetTitle(CROUCH_ACTION, "Crouch")
 
 	local player = Players.LocalPlayer
 
@@ -66,10 +101,12 @@ function SprintController:Start()
 
 	if player.Character then
 		watch(player.Character)
+		followCrouch(player.Character)
 	end
 	player.CharacterAdded:Connect(function(character)
 		held = false
 		watch(character)
+		followCrouch(character)
 	end)
 
 	UserInputService.WindowFocusReleased:Connect(function()

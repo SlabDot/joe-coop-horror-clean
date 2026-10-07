@@ -18,7 +18,7 @@ local ClassSnapshot = Packet("ClassSnapshot")
 local RequestClasses = Packet("RequestClasses")
 local EquipClass = Packet("EquipClass")
 local UnlockClass = Packet("UnlockClass")
-local UpgradeClass = Packet("UpgradeClass")
+local UnlockClassPerk = Packet("UpgradeClass")
 local ClassResult = Packet("ClassResult")
 local ClassLeveledUp = Packet("ClassLeveledUp")
 local Notify = Packet("Notify")
@@ -72,15 +72,23 @@ local tracks = ProgressionKit.Tracks.new({
 	end,
 })
 
+function ClassService:IsAvailable(classId: string): boolean
+	local class = byId[classId]
+	return class ~= nil and class.comingSoon ~= true
+end
+
 function ClassService:Owns(player: Player, classId: string): boolean
 	local data = profileData(player)
-	return data ~= nil and type(data.OwnedClasses) == "table" and data.OwnedClasses[classId] == true
+	return self:IsAvailable(classId)
+		and data ~= nil
+		and type(data.OwnedClasses) == "table"
+		and data.OwnedClasses[classId] == true
 end
 
 function ClassService:Equipped(player: Player): string
 	local data = profileData(player)
 	local equipped = data and data.EquippedClass
-	if type(equipped) == "string" and byId[equipped] and self:Owns(player, equipped) then
+	if type(equipped) == "string" and self:Owns(player, equipped) then
 		return equipped
 	end
 	return DEFAULT_CLASS
@@ -90,76 +98,90 @@ function ClassService:Level(player: Player, classId: string?): number
 	return tracks:GetLevel(player, classId or self:Equipped(player))
 end
 
--- A perk of the player's equipped class at its current level. Multipliers default to 1 and
--- flat additions to 0, so a caller can always apply the result.
-function ClassService:Perk(player: Player, perk: string): number
-	local classId = self:Equipped(player)
-	local value = self:PerkAt(classId, perk, tracks:GetLevel(player, classId))
-	if value then
-		return value
+-- The first perk comes with the class, so an owned class always has at least one.
+function ClassService:PerksUnlocked(player: Player, classId: string): number
+	local class = byId[classId]
+	if not class or not self:Owns(player, classId) then
+		return 0
 	end
-	return if string.sub(perk, -3) == "Mul" then 1 else 0
+	local data = profileData(player)
+	local saved = type(data.ClassPerks) == "table" and tonumber(data.ClassPerks[classId]) or 0
+	return math.clamp(math.floor(saved), 1, #class.perks)
 end
 
-function ClassService:PerkAt(classId: string, perk: string, level: number): number?
-	local class = byId[classId]
-	local base = class and (class.base :: any)[perk]
+local function statAt(perk: ClassesConfig.Perk, stat: string, level: number): number?
+	local base = (perk.stats :: any)[stat]
 	if type(base) ~= "number" then
 		return nil
 	end
-	local perLevel = (class.perLevel :: any)[perk]
+	local perLevel = perk.perLevel and (perk.perLevel :: any)[stat]
 	return base + (if type(perLevel) == "number" then perLevel * (level - 1) else 0)
 end
 
+-- A stat of the player's equipped class from its unlocked perks at its current level.
+-- Multipliers default to 1 and flat additions to 0, so a caller can always apply the result.
+function ClassService:Perk(player: Player, stat: string): number
+	local isMul = string.sub(stat, -3) == "Mul"
+	local value = if isMul then 1 else 0
+	local classId = self:Equipped(player)
+	local class = byId[classId]
+	if not class then
+		return value
+	end
+	local level = tracks:GetLevel(player, classId)
+	for index = 1, self:PerksUnlocked(player, classId) do
+		local amount = statAt(class.perks[index], stat, level)
+		if amount then
+			value = if isMul then value * amount else value + amount
+		end
+	end
+	return value
+end
+
 function ClassService:KitFor(player: Player): { string }
-	local class = byId[self:Equipped(player)]
-	local level = self:Level(player)
+	local classId = self:Equipped(player)
+	local class = byId[classId]
 	local items = {}
-	for _, entry in (class and class.kit) or {} do
-		if level >= entry.level then
-			table.insert(items, entry.item)
+	for index = 1, self:PerksUnlocked(player, classId) do
+		for _, item in class.perks[index].kit or {} do
+			table.insert(items, item)
 		end
 	end
 	return items
 end
 
--- Nil once the class is at max level.
-function ClassService:UpgradeCost(player: Player, classId: string): number?
-	local level = tracks:GetLevel(player, classId)
-	if level >= ClassesConfig.MaxLevel then
-		return nil
-	end
-	return math.floor(ClassesConfig.UpgradeCostBase * ClassesConfig.UpgradeCostGrowth ^ (level - 1) / 10 + 0.5) * 10
+-- Nil when every perk of the class is already unlocked.
+function ClassService:NextPerkPrice(player: Player, classId: string): number?
+	local class = byId[classId]
+	local nextPerk = class and class.perks[self:PerksUnlocked(player, classId) + 1]
+	return if nextPerk then nextPerk.price else nil
 end
 
-function ClassService:Upgrade(player: Player, classId: string): (boolean, string?)
-	if not byId[classId] then
-		return false, "UnknownClass"
-	end
+function ClassService:UnlockPerk(player: Player, classId: string): (boolean, string?)
 	if not self:Owns(player, classId) then
 		return false, "NotOwned"
 	end
 	if Loader.RoundService:IsInRound(player) then
 		return false, "InRound"
 	end
-	local cost = self:UpgradeCost(player, classId)
-	if not cost then
-		return false, "MaxLevel"
+	local unlocked = self:PerksUnlocked(player, classId)
+	local perk = byId[classId].perks[unlocked + 1]
+	if not perk then
+		return false, "AllUnlocked"
 	end
-	local progress = tracks:GetProgress(player, classId)
-	local missing = if progress.nextXp then progress.nextXp - progress.levelXp else 0
-	if missing <= 0 then
-		return false, "MaxLevel"
-	end
-	if not Loader.CurrencyService:Spend(player, "Currency", cost, `ClassUpgrade:{classId}`) then
+	if perk.price > 0 and not Loader.CurrencyService:Spend(player, "Currency", perk.price, `ClassPerk:{classId}`) then
 		Notify:FireClient(player, { text = "Not enough currency.", kind = "error" })
 		return false, "CannotAfford"
 	end
-	if not tracks:AddXP(player, classId, missing) then
-		Loader.CurrencyService:Grant(player, "Currency", cost, "ClassUpgradeRefund")
-		log:Warn("upgrading %s for %s failed; refunded", classId, player.Name)
+	if Loader.DataManager:SetValue(player, `ClassPerks.{classId}`, unlocked + 1) == nil then
+		if perk.price > 0 then
+			Loader.CurrencyService:Grant(player, "Currency", perk.price, "ClassPerkRefund")
+		end
+		log:Warn("unlocking %s perk %d for %s failed; refunded", classId, unlocked + 1, player.Name)
 		return false, "GrantFailed"
 	end
+	Notify:FireClient(player, { text = `{byId[classId].name}: {perk.name} unlocked!`, kind = "success" })
+	self:SendSnapshot(player)
 	return true, nil
 end
 
@@ -173,7 +195,7 @@ function ClassService:AddXP(player: Player, amount: number): boolean
 end
 
 function ClassService:Grant(player: Player, classId: string): boolean
-	if not byId[classId] or not PlayerProfile.IsLoaded(player) then
+	if not self:IsAvailable(classId) or not PlayerProfile.IsLoaded(player) then
 		return false
 	end
 	Loader.DataManager:SetValue(player, `OwnedClasses.{classId}`, true)
@@ -185,6 +207,9 @@ end
 function ClassService:Equip(player: Player, classId: string): (boolean, string?)
 	if not byId[classId] then
 		return false, "UnknownClass"
+	end
+	if not self:IsAvailable(classId) then
+		return false, "ComingSoon"
 	end
 	if not self:Owns(player, classId) then
 		return false, "NotOwned"
@@ -199,33 +224,49 @@ function ClassService:Equip(player: Player, classId: string): (boolean, string?)
 	return true, nil
 end
 
-function ClassService:_perkLines(classId: string, level: number): { string }
-	local class = byId[classId]
-	local lines = {}
-	for perk in class.base :: any do
-		local text = ClassesConfig.PerkText[perk]
-		local value = self:PerkAt(classId, perk, level)
+local function describe(perk: ClassesConfig.Perk, level: number): string
+	local parts = {}
+	for stat in perk.stats :: any do
+		local text = ClassesConfig.PerkText[stat]
+		local value = statAt(perk, stat, level)
 		if not text or not value then
 			continue
 		end
-		local shown
 		if text.style == "Mul" then
 			local percent = math.floor((value - 1) * 100 + 0.5)
-			shown = `{if percent >= 0 then "+" else ""}{percent}% {text.label}`
+			table.insert(parts, `{if percent >= 0 then "+" else ""}{percent}% {text.label}`)
 		elseif text.style == "Percent" then
-			shown = `{math.floor(value * 100 + 0.5)}% {text.label}`
+			table.insert(parts, `{math.floor(value * 100 + 0.5)}% {text.label}`)
+		elseif text.style == "Add" then
+			table.insert(parts, `+{math.floor(value * 10 + 0.5) / 10} {text.label}`)
 		else
-			shown = `+{math.floor(value * 10 + 0.5) / 10} {text.label}`
+			table.insert(parts, text.label)
 		end
-		table.insert(lines, shown)
 	end
-	table.sort(lines)
-	for _, entry in class.kit or {} do
-		local recipe = CraftingConfig.GetRecipe(entry.item)
-		local name = if recipe then recipe.Name else entry.item
-		table.insert(lines, if level >= entry.level then `Starts with: {name}` else `Lv {entry.level}: starts with {name}`)
+	table.sort(parts)
+	if perk.kit and #perk.kit > 0 then
+		local names = {}
+		for _, item in perk.kit do
+			local recipe = CraftingConfig.GetRecipe(item)
+			table.insert(names, if recipe then recipe.Name else item)
+		end
+		table.insert(parts, `starts with {table.concat(names, " + ")}`)
 	end
-	return lines
+	return table.concat(parts, ", ")
+end
+
+function ClassService:_perkRows(player: Player, classId: string, level: number): { any }
+	local unlocked = self:PerksUnlocked(player, classId)
+	local rows = {}
+	for index, perk in byId[classId].perks do
+		table.insert(rows, {
+			name = perk.name,
+			text = describe(perk, level),
+			price = perk.price,
+			owned = index <= unlocked,
+		})
+	end
+	return rows
 end
 
 function ClassService:_publishClientPerks(player: Player)
@@ -250,6 +291,7 @@ function ClassService:SendSnapshot(player: Player)
 			id = class.id,
 			name = class.name,
 			blurb = class.blurb,
+			icon = class.icon,
 			owned = self:Owns(player, class.id),
 			locked = requirement ~= nil and not ShopService:RequirementMet(player, requirement),
 			requirement = if requirement then requirement.text else class.unlock.text,
@@ -257,8 +299,9 @@ function ClassService:SendSnapshot(player: Player)
 			level = progress.level,
 			levelXp = progress.levelXp,
 			nextXp = progress.nextXp,
-			upgradeCost = self:UpgradeCost(player, class.id),
-			perks = self:_perkLines(class.id, progress.level),
+			comingSoon = class.comingSoon == true,
+			nextPerkPrice = self:NextPerkPrice(player, class.id),
+			perks = self:_perkRows(player, class.id, progress.level),
 		})
 	end
 	ClassSnapshot:FireClient(player, { equipped = equipped, classes = list })
@@ -288,11 +331,15 @@ function ClassService:Start()
 		if type(data) ~= "table" or type(data.classId) ~= "string" then
 			return
 		end
+		if not self:IsAvailable(data.classId) then
+			ClassResult:FireClient(player, { classId = data.classId, action = "Unlock", ok = false, reason = "ComingSoon" })
+			return
+		end
 		local ok, reason = Loader.ShopService:Buy(player, data.classId)
 		ClassResult:FireClient(player, { classId = data.classId, action = "Unlock", ok = ok, reason = reason })
 	end)
 
-	UpgradeClass.OnServerEvent:Connect(function(player: Player, data: any)
+	UnlockClassPerk.OnServerEvent:Connect(function(player: Player, data: any)
 		if type(data) ~= "table" or type(data.classId) ~= "string" then
 			return
 		end
@@ -301,8 +348,8 @@ function ClassService:Start()
 			return
 		end
 		lastEquip[player] = now
-		local ok, reason = self:Upgrade(player, data.classId)
-		ClassResult:FireClient(player, { classId = data.classId, action = "Upgrade", ok = ok, reason = reason })
+		local ok, reason = self:UnlockPerk(player, data.classId)
+		ClassResult:FireClient(player, { classId = data.classId, action = "Perk", ok = ok, reason = reason })
 	end)
 
 	PlayerProfile.OnLoaded(function(player)

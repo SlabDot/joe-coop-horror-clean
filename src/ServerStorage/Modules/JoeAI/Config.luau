@@ -1,5 +1,9 @@
 --!optimize 2
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
+
 -- // Types
 
 type AgentParameters = {
@@ -29,9 +33,9 @@ local Config = table.freeze({
 		Easy = table.freeze({
 			VisionRange = 90,
 			VisionDotThreshold = math.cos(math.rad(70)),
-			ChaseWalkSpeed = 15,
-			SearchDuration = 3,
-			SearchRouteCount = 1,
+			ChaseWalkSpeed = 19,
+			SearchDuration = 7,
+			SearchRouteCount = 2,
 			HearingRange = 30,
 			StrategicUpdateInterval = 4,
 			MinimumGroupFocusDuration = 40,
@@ -55,9 +59,9 @@ local Config = table.freeze({
 		Medium = table.freeze({
 			VisionRange = 100,
 			VisionDotThreshold = math.cos(math.rad(75)),
-			ChaseWalkSpeed = 17,
-			SearchDuration = 8,
-			SearchRouteCount = 3,
+			ChaseWalkSpeed = 22,
+			SearchDuration = 12,
+			SearchRouteCount = 4,
 			HearingRange = 45,
 			StrategicUpdateInterval = 2.5,
 			MinimumGroupFocusDuration = 32,
@@ -81,9 +85,9 @@ local Config = table.freeze({
 		Hard = table.freeze({
 			VisionRange = 110,
 			VisionDotThreshold = math.cos(math.rad(80)),
-			ChaseWalkSpeed = 19,
+			ChaseWalkSpeed = JoeConfig.Speeds.Chase,
 			SearchDuration = 18,
-			SearchRouteCount = 5,
+			SearchRouteCount = 6,
 			HearingRange = 60,
 			StrategicUpdateInterval = 1.5,
 			MinimumGroupFocusDuration = 24,
@@ -144,10 +148,17 @@ local Config = table.freeze({
 	VisionConfidenceDecay = 1.75,
 	VisionDistanceMultiplierNear = 1.25,
 	VisionDistanceMultiplierFar = 0.65,
-	VisionMovementBonusMaximum = 0.25,
-	VisionInvestigationThreshold = 0.5,
+	VisionInvestigationThreshold = JoeConfig.Suspicion.SuspiciousAt,
+	VisionDecayGrace = JoeConfig.Suspicion.DecayGraceSeconds,
+	Stimulus = JoeConfig.Stimulus,
+	Hearing = JoeConfig.Hearing,
 	VisionInvestigationDuration = 3,
-	PursuitSearchMaximumDuration = 12,
+	PursuitSearchMaximumDuration = JoeConfig.Search.MaxSeconds,
+	OnEdgeSeconds = JoeConfig.Search.OnEdgeSeconds,
+	OnEdgeSightMul = JoeConfig.Search.OnEdgeSightMul,
+	StareSeconds = JoeConfig.Suspicion.StareSeconds,
+	SuspicionOnStun = JoeConfig.Stun.SuspicionOnStun,
+	RageSeconds = JoeConfig.Stun.RageSeconds,
 	VisionPierceLimit = 4,
 	VelocityHistorySize = 6,
 	CatchRange = 3.5,
@@ -254,7 +265,7 @@ local Config = table.freeze({
 	ChaseOcclusionMemoryDuration = 2,
 	-- For this long after losing sight Joe follows where the player actually went rather than a
 	-- straight-line guess, which ends at the wall they turned behind. Hidden players are excluded.
-	ChaseTrailDuration = 1.2,
+	ChaseTrailDuration = 0.35,
 	ChaseOcclusionPredictionTime = 0.8,
 	ChaseOcclusionMaximumPredictionDistance = 12,
 	ChaseMaximumPathAge = 1.1,
@@ -269,7 +280,7 @@ local Config = table.freeze({
 	ChasePredictionTime = 0.4,
 	ChaseMaxPredictionDistance = 6,
 	SearchRouteDistance = 18,
-	SearchPauseDuration = 0.1,
+	SearchPauseDuration = JoeConfig.Search.DwellSeconds,
 	SearchStationarySpeed = 2,
 	SearchPredictionMaximumDistance = 18,
 	SearchVisitedQuantum = 4,
@@ -281,6 +292,12 @@ local Config = table.freeze({
 	ThrowNoiseStrength = 1,
 	DoorCheckInterval = 0.05,
 	AnimationCheckInterval = 0.1,
+	-- Ground speed (studs/s) each locomotion clip was authored for; the clip is sped up or slowed to
+	-- Joe's real speed within the clamp so his feet do not slide.
+	WalkAnimationSpeed = 12,
+	RunAnimationSpeed = 17,
+	LocomotionPlaybackMin = 0.7,
+	LocomotionPlaybackMax = 1.5,
 	AnimationTransitionLeadTime = 0.15,
 	FootstepBaseInterval = 0.55,
 	WhistleCheckInterval = 0.5,

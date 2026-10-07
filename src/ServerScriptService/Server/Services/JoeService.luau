@@ -1,4 +1,5 @@
 --!strict
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
@@ -10,17 +11,29 @@ local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
+local StimulusKit = require(ReplicatedStorage.Shared.Util.StimulusKit)
 local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 local Awareness = require(ServerStorage.Modules.JoeAI.Awareness)
 local ControllerRegistry = require(ServerStorage.Modules.JoeAI.ControllerRegistry)
+local TargetModifiers = require(ServerStorage.Modules.JoeAI.Perception.TargetModifiers)
 
 local JoeStunnedPacket = Packet("JoeStunned")
+local SuspicionUpdate = Packet("SuspicionUpdate")
+local JoeHint = Packet("JoeHint")
 
 local REACH_SLACK = GameConfig.Interaction.ReachSlack
 -- Alarms and objective machinery: Joe hears these wherever he is.
 local GLOBAL_NOISE = "Scripted"
 local THROW_NOISE = "Throw"
 local WAKE_TIMEOUT_SECONDS = 2
+local SUSPICION_SEND_SECONDS = 0.15
+-- Sent values are snapped to this step, so a meter holding still costs no packets.
+local SUSPICION_STEP = 0.02
+local LIGHT_TAG = "JoeLight"
+-- Exposure is read every sight scan; stance and light only change at walking pace.
+local EXPOSURE_CACHE_SECONDS = 0.25
+local HUNTING_STATES = { shocked = true, chasing = true, jumpscare = true }
+local BLIND_STATES = { dormant = true, carEvent = true }
 
 local JoeService = {}
 
@@ -30,16 +43,9 @@ local model: Model? = nil
 local stunsThisRound = 0
 local stunsByPlayer: { [Player]: number } = {}
 local immuneUntil: TimerKit.Timer? = nil
-
--- Joe's own hearing scales a 0-1 strength by his difficulty's range, so a kind's authored radius
--- is expressed as a fraction of the longest range any difficulty hears at.
-local function noiseStrength(kind: string, loudness: number): number
-	local profile = JoeConfig.Hearing[kind]
-	if not profile then
-		return math.clamp(loudness, 0, 1)
-	end
-	return math.clamp(profile.radius / JoeConfig.HearingReferenceRange, 0, 1)
-end
+local sentSuspicion: { [Player]: number } = {}
+local hinting: { [Player]: boolean } = {}
+local exposureCache: { [Player]: { at: number, value: number } } = {}
 
 -- Joe's eligible targets: in the round, and not hidden from him. A player he watched climb into
 -- a spot is not concealed, so he keeps coming.
@@ -73,6 +79,120 @@ end
 -- True means this grab ends the player's round, which is what tells the jumpscare to finish them.
 local function onCaught(player: Player): boolean
 	return Loader.CatchService:RegisterCatch(player)
+end
+
+local function lightLevelAt(position: Vector3): number
+	local perception = JoeConfig.Perception
+	local level = perception.DefaultLight
+	local HouseService = Loader.HouseService
+	local roomId = HouseService and HouseService:RoomAt(position)
+	local room = roomId and HouseService:GetRoom(roomId)
+	if room then
+		for _, part in room.parts do
+			local authored = part:GetAttribute("LightLevel")
+			if type(authored) == "number" then
+				level = math.clamp(authored, 0, 1)
+				break
+			end
+		end
+	end
+
+	local unlitNear = false
+	for _, light in CollectionService:GetTagged(LIGHT_TAG) do
+		local radius = light:GetAttribute("Radius")
+		if not light:IsA("PVInstance") or type(radius) ~= "number" then
+			continue
+		end
+		if (light:GetPivot().Position - position).Magnitude <= radius then
+			if light:GetAttribute("Lit") == true then
+				return 1
+			end
+			unlitNear = true
+		end
+	end
+	return if unlitNear then math.min(level, perception.UnlitLevel) else level
+end
+
+local function stanceFactor(player: Player): number
+	local perception = JoeConfig.Perception
+	local stance = Loader.SprintService:StanceOf(player)
+	if stance == "Crouched" then
+		return perception.CrouchFactor
+	elseif stance == "Still" then
+		return perception.StillFactor
+	elseif stance == "Sprinting" then
+		return perception.SprintFactor
+	end
+	return 1
+end
+
+local function exposureOf(player: Player): number
+	local now = os.clock()
+	local cached = exposureCache[player]
+	if cached and now - cached.at < EXPOSURE_CACHE_SECONDS then
+		return cached.value
+	end
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local value = stanceFactor(player)
+	if root and root:IsA("BasePart") then
+		local dark = JoeConfig.Perception.DarkFactor
+		value *= dark + (1 - dark) * lightLevelAt(root.Position)
+	end
+	exposureCache[player] = { at = now, value = value }
+	return value
+end
+
+local function suspicionOf(player: Player): number
+	local bound = controller
+	local perception = bound and bound.perception
+	if not perception or BLIND_STATES[bound.state] or not Loader.RoundService:IsInRound(player) then
+		return 0
+	end
+	if HUNTING_STATES[bound.state] and perception:GetTargetPlayer() == player then
+		return 1
+	end
+	local record = perception:GetSightRecord(player)
+	return if record then math.clamp(record.confidence, 0, 1) else 0
+end
+
+local function hintFor(player: Player): { [string]: any }?
+	local joeAt = JoeService:Position()
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not joeAt or not root or not root:IsA("BasePart") then
+		return nil
+	end
+	local offset = joeAt - root.Position
+	local flat = Vector3.new(offset.X, 0, offset.Z)
+	local direction = if flat.Magnitude > 0.01 then flat.Unit else Vector3.zero
+	local record = controller and controller.perception:GetSightRecord(player)
+	return {
+		distance = math.floor(offset.Magnitude + 0.5),
+		dirX = direction.X,
+		dirZ = direction.Z,
+		visible = record ~= nil and (record.lastFraction or 0) > 0,
+	}
+end
+
+local function sendSuspicion()
+	for _, player in Players:GetPlayers() do
+		local raw = suspicionOf(player)
+		local value = math.floor(raw / SUSPICION_STEP + 0.5) * SUSPICION_STEP
+		if value ~= (sentSuspicion[player] or 0) then
+			sentSuspicion[player] = value
+			SuspicionUpdate:FireClient(player, { value = value })
+		end
+
+		local hint = if raw >= JoeConfig.Suspicion.SuspiciousAt then hintFor(player) else nil
+		if hint then
+			hinting[player] = true
+			JoeHint:FireClient(player, hint)
+		elseif hinting[player] then
+			hinting[player] = nil
+			JoeHint:FireClient(player, { distance = -1 })
+		end
+	end
 end
 
 local function bind(joeModel: Model, bound: any)
@@ -134,10 +254,20 @@ function JoeService:Stun(player: Player?, cause: GameEvents.StunCause, from: Vec
 	end
 
 	local seconds = JoeConfig.Stun[cause]
-	if type(seconds) == "number" and player then
-		seconds *= Loader.ClassService:Perk(player, "StunDurationMul")
+	if type(seconds) ~= "number" then
+		return false, "Busy"
 	end
-	if type(seconds) ~= "number" or not controller:Stun(seconds) then
+	local stun = JoeConfig.Stun
+	seconds *= math.max(stun.DiminishFactor ^ stunsThisRound, stun.DiminishFloor)
+	local attackerAt: Vector3? = from
+	if player then
+		seconds *= Loader.ClassService:Perk(player, "StunDurationMul")
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if not attackerAt and root and root:IsA("BasePart") then
+			attackerAt = root.Position
+		end
+	end
+	if not controller:Stun(seconds, player, attackerAt) then
 		return false, "Busy"
 	end
 
@@ -148,7 +278,7 @@ function JoeService:Stun(player: Player?, cause: GameEvents.StunCause, from: Vec
 	immuneUntil = TimerKit.Start(seconds + JoeConfig.Stun.ImmunitySeconds)
 	GameEvents.JoeStunned:Fire(player, cause, seconds)
 	JoeStunnedPacket:Fire({ seconds = seconds, cause = cause })
-	log:Info("Joe stunned for %ds by %s (%s)", seconds, if player then player.Name else "the house", cause)
+	log:Info("Joe stunned for %.1fs by %s (%s)", seconds, if player then player.Name else "the house", cause)
 	return true, nil
 end
 
@@ -196,13 +326,13 @@ function JoeService:Start()
 		-- Only the round's players can draw Joe; the tutorial's noises belong to its own puppet.
 		if player and Loader.RoundService:IsInRound(player) then
 			local ClassService = Loader.ClassService
-			local strength = noiseStrength(kind, loudness) * ClassService:Perk(player, "NoiseMul")
+			local strength = StimulusKit.Strength(kind, loudness) * ClassService:Perk(player, "NoiseMul")
 			local linger = nil
 			if kind == THROW_NOISE then
 				strength *= ClassService:Perk(player, "ThrowNoiseMul")
 				linger = ClassService:Perk(player, "DistractLingerMul")
 			end
-			Awareness.ReportNoise(player, position, strength, kind == GLOBAL_NOISE, linger)
+			Awareness.ReportNoise(player, position, strength, kind == GLOBAL_NOISE, linger, kind)
 		end
 	end)
 
@@ -222,6 +352,19 @@ function JoeService:Start()
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		stunsByPlayer[player] = nil
+		sentSuspicion[player] = nil
+		hinting[player] = nil
+		exposureCache[player] = nil
+	end)
+	TargetModifiers.SetExposure(exposureOf)
+	task.spawn(function()
+		while true do
+			task.wait(SUSPICION_SEND_SECONDS)
+			local ok, problem = xpcall(sendSuspicion, debug.traceback)
+			if not ok then
+				log:Warn("suspicion send failed: %s", tostring(problem))
+			end
+		end
 	end)
 	ControllerRegistry.Observe(bind)
 end
