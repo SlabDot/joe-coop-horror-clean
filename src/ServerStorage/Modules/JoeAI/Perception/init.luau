@@ -483,6 +483,10 @@ function Perception.ClearCues(self: any)
 	self.visualCue = nil
 	self.noiseCue = nil
 	table.clear(self.noiseQueue)
+	table.clear(self.sourceHeardAt)
+	table.clear(self.playerHeardAt)
+	self.lastReanchorAt = -math.huge
+	self.onEdgeUntil = -math.huge
 	self.changeCue = nil
 end
 

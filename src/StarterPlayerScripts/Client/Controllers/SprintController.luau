@@ -42,8 +42,15 @@ local function isToggle(): boolean
 	return GameConfig.Mobile.SprintIsToggle and UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 end
 
+local function typing(): boolean
+	return UserInputService:GetFocusedTextBox() ~= nil
+end
+
 local function onAction(_: string, state: Enum.UserInputState): Enum.ContextActionResult?
 	if state == Enum.UserInputState.Begin then
+		if typing() then
+			return Enum.ContextActionResult.Pass
+		end
 		send(if isToggle() then not held else true)
 	elseif state ~= Enum.UserInputState.Change and not isToggle() then
 		send(false)
@@ -56,7 +63,7 @@ function SprintController:IsCrouched(): boolean
 end
 
 local function onCrouchAction(_: string, state: Enum.UserInputState): Enum.ContextActionResult?
-	if state == Enum.UserInputState.Begin then
+	if state == Enum.UserInputState.Begin and not typing() then
 		CrouchIntent:Fire({ crouching = not crouched })
 	end
 	return Enum.ContextActionResult.Pass

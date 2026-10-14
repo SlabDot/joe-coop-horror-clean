@@ -293,10 +293,11 @@ function JoeAwarenessController:Start()
 		if type(data) ~= "table" then
 			return
 		end
-		inMatch = RoundView.InMatch(data, Players.LocalPlayer.UserId)
+		inMatch = RoundView.StatusOf(data, Players.LocalPlayer.UserId) == "Alive"
 		if not inMatch then
 			target = 0
 			hintDirection = nil
+			hintSeesYou = false
 		end
 	end)
 

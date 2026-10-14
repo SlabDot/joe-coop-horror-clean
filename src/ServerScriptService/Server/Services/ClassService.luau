@@ -198,7 +198,9 @@ function ClassService:Grant(player: Player, classId: string): boolean
 	if not self:IsAvailable(classId) or not PlayerProfile.IsLoaded(player) then
 		return false
 	end
-	Loader.DataManager:SetValue(player, `OwnedClasses.{classId}`, true)
+	if Loader.DataManager:SetValue(player, `OwnedClasses.{classId}`, true) == nil then
+		return false
+	end
 	GameEvents.ClassUnlocked:Fire(player, classId :: any)
 	self:SendSnapshot(player)
 	return true
