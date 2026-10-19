@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Master Key",
-	Icon = "",
+	Icon = ImagesConfig.Craft("UniversalKey"),
 	Description = "Cut from the blank. Opens any one padlock or door.",
 	Required = {
 		KeyBlank = 1,

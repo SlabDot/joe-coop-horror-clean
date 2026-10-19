@@ -7,7 +7,9 @@ local TweenService = game:GetService("TweenService")
 local Loader = require(ReplicatedStorage:WaitForChild("ModuleLoader"))
 require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
+local Format = require(ReplicatedStorage.Shared.Util.Format)
 local HudKit = require(ReplicatedStorage.Shared.Util.HudKit)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local ResultsConfig = require(ReplicatedStorage.Shared.Config.ResultsConfig)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
@@ -31,6 +33,18 @@ local COUNTDOWN_PULSE_FROM = 5
 local STAGE_LINE_Y = 0.05
 local UNLOCK_LINE_Y = 0.93
 local EXTRA_LINE_HEIGHT = 0.08
+-- The card has no free space for the payout, so it sits in a column beside the card, in card scale.
+local BREAKDOWN_GAP = 0.03
+local BREAKDOWN_WIDTH = 0.55
+local BREAKDOWN_PADDING = 0.06
+local MAX_PAYOUT_LINES = 12
+local MAX_LABEL_LENGTH = 32
+local MAX_AMOUNT = 1e9
+-- Payout lines plus the total and XP rows.
+local ROW_HEIGHT = 1 / (MAX_PAYOUT_LINES + 2)
+
+type PayoutLine = { label: string, amount: number }
+type Payout = { lines: { PayoutLine }, currency: number, xp: number }
 
 local RespawnController = {}
 
@@ -54,6 +68,8 @@ local hiddenHud: { GuiObject } = {}
 
 local stageLine: TextLabel? = nil
 local unlockLine: TextLabel? = nil
+local breakdown: Frame? = nil
+local rowStyle: TextLabel? = nil
 local playedStage: number? = nil
 local trackedMatch: any = nil
 local highestEscaped: number? = nil
@@ -91,6 +107,137 @@ local function extraLine(template: TextLabel, name: string, y: number): TextLabe
 	line.Text = ""
 	line.Parent = template.Parent
 	return line
+end
+
+local function amountOf(value: any): number?
+	if type(value) ~= "number" or value ~= value or math.abs(value) > MAX_AMOUNT then
+		return nil
+	end
+	return math.floor(value)
+end
+
+local function payoutOf(data: { [any]: any }): Payout?
+	local currency, xp = amountOf(data.currency), amountOf(data.xp)
+	if not currency or not xp then
+		return nil
+	end
+	local lines: { PayoutLine } = {}
+	if type(data.lines) == "table" then
+		for _, line in ipairs(data.lines) do
+			if #lines >= MAX_PAYOUT_LINES then
+				break
+			end
+			local amount = if type(line) == "table" then amountOf(line.amount) else nil
+			if amount and type(line.label) == "string" then
+				table.insert(lines, { label = string.sub(line.label, 1, MAX_LABEL_LENGTH), amount = amount })
+			end
+		end
+	end
+	return { lines = lines, currency = currency, xp = xp }
+end
+
+local function signed(amount: number): string
+	return (if amount < 0 then "-" else "+") .. Format.Comma(math.abs(amount))
+end
+
+local function styledLabel(template: TextLabel, parent: Instance, text: string, xAlign: Enum.TextXAlignment): TextLabel
+	local label = template:Clone()
+	label.AnchorPoint = Vector2.new(if xAlign == Enum.TextXAlignment.Right then 1 else 0, 0.5)
+	label.TextXAlignment = xAlign
+	label.TextScaled = true
+	label.Text = text
+	label.Parent = parent
+	return label
+end
+
+local function addRow(order: number, label: string, amount: string, icon: string?, color: Color3?)
+	local frame, style = breakdown, rowStyle
+	if not frame or not style then
+		return
+	end
+	local row = Instance.new("Frame")
+	row.Name = "Row"
+	row.BackgroundTransparency = 1
+	row.LayoutOrder = order
+	row.Size = UDim2.fromScale(1, ROW_HEIGHT)
+
+	local name = styledLabel(style, row, label, Enum.TextXAlignment.Left)
+	name.Position = UDim2.fromScale(0, 0.5)
+	name.Size = UDim2.fromScale(0.62, 1)
+
+	local value = styledLabel(style, row, amount, Enum.TextXAlignment.Right)
+	value.Position = UDim2.fromScale(if icon then 0.86 else 1, 0.5)
+	value.Size = UDim2.fromScale(0.34, 1)
+
+	if icon then
+		local image = Instance.new("ImageLabel")
+		image.BackgroundTransparency = 1
+		image.AnchorPoint = Vector2.new(1, 0.5)
+		image.Position = UDim2.fromScale(1, 0.5)
+		image.Size = UDim2.fromScale(0.12, 0.8)
+		image.Image = icon
+		image.ScaleType = Enum.ScaleType.Fit
+		image.Parent = row
+	end
+	if color then
+		name.TextColor3 = color
+		value.TextColor3 = color
+	end
+	row.Parent = frame
+end
+
+local function paintPayout(payout: Payout?)
+	local frame = breakdown
+	if not frame then
+		return
+	end
+	HudKit.ClearNamed(frame, "Row")
+	frame.Visible = payout ~= nil
+	if not payout then
+		return
+	end
+	local icon = ImagesConfig.Icon("Currency")
+	for index, line in payout.lines do
+		addRow(index, line.label, signed(line.amount), icon)
+	end
+	addRow(MAX_PAYOUT_LINES + 1, "Total", signed(payout.currency), icon, WorldLabel.Accent)
+	addRow(MAX_PAYOUT_LINES + 2, "XP", signed(payout.xp) .. " XP", nil, WorldLabel.Good)
+end
+
+local function buildBreakdown(card: Frame, style: TextLabel): Frame
+	local frame = Instance.new("Frame")
+	frame.Name = "Breakdown"
+	frame.AnchorPoint = Vector2.new(0, 0.5)
+	frame.Position = UDim2.fromScale(1 + BREAKDOWN_GAP, 0.5)
+	frame.Size = UDim2.fromScale(BREAKDOWN_WIDTH, 1)
+	frame.BackgroundColor3 = card.BackgroundColor3
+	frame.BackgroundTransparency = card.BackgroundTransparency
+	frame.BorderSizePixel = 0
+	frame.Visible = false
+	for _, child in card:GetChildren() do
+		if child:IsA("UICorner") or child:IsA("UIStroke") or child:IsA("UIGradient") then
+			child:Clone().Parent = frame
+		end
+	end
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(BREAKDOWN_PADDING, 0)
+	padding.PaddingBottom = UDim.new(BREAKDOWN_PADDING, 0)
+	padding.PaddingLeft = UDim.new(BREAKDOWN_PADDING, 0)
+	padding.PaddingRight = UDim.new(BREAKDOWN_PADDING, 0)
+	padding.Parent = frame
+
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Parent = frame
+
+	local template = style:Clone()
+	template.Name = "Text"
+	template.Text = ""
+	rowStyle = template
+	frame.Parent = card
+	return frame
 end
 
 local function unlockText(): string
@@ -184,7 +331,7 @@ function RespawnController:IsOpen(): boolean
 	return panel ~= nil and panel.Visible
 end
 
-function RespawnController:Show(outcome: string?, status: string?)
+function RespawnController:Show(outcome: string?, status: string?, payout: Payout?)
 	local frame, card = panel, holder
 	if not frame or not card then
 		return
@@ -198,6 +345,7 @@ function RespawnController:Show(outcome: string?, status: string?)
 	paintTimer()
 	paintPlayAgain()
 	paintStage()
+	paintPayout(payout)
 
 	if frame.Visible then
 		return
@@ -219,6 +367,7 @@ function RespawnController:Show(outcome: string?, status: string?)
 	UIAnim.Stamp(quoteLabel, 0.82, 0.26)
 	UIAnim.Stagger(buttonRow, { delay = 0.36, step = 0.08, from = 0.72 })
 	UIAnim.Stamp(timerLabel, 0.85, 0.52)
+	UIAnim.Stagger(breakdown, { delay = 0.44, step = 0.05, from = 0.6 })
 
 	RequestQueue:Fire({})
 end
@@ -237,6 +386,7 @@ function RespawnController:Hide()
 			frame.BackgroundTransparency = backdropAlpha
 			-- A cascade interrupted by the close would leave its buttons shrunk.
 			UIAnim.SettleStagger(buttonRow)
+			UIAnim.SettleStagger(breakdown)
 		end)
 		return
 	end
@@ -269,6 +419,7 @@ function RespawnController:Start()
 			local unlock = extraLine(quoteLabel, "UnlockLine", UNLOCK_LINE_Y)
 			unlock.TextColor3 = WorldLabel.Good
 			unlockLine = unlock
+			breakdown = buildBreakdown(card, quoteLabel)
 		end
 
 		buttonRow = frameOf(card, "Frame")
@@ -299,7 +450,7 @@ function RespawnController:Start()
 		end
 		wantsQueue = false
 		lastTick = -1
-		self:Show(data.outcome, data.status)
+		self:Show(data.outcome, data.status, payoutOf(data))
 	end)
 
 	RoundState.OnClientEvent:Connect(function(data: any)

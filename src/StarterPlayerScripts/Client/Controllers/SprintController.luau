@@ -37,8 +37,11 @@ function SprintController:IsHeld(): boolean
 	return held
 end
 
--- Touch has no shift key, so the same action toggles there instead of tracking a hold.
-local function isToggle(): boolean
+-- Touch has no shift key and holding a stick click is tiring, so those toggle instead of tracking a hold.
+local function isToggle(input: InputObject?): boolean
+	if input and input.KeyCode == Enum.KeyCode.ButtonL3 then
+		return true
+	end
 	return GameConfig.Mobile.SprintIsToggle and UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 end
 
@@ -46,13 +49,13 @@ local function typing(): boolean
 	return UserInputService:GetFocusedTextBox() ~= nil
 end
 
-local function onAction(_: string, state: Enum.UserInputState): Enum.ContextActionResult?
+local function onAction(_: string, state: Enum.UserInputState, input: InputObject?): Enum.ContextActionResult?
 	if state == Enum.UserInputState.Begin then
 		if typing() then
 			return Enum.ContextActionResult.Pass
 		end
-		send(if isToggle() then not held else true)
-	elseif state ~= Enum.UserInputState.Change and not isToggle() then
+		send(if isToggle(input) then not held else true)
+	elseif state ~= Enum.UserInputState.Change and not isToggle(input) then
 		send(false)
 	end
 	return Enum.ContextActionResult.Pass
@@ -88,9 +91,9 @@ function SprintController:Init() end
 
 function SprintController:Start()
 	-- CreateTouchButton gives phones the button the keyboard gets for free.
-	ContextActionService:BindAction(ACTION_NAME, onAction, true, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift)
+	ContextActionService:BindAction(ACTION_NAME, onAction, true, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL3)
 	ContextActionService:SetTitle(ACTION_NAME, "Sprint")
-	ContextActionService:BindAction(CROUCH_ACTION, onCrouchAction, true, Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonL3)
+	ContextActionService:BindAction(CROUCH_ACTION, onCrouchAction, true, Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonR3)
 	ContextActionService:SetTitle(CROUCH_ACTION, "Crouch")
 
 	local player = Players.LocalPlayer

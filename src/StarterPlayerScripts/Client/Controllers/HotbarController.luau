@@ -31,7 +31,7 @@ local NUMBER_KEYS: { Enum.KeyCode } = {
 }
 local USE_INPUTS = { Enum.UserInputType.MouseButton1 }
 local USE_KEYS = { Enum.KeyCode.ButtonR2 }
-local DROP_KEYS = { Enum.KeyCode.Backspace, Enum.KeyCode.ButtonR3 }
+local DROP_KEYS = { Enum.KeyCode.Backspace, Enum.KeyCode.DPadLeft }
 local CYCLE_PREVIOUS = Enum.KeyCode.ButtonL1
 local CYCLE_NEXT = Enum.KeyCode.ButtonR1
 -- A tap or click at a timed prompt still finishes the hold: it ends this long after the prompt's duration.
@@ -61,6 +61,9 @@ local REASON_TEXT: { [string]: string } = {
 	Immune = "Joe can't be stunned again yet.",
 	RoundCap = "Joe can't be stunned again this round.",
 	PlayerCap = "You've stunned Joe enough this round.",
+	DisabledCap = "Joe has been stunned enough this round.",
+	PointCooldown = "That was just sprung. Give it a minute.",
+	PlayerCooldown = "Wait a moment before rigging again.",
 	Busy = "Joe can't be stunned right now.",
 }
 local WHERE_TO_USE: { [string]: string } = {

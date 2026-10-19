@@ -31,7 +31,7 @@ Packet("LeaveQueue", Packet.Any) -- client -> server {}
 
 Packet("RoundState", Packet.Any) -- server -> all { phase, startedAt, duration, stage, players = { { userId, status } } }
 Packet("RequestRoundState", Packet.Any) -- client -> server {}
-Packet("RoundResult", Packet.Any) -- server -> client { outcome, escaped, caught, currency, xp, secrets }
+Packet("RoundResult", Packet.Any) -- server -> client { outcome, status, matchId, secondsLeft, currency, xp, lines = { { label, amount } } }
 
 Packet("JoeStateChanged", Packet.Any) -- server -> all { state, room?, awayUntil? }
 Packet("JoeHint", Packet.Any) -- server -> one client { distance, dirX, dirZ, visible } perception cue only

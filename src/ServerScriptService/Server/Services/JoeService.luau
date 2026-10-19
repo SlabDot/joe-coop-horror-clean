@@ -11,6 +11,7 @@ local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local JoeConfig = require(ReplicatedStorage.Shared.Config.JoeConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
+local RoomGraph = require(ReplicatedStorage.Shared.Config.RoomGraph)
 local StimulusKit = require(ReplicatedStorage.Shared.Util.StimulusKit)
 local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 local Awareness = require(ServerStorage.Modules.JoeAI.Awareness)
@@ -41,6 +42,7 @@ local log = Log.new("JoeService")
 local controller: any = nil
 local model: Model? = nil
 local stunsThisRound = 0
+local stunSecondsThisRound = 0
 local stunsByPlayer: { [Player]: number } = {}
 local immuneUntil: TimerKit.Timer? = nil
 local sentSuspicion: { [Player]: number } = {}
@@ -74,6 +76,21 @@ local function applyStage(bound: any)
 	bound:SetPlaceFilter(function(position: Vector3): boolean
 		return Loader.StageService:IsOpenAt(position)
 	end)
+end
+
+local function wallMul(position: Vector3): number
+	local joeAt = JoeService:Position()
+	local HouseService = Loader.HouseService
+	if not joeAt or not HouseService then
+		return 1
+	end
+	local noiseRoom = HouseService:RoomAt(position)
+	local joeRoom = HouseService:RoomAt(joeAt)
+	local hops = noiseRoom and joeRoom and RoomGraph.Hops(noiseRoom, joeRoom)
+	if not hops or hops <= 1 then
+		return 1
+	end
+	return JoeConfig.HearingPerWallMul ^ (hops - 1)
 end
 
 -- True means this grab ends the player's round, which is what tells the jumpscare to finish them.
@@ -245,6 +262,10 @@ function JoeService:Stun(player: Player?, cause: GameEvents.StunCause, from: Vec
 	if stunsThisRound >= JoeConfig.Stun.MaxPerRound then
 		return false, "RoundCap"
 	end
+	local disabledLeft = JoeConfig.Stun.MaxDisabledSecondsPerRound - stunSecondsThisRound
+	if disabledLeft <= 0 then
+		return false, "DisabledCap"
+	end
 	if player and (stunsByPlayer[player] or 0) >= JoeConfig.Stun.MaxPerPlayer then
 		return false, "PlayerCap"
 	end
@@ -267,11 +288,13 @@ function JoeService:Stun(player: Player?, cause: GameEvents.StunCause, from: Vec
 			attackerAt = root.Position
 		end
 	end
+	seconds = math.min(seconds, disabledLeft)
 	if not controller:Stun(seconds, player, attackerAt) then
 		return false, "Busy"
 	end
 
 	stunsThisRound += 1
+	stunSecondsThisRound += seconds
 	if player then
 		stunsByPlayer[player] = (stunsByPlayer[player] or 0) + 1
 	end
@@ -326,7 +349,11 @@ function JoeService:Start()
 		-- Only the round's players can draw Joe; the tutorial's noises belong to its own puppet.
 		if player and Loader.RoundService:IsInRound(player) then
 			local ClassService = Loader.ClassService
+			local isGlobal = kind == GLOBAL_NOISE
 			local strength = StimulusKit.Strength(kind, loudness) * ClassService:Perk(player, "NoiseMul")
+			if not isGlobal then
+				strength *= wallMul(position)
+			end
 			local linger = nil
 			if kind == THROW_NOISE then
 				strength *= ClassService:Perk(player, "ThrowNoiseMul")
@@ -338,6 +365,7 @@ function JoeService:Start()
 
 	GameEvents.RoundStarted:Connect(function()
 		stunsThisRound = 0
+		stunSecondsThisRound = 0
 		table.clear(stunsByPlayer)
 		immuneUntil = nil
 		if controller then

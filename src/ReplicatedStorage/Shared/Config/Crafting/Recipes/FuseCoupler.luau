@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Fuse Coupler",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Fuse"),
 	Description = "The fuse box takes this and nothing else.",
 	Required = {
 		Fuse = 1,

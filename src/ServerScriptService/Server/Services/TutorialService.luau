@@ -17,11 +17,12 @@ local Steps = require(ReplicatedStorage.Shared.Config.TutorialSteps)
 
 local Tutorial = Packet("Tutorial")
 local Notify = Packet("Notify")
+local SuspicionUpdate = Packet("SuspicionUpdate")
 
 -- ServerStorage.Tutorial holds the practice house template and, optionally, a Joe rig for it.
 -- The template's parts are found by name, not by tag, so a cloned house never feeds the round's
 -- tag-driven systems. Names: Spawn, Materials (parts with MaterialId), BackBoards, Laser, Locker,
--- LockerInside, JoeSeat, JoeCheck, Key, FrontDoor, Exit, and Restart<step> parts.
+-- LockerInside, JoeSeat, JoeCheck, Key, FrontDoor, Exit, and each step's `restart` marker.
 local TEMPLATE_FOLDER = "Tutorial"
 local TEMPLATE_NAME = "PracticeHouse"
 local JOE_NAME = "Joe"
@@ -44,6 +45,10 @@ local REPLAY_COOLDOWN = 3
 local BODY_PARTS: { [string]: boolean } = { HumanoidRootPart = true, Torso = true }
 local SHOWN_HEAD = "NORMAL"
 local HEAD_ROOT = "root"
+local SUSPICION_STEP = 0.02
+local EYE_HEIGHT = 2
+local CAUGHT_TEXT = "Joe caught you! Try that step again."
+local SEEN_TEXT = "Joe saw you! Crouch and keep out of his sight."
 
 type JoeMode = "Seated" | "Walking" | "Searching" | "Distracted"
 
@@ -65,6 +70,8 @@ type Session = {
 	exitHeld: number,
 	rewarded: boolean,
 	graceUntil: number,
+	suspicion: number,
+	sentSuspicion: number,
 }
 
 local TutorialService = {}
@@ -90,6 +97,7 @@ local STEP = {
 	BreakIn = stepIndex("BreakIn"),
 	Trap = stepIndex("Trap"),
 	Hide = stepIndex("Hide"),
+	Crouch = stepIndex("Crouch"),
 	Sneak = stepIndex("Sneak"),
 	Escape = stepIndex("Escape"),
 	Done = stepIndex("Done"),
@@ -104,6 +112,11 @@ local function find(session: Session, name: string): BasePart?
 		return found.PrimaryPart or found:FindFirstChildWhichIsA("BasePart", true)
 	end
 	return nil
+end
+
+local function restartPart(session: Session): BasePart?
+	local marker = Steps.Steps[session.step].restart
+	return (marker and find(session, marker)) or find(session, "Spawn")
 end
 
 local function rootOf(player: Player): BasePart?
@@ -387,14 +400,63 @@ function TutorialService:_targetFor(session: Session): BasePart?
 	return nil
 end
 
-function TutorialService:_enter(session: Session, step: number)
+local function sendSuspicion(session: Session, value: number)
+	local rounded = math.floor(value / SUSPICION_STEP + 0.5) * SUSPICION_STEP
+	if rounded == session.sentSuspicion or not session.player.Parent then
+		return
+	end
+	session.sentSuspicion = rounded
+	SuspicionUpdate:FireClient(session.player, { value = rounded })
+end
+
+local function canSee(session: Session, from: Vector3, root: BasePart): boolean
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = {}
+	local joe, character, laser = session.joe, session.player.Character, find(session, "Laser")
+	if joe then
+		table.insert(ignore, joe)
+	end
+	if character then
+		table.insert(ignore, character)
+	end
+	if laser then
+		table.insert(ignore, laser)
+	end
+	params.FilterDescendantsInstances = ignore
+	return Workspace:Raycast(from, root.Position - from, params) == nil
+end
+
+-- A stand-in for Joe's real sight, simple enough to always teach the same thing: crouching keeps
+-- the meter low, walking in the open fills it.
+function TutorialService:_watch(session: Session, root: BasePart, delta: number): number
+	local joe = joeRoot(session)
+	local tuning = Steps.Joe
+	if not joe or session.joeMode == "Distracted" or session.hidden then
+		return math.max(0, session.suspicion - tuning.SuspicionDecay * delta)
+	end
+	local eye = joe.Position + Vector3.new(0, EYE_HEIGHT, 0)
+	local distance = (root.Position - eye).Magnitude
+	if distance > tuning.SightRadius or not canSee(session, eye, root) then
+		return math.max(0, session.suspicion - tuning.SuspicionDecay * delta)
+	end
+	local stance = Loader.SprintService:StanceOf(session.player)
+	local closeness = 2 - distance / tuning.SightRadius
+	return math.min(1, session.suspicion + tuning.SuspicionGain * (tuning.StanceMul[stance] or 1) * closeness * delta)
+end
+
+function TutorialService:_enter(session: Session, step: number, restarting: boolean?)
 	session.step = step
 	session.token += 1
 	session.exitHeld = 0
-	Loader.DataManager:SetValue(session.player, "Tutorial.Step", step)
-	local Analytics = Loader.AnalyticsService
-	if Analytics then
-		Analytics:LogTutorialStep(session.player, Steps.Steps[step].id)
+	session.suspicion = 0
+	sendSuspicion(session, 0)
+	if not restarting then
+		Loader.DataManager:SetValue(session.player, "Tutorial.Step", step)
+		local Analytics = Loader.AnalyticsService
+		if Analytics then
+			Analytics:LogTutorialStep(session.player, Steps.Steps[step].id)
+		end
 	end
 	self:_send(session, self:_targetFor(session))
 
@@ -405,11 +467,9 @@ function TutorialService:_enter(session: Session, step: number)
 		local distraction = Steps.Distraction
 		if not InventoryService:FindItem(session.player, distraction) then
 			local recipe = CraftingConfig.GetRecipe(distraction)
-			InventoryService:AddItem(session.player, distraction, if recipe then recipe.Charges else 1)
-			Notify:FireClient(session.player, {
-				text = `You got a {itemName(distraction)}. Press its number to hold it, then click to throw it.`,
-				kind = "info",
-			})
+			if InventoryService:AddItem(session.player, distraction, if recipe then recipe.Charges else 1) then
+				Notify:FireClient(session.player, { text = `You got a {itemName(distraction)}.`, kind = "info" })
+			end
 		end
 	elseif step == STEP.Done then
 		self:_finish(session)
@@ -421,8 +481,8 @@ function TutorialService:_advance(session: Session)
 end
 
 -- Caught: back to the start of the step, Joe back in his chair, nothing lost.
-function TutorialService:_caught(session: Session)
-	Notify:FireClient(session.player, { text = "Joe caught you! Try that step again.", kind = "error" })
+function TutorialService:_caught(session: Session, message: string)
+	Notify:FireClient(session.player, { text = message, kind = "error" })
 	self:_unhide(session)
 	session.graceUntil = math.huge
 	session.joeToken += 1
@@ -431,7 +491,7 @@ function TutorialService:_caught(session: Session)
 	if chair then
 		placeJoe(session, chair)
 	end
-	local restart = find(session, `Restart{session.step}`) or find(session, "Spawn")
+	local restart = restartPart(session)
 	local token = session.token
 	-- seat() can yield while the area streams in; the shared tick loop must not wait on it.
 	task.spawn(function()
@@ -440,7 +500,7 @@ function TutorialService:_caught(session: Session)
 		end
 		session.graceUntil = os.clock() + CATCH_GRACE_SECONDS
 		if sessions[session.player] == session and session.token == token then
-			self:_enter(session, session.step)
+			self:_enter(session, session.step, true)
 		end
 	end)
 end
@@ -462,7 +522,7 @@ function TutorialService:_joeHunt(session: Session)
 		local root = rootOf(session.player)
 		local joe = joeRoot(session)
 		if root and joe and not session.hidden and (root.Position - joe.Position).Magnitude <= Steps.Joe.SpotRadius then
-			self:_caught(session)
+			self:_caught(session, CAUGHT_TEXT)
 			return
 		end
 		task.wait(Steps.Joe.SearchSeconds)
@@ -539,6 +599,9 @@ function TutorialService:_hide(session: Session)
 	setHidden(session, true)
 	character:PivotTo(inside.CFrame)
 	root.Anchored = true
+	if session.step == STEP.Hide then
+		self:_send(session, nil)
+	end
 end
 
 function TutorialService:_onPrompt(player: Player, prompt: ProximityPrompt)
@@ -578,6 +641,9 @@ function TutorialService:_onPrompt(player: Player, prompt: ProximityPrompt)
 	elseif role == "Locker" then
 		if session.hidden then
 			self:_unhide(session)
+			if session.step == STEP.Hide then
+				self:_send(session, self:_targetFor(session))
+			end
 		else
 			self:_hide(session)
 		end
@@ -615,12 +681,26 @@ function TutorialService:_tick(session: Session)
 			Notify:FireClient(session.player, { text = "You tripped the laser alarm!", kind = "error" })
 			self:_advance(session)
 		end
+	elseif step == STEP.Crouch then
+		if not session.hidden and Loader.SprintService:IsCrouching(session.player) then
+			self:_advance(session)
+		end
 	elseif step == STEP.Hide or step == STEP.Sneak then
 		local joe = joeRoot(session)
-		local inGrace = os.clock() < session.graceUntil
-		if joe and not inGrace and not session.hidden and session.joeMode ~= "Distracted" then
+		if os.clock() < session.graceUntil then
+			return
+		end
+		if joe and not session.hidden and session.joeMode ~= "Distracted" then
 			if (root.Position - joe.Position).Magnitude <= Steps.Joe.CatchRadius then
-				self:_caught(session)
+				self:_caught(session, CAUGHT_TEXT)
+				return
+			end
+		end
+		if step == STEP.Sneak then
+			session.suspicion = self:_watch(session, root, TICK_SECONDS)
+			sendSuspicion(session, session.suspicion)
+			if session.suspicion >= 1 then
+				self:_caught(session, SEEN_TEXT)
 			end
 		end
 	elseif step == STEP.Escape then
@@ -747,6 +827,8 @@ function TutorialService:Begin(player: Player): boolean
 		exitHeld = 0,
 		rewarded = self:IsTutorialCompleted(player),
 		graceUntil = 0,
+		suspicion = 0,
+		sentSuspicion = 0,
 	}
 	sessions[player] = session
 	if not self:_build(session) then
@@ -782,6 +864,7 @@ function TutorialService:_end(player: Player)
 		root.Anchored = false
 	end
 	session.janitor:Destroy()
+	sendSuspicion(session, 0)
 	if player.Parent then
 		Loader.InventoryService:Clear(player)
 		self:_sendInactive(player)
@@ -931,7 +1014,7 @@ function TutorialService:Start()
 			end
 			setHidden(session, false)
 			session.graceUntil = math.huge
-			local restart = find(session, `Restart{session.step}`) or find(session, "Spawn")
+			local restart = restartPart(session)
 			task.defer(function()
 				if restart then
 					seat(player, restart)

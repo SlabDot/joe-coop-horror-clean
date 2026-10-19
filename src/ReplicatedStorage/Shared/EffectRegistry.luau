@@ -45,6 +45,7 @@ EffectRegistry.Sounds = {
 	JoeStun        = { SoundId = 0, Volume = 0.90, RollOffMax = 100 },
 	JoeFootstep    = { SoundId = 0, Volume = 0.55, PitchRange = { 0.92, 1.08 }, RollOffMax = 70 },
 	CarStart       = { SoundId = 0, Volume = 0.85, RollOffMax = 220 },
+	CarReturn      = { SoundId = 139971563781873, Volume = 0.8, RollOffMax = 0 },
 	TrapTrigger    = { SoundId = 0, Volume = 0.80, RollOffMax = 80 },
 	Heartbeat      = { SoundId = 0, Volume = 0.50, Looped = true, RollOffMax = 0 },
 	ObjectiveDone  = { SoundId = 0, Volume = 0.80, Library = "Prize" },
@@ -108,6 +109,9 @@ EffectRegistry.Effects = {
 	CarStart = {
 		Sound = "CarStart",
 		Shake = { magnitude = 0.25, duration = 0.8, radius = 120 },
+	},
+	CarReturn = {
+		Sound = "CarReturn",
 	},
 	ObjectiveComplete = {
 		Sound = "ObjectiveDone",

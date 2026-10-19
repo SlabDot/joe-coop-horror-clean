@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Smoke Can",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Smoke"),
 	Description = "Breaks line of sight in a room. Buys seconds, not safety.",
 	Required = {
 		Solvent = 1,

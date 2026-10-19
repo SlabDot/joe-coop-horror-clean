@@ -155,15 +155,22 @@ local function findRow(id: string): JoeConfig.RoutineActivity?
 end
 
 -- Weighted by the room's authored weight, how recently Joe was there, and how far it is. Every
--- pick lets every other room recover toward full weight, which is what breaks a fixed loop.
+-- pick lets every other room recover toward full weight, which is what breaks a fixed loop. A room
+-- left unvisited past MaxRoomUnvisitedSeconds is picked outright so no room is starved forever.
 local function pickRoom(self: any, exclude: {[string]: boolean}): RoomBounds?
 	local rooms = roomsOf(self)
 	local here = currentRoomId(self)
 	local now = os.clock()
-	local falloff = positiveNumber(routineConfig().RoomDistanceFalloff) or math.huge
+	local routine = routineConfig()
+	local falloff = positiveNumber(routine.RoomDistanceFalloff) or math.huge
 	local candidates: {{room: RoomBounds, weight: number}} = {}
 	local total = 0
+	local mostNeglected: RoomBounds? = nil
+	local mostNeglectedFor = positiveNumber(routine.MaxRoomUnvisitedSeconds) or math.huge
 	for id, room in rooms do
+		if self.lastVisitedAt[id] == nil then
+			self.lastVisitedAt[id] = now
+		end
 		if id == here or exclude[id] or now < (self.roomFailedUntil[id] or 0) or not self:AllowsPlace(room.center) then
 			continue
 		end
@@ -174,7 +181,15 @@ local function pickRoom(self: any, exclude: {[string]: boolean}): RoomBounds?
 		if weight > 0 then
 			total += weight
 			table.insert(candidates, {room = room, weight = weight})
+			local unvisitedFor = now - self.lastVisitedAt[id]
+			if unvisitedFor >= mostNeglectedFor then
+				mostNeglected = room
+				mostNeglectedFor = unvisitedFor
+			end
 		end
+	end
+	if mostNeglected then
+		return mostNeglected
 	end
 	local roll = self.random:NextNumber() * total
 	for _, candidate in candidates do
@@ -194,6 +209,7 @@ local function recordVisit(self: any, roomId: string)
 		self.roomRecency[id] = math.min(1, (self.roomRecency[id] or 1) + recovery)
 	end
 	self.roomRecency[roomId] = math.min(1, positiveNumber(routine.RecencyPenalty) or 1)
+	self.lastVisitedAt[roomId] = os.clock()
 end
 
 local function pickPoint(self: any, room: RoomBounds): Vector3?

@@ -110,9 +110,11 @@ JoeConfig.Search = {
 	DwellSeconds = 1.6,
 	-- Hard cap on any difficulty's search budget; when it expires Joe returns to Routine.
 	MaxSeconds = 22,
-	-- After a search fails Joe stays on edge this long: his sight gain is multiplied by OnEdgeSightMul.
+	-- After a search fails Joe stays on edge this long: his sight gain is multiplied by OnEdgeSightMul
+	-- and every noise's loudness by OnEdgeHearingMul.
 	OnEdgeSeconds = 25,
 	OnEdgeSightMul = 1.5,
+	OnEdgeHearingMul = 1.5,
 	-- Chance Joe opens a closet or looks under furniture at a waypoint instead of just scanning.
 	CheckHidingSpotChance = 0.6,
 }
@@ -133,6 +135,9 @@ JoeConfig.Hearing = {
 
 -- Joe's hardest difficulty hears this far; a Hearing radius is scaled against it.
 JoeConfig.HearingReferenceRange = 60
+
+-- A noise from a room not adjacent to Joe's (in RoomGraph) is multiplied by this once per extra room between.
+JoeConfig.HearingPerWallMul = 0.5
 
 -- Joe's noise queue. A noise scores loudness * StimulusKit.Falloff(distance, reach) * recency, and he only
 -- ever weighs the single best entry.
@@ -182,6 +187,8 @@ JoeConfig.Routine = {
 	-- A room's pick weight is divided by (1 + distance / this), so nearby rooms are likelier without
 	-- the far side of the house ever being ruled out.
 	RoomDistanceFalloff = 140,
+	-- The longest-neglected eligible room is picked outright once it has gone this long without a visit.
+	MaxRoomUnvisitedSeconds = 150,
 	-- Chance per second that Joe closes a door he walks through behind him.
 	CloseDoorChance = 0.35,
 }
@@ -211,6 +218,11 @@ JoeConfig.Stun = {
 	SabotageItem = "Cutters",
 	SabotageHoldSeconds = 3,
 	SabotageTriggerRadius = 5,
+	-- A sprung point can't be rigged again for this long; a player can't rig again for SabotagePlayerCooldown.
+	SabotagePointCooldown = 60,
+	SabotagePlayerCooldown = 20,
+	-- Total seconds Joe can spend stunned in one round across every cause; later stuns are cut to what is left.
+	MaxDisabledSecondsPerRound = 35,
 }
 
 -- Joe drives to the Power Plant, leaving the house safe for a bounded window.

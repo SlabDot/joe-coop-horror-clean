@@ -6,7 +6,7 @@ local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Folding Ladder",
-	Icon = ImagesConfig.Craft("Wood"),
+	Icon = ImagesConfig.Craft("Ladder"),
 	Description = "Set it at a ladder spot to open a climb for the whole team.",
 	Required = {
 		Plank = 4,

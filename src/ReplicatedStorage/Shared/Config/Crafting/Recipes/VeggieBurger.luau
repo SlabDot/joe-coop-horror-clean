@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Veggie Burger",
-	Icon = "",
+	Icon = ImagesConfig.Craft("VeggieBurger"),
 	Description = "Still warm. Someone was about to eat this.",
 	Required = {},
 	RequiredItems = {},

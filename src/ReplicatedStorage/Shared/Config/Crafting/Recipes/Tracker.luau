@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Signal Tracker",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Tracker"),
 	Description = "Shows Joe's room for a moment. Knowing is half of surviving.",
 	Required = {
 		Circuit = 1,

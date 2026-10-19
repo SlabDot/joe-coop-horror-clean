@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Blue Key",
-	Icon = "",
+	Icon = ImagesConfig.Craft("BlueKey"),
 	Description = "Opens the blue padlock on the basement hatch.",
 	Required = {},
 	Level = 4,

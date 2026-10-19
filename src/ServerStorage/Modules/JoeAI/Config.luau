@@ -156,6 +156,7 @@ local Config = table.freeze({
 	PursuitSearchMaximumDuration = JoeConfig.Search.MaxSeconds,
 	OnEdgeSeconds = JoeConfig.Search.OnEdgeSeconds,
 	OnEdgeSightMul = JoeConfig.Search.OnEdgeSightMul,
+	OnEdgeHearingMul = JoeConfig.Search.OnEdgeHearingMul,
 	StareSeconds = JoeConfig.Suspicion.StareSeconds,
 	SuspicionOnStun = JoeConfig.Stun.SuspicionOnStun,
 	RageSeconds = JoeConfig.Stun.RageSeconds,

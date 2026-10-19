@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Crowbar",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Crowbar"),
 	Description = "Forces a stuck door. Three good pulls before it bends.",
 	Required = {
 		Scrap = 3,

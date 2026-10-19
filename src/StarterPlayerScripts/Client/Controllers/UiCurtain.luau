@@ -11,6 +11,10 @@ local UiCurtain = {}
 
 export type Restore = () -> ()
 
+-- Full-screen covers (the loading screen, the transition wipe) carry this so a cutscene starting
+-- underneath them can't switch them off mid-fade.
+UiCurtain.EXEMPT_ATTRIBUTE = "CurtainExempt"
+
 -- Restores only what it turned off, so a panel the player had closed stays closed. Every step is
 -- wrapped: a failure must neither stop the cutscene nor strand the interface off-screen.
 function UiCurtain.hide(): Restore
@@ -20,7 +24,7 @@ function UiCurtain.hide(): Restore
 	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 	if pg then
 		for _, gui in ipairs(pg:GetDescendants()) do
-			if gui:IsA("ScreenGui") and gui.Enabled then
+			if gui:IsA("ScreenGui") and gui.Enabled and gui:GetAttribute(UiCurtain.EXEMPT_ATTRIBUTE) ~= true then
 				gui.Enabled = false
 				table.insert(restores, function()
 					-- Parent check: a GUI destroyed during the cutscene is gone for good.

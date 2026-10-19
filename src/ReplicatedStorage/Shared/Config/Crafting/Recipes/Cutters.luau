@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Wire Cutters",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Cutters"),
 	Description = "Disarms alarm wiring and the traps Joe leaves out.",
 	Required = {
 		Scrap = 2,

@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Lockpick",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Lockpick"),
 	Description = "Opens one lock quietly, then snaps.",
 	Required = {
 		Wire = 2,

@@ -1,368 +1,384 @@
--- LoadingHandler (ReplicatedFirst)
--- Holds the loading screen until the join is genuinely usable, then reveals.
---
--- Milestones, each awaited event-driven (parked threads, no polling):
---   1. game.Loaded                          — instances replicated
---   2. ReplicatedStorage "ServerFrameworkReady" — services ignited (ServerLoader)
---   3. Player "DataLoaded"                  — profile + PlayerData mirror (DataManager)
---   4. Character + HumanoidRootPart
--- A slow save fails CLOSED: it shows a status line rather than revealing a
--- dataless session. The only fail-open is the 90s failsafe, so a silently
--- unresolved milestone can never trap a player on the screen.
+--!strict
+-- Holds the loading screen until the join is usable: game.Loaded, ServerFrameworkReady, DataLoaded, then
+-- the character. A slow save fails closed with a status line; only the failsafe reveals early.
 
+local ContentProvider = game:GetService("ContentProvider")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
-local ContentProvider = game:GetService("ContentProvider")
-local Lighting = game:GetService("Lighting")
-local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+
+local LoadingConfig = require(script.Parent:WaitForChild("LoadingConfig"))
+
+-- A sub-second flash reads as a glitch, so the happy path always waits this out.
+local MIN_SHOW_SECONDS = 3.0
+local FAILSAFE_SECONDS = 45
+local STALL_SECONDS = 20
+local FADE_IN_TIME = 0.6
+local FADE_OUT_TIME = 0.8
+local TIP_FADE_TIME = 0.35
+local DISPLAY_ORDER = 1000
+local SCANLINE_SECONDS = 7
+local FLICKER_CHANCE = 0.012
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local style = LoadingConfig.Style
 
-pcall(function() ReplicatedFirst:RemoveDefaultLoadingScreen() end)
+pcall(function()
+	ReplicatedFirst:RemoveDefaultLoadingScreen()
+end)
 
-local template = ReplicatedFirst:WaitForChild("Loading", 10)
-if not template then
-	-- No loading UI to show — mark "done" right away so anything gated on the loading
-	-- screen (e.g. the first-visit tutorial) doesn't sit out its full fallback timeout.
-	player:SetAttribute("LoadingRevealSeconds", time())
-	player:SetAttribute("LoadingScreenDone", true)
-	return
+local reducedMotion = false
+pcall(function()
+	reducedMotion = (GuiService :: any).ReducedMotionEnabled == true
+end)
+
+local function label(name: string, parent: Instance, maxSize: number): TextLabel
+	local text = Instance.new("TextLabel")
+	text.Name = name
+	text.BackgroundTransparency = 1
+	text.Font = style.Font
+	text.TextColor3 = style.Cream
+	text.TextScaled = true
+	text.TextWrapped = true
+	text.Text = ""
+	local limit = Instance.new("UITextSizeConstraint")
+	limit.MaxTextSize = maxSize
+	limit.MinTextSize = 8
+	limit.Parent = text
+	text.Parent = parent
+	return text
 end
 
--- A sub-second flash reads as a glitch, so the happy path always waits this out.
--- Failure paths and the failsafe ignore it.
-local MIN_SHOW_SECONDS = 3.0
+local function edge(parent: Instance, rotation: number, size: UDim2, position: UDim2, anchor: Vector2)
+	local frame = Instance.new("Frame")
+	frame.Name = "Vignette"
+	frame.BorderSizePixel = 0
+	frame.BackgroundColor3 = Color3.new(0, 0, 0)
+	frame.Size = size
+	frame.Position = position
+	frame.AnchorPoint = anchor
+	frame.ZIndex = 2
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = rotation
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	gradient.Parent = frame
+	frame.Parent = parent
+end
 
-local loadingGui = template:Clone()
-loadingGui.Enabled = true
-loadingGui.ResetOnSpawn = false
-loadingGui.DisplayOrder = 1000
-loadingGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-loadingGui.Parent = playerGui
+local gui = Instance.new("ScreenGui")
+gui.Name = "LoadingScreen"
+gui.IgnoreGuiInset = true
+gui.ResetOnSpawn = false
+gui.DisplayOrder = DISPLAY_ORDER
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui:SetAttribute("CurtainExempt", true)
+
+local backdrop = Instance.new("Frame")
+backdrop.Name = "Backdrop"
+backdrop.BorderSizePixel = 0
+backdrop.BackgroundColor3 = style.Background
+backdrop.Size = UDim2.fromScale(1, 1)
+backdrop.Parent = gui
+
+edge(backdrop, 90, UDim2.fromScale(1, 0.3), UDim2.fromScale(0, 0), Vector2.zero)
+edge(backdrop, -90, UDim2.fromScale(1, 0.3), UDim2.fromScale(0, 1), Vector2.new(0, 1))
+edge(backdrop, 0, UDim2.fromScale(0.25, 1), UDim2.fromScale(0, 0), Vector2.zero)
+edge(backdrop, 180, UDim2.fromScale(0.25, 1), UDim2.fromScale(1, 0), Vector2.new(1, 0))
+
+local scanline = Instance.new("Frame")
+scanline.Name = "Scanline"
+scanline.BorderSizePixel = 0
+scanline.BackgroundColor3 = style.Cream
+scanline.BackgroundTransparency = 0.96
+scanline.Size = UDim2.new(1, 0, 0.12, 0)
+scanline.ZIndex = 1
+scanline.Parent = backdrop
+
+local safe = Instance.new("Frame")
+safe.Name = "Safe"
+safe.BackgroundTransparency = 1
+safe.Size = UDim2.fromScale(1 - style.SafeMargin * 2, 1 - style.SafeMargin * 2)
+safe.Position = UDim2.fromScale(style.SafeMargin, style.SafeMargin)
+safe.ZIndex = 3
+safe.Parent = backdrop
+
+local title = label("Title", safe, 160)
+title.Text = LoadingConfig.Title
+title.TextColor3 = style.Red
+title.TextStrokeColor3 = Color3.new(0, 0, 0)
+title.TextStrokeTransparency = 0.4
+title.AnchorPoint = Vector2.new(0.5, 0.5)
+title.Position = UDim2.fromScale(0.5, 0.4)
+title.Size = UDim2.fromScale(0.8, 0.22)
+title.ZIndex = 3
+
+local status = label("Status", safe, 26)
+status.AnchorPoint = Vector2.new(0.5, 0)
+status.Position = UDim2.fromScale(0.5, 0.56)
+status.Size = UDim2.fromScale(0.8, 0.05)
+status.TextTransparency = 0.25
+status.ZIndex = 3
+
+local track = Instance.new("Frame")
+track.Name = "Progress"
+track.BorderSizePixel = 0
+track.BackgroundColor3 = style.Cream
+track.BackgroundTransparency = 0.85
+track.AnchorPoint = Vector2.new(0.5, 0)
+track.Position = UDim2.fromScale(0.5, 0.63)
+track.Size = UDim2.new(0.36, 0, 0, 2)
+track.ZIndex = 3
+track.Parent = safe
+
+local fill = Instance.new("Frame")
+fill.Name = "Fill"
+fill.BorderSizePixel = 0
+fill.BackgroundColor3 = style.Red
+fill.Size = UDim2.fromScale(0, 1)
+fill.ZIndex = 4
+fill.Parent = track
+
+local tip = label("Tip", safe, 22)
+tip.AnchorPoint = Vector2.new(0.5, 1)
+tip.Position = UDim2.fromScale(0.5, 1)
+tip.Size = UDim2.fromScale(0.85, 0.08)
+tip.TextTransparency = 0.35
+tip.ZIndex = 3
+
+for _, d in gui:GetDescendants() do
+	if d:IsA("TextLabel") then
+		d:SetAttribute("RestText", d.TextTransparency)
+		d.TextTransparency = 1
+	end
+end
+gui.Parent = playerGui
 local shownAt = os.clock()
 
--- The blurred world is the background, so drop any Backdrop the template carries.
-do
-	local existingBackdrop = loadingGui:FindFirstChild("Backdrop")
-	if existingBackdrop then existingBackdrop:Destroy() end
+local function tween(instance: Instance, seconds: number, goal: { [string]: any })
+	pcall(function()
+		TweenService:Create(instance, TweenInfo.new(seconds, Enum.EasingStyle.Sine), goal):Play()
+	end)
 end
 
--- Preload instances, not content-id strings, and never gate on it.
-task.spawn(function()
-	pcall(function() ContentProvider:PreloadAsync({ loadingGui }) end)
-end)
-
-local blur = Instance.new("BlurEffect")
-blur.Name = "LoadingBlur"
-blur.Size = 0
-blur.Parent = Lighting
-pcall(function()
-	TweenService:Create(blur, TweenInfo.new(1), { Size = 18 }):Play()
-end)
-
--- Establishing shot over the spawn, falling back to a sky-aim until the
--- character exists. The camera is handed back to Custom at reveal.
-local loadingDone = false
-task.spawn(function()
-	local cam = Workspace.CurrentCamera
-	if not cam then return end
-	cam.CameraType = Enum.CameraType.Scriptable
-
-	local skyDir = Vector3.new(0, 0.9, -0.45).Unit
-
-	while not loadingDone do
-		local cur = Workspace.CurrentCamera
-		if cur then
-			cur.CameraType = Enum.CameraType.Scriptable
-			local char = player.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if hrp and hrp:IsA("BasePart") then
-				local focus = hrp.Position
-				local camPos = focus + Vector3.new(0, 55, 70)
-				cur.CFrame = CFrame.lookAt(camPos, focus + Vector3.new(0, 5, 0))
-			else
-				local pos = cur.CFrame.Position
-				cur.CFrame = CFrame.lookAt(pos, pos + skyDir)
-			end
-		end
-		RunService.RenderStepped:Wait()
+for _, d in gui:GetDescendants() do
+	if d:IsA("TextLabel") then
+		tween(d, FADE_IN_TIME, { TextTransparency = d:GetAttribute("RestText") })
 	end
-end)
+end
 
--- Keep every other PlayerGui ScreenGui (HUD, shops, etc.) hidden until we're done —
--- StarterGui clones its ScreenGuis into PlayerGui as soon as the character/gui is
--- ready, which can land mid-loading-screen and flash the HUD through.
+-- StarterGui clones its ScreenGuis into PlayerGui mid-load, which would flash the HUD through.
 local hiddenGuis: { ScreenGui } = {}
 
 local function hideIfOther(inst: Instance)
-	if inst == loadingGui then return end
-	if inst:IsA("ScreenGui") and inst.Enabled then
-		inst.Enabled = false
-		table.insert(hiddenGuis, inst)
+	if inst == gui or not inst:IsA("ScreenGui") then
+		return
+	end
+	local screen = inst :: ScreenGui
+	if screen.Enabled then
+		screen.Enabled = false
+		table.insert(hiddenGuis, screen)
 	end
 end
 
-for _, child in ipairs(playerGui:GetChildren()) do
+for _, child in playerGui:GetChildren() do
 	hideIfOther(child)
 end
 local guiAddedConn = playerGui.ChildAdded:Connect(hideIfOther)
 
 local function revealHiddenGuis()
 	guiAddedConn:Disconnect()
-	for _, gui in ipairs(hiddenGuis) do
-		if gui.Parent then gui.Enabled = true end
+	for _, screen in hiddenGuis do
+		if screen.Parent then
+			screen.Enabled = true
+		end
 	end
 end
 
-local bar = loadingGui:FindFirstChild("Bar")
-local barFill = bar and bar:FindFirstChild("BarItself")
-local loadingText = loadingGui:FindFirstChild("Loading")
-local tipsLabel = loadingGui:FindFirstChild("Tips")
-
-if barFill and barFill:IsA("GuiObject") then
-	local y = barFill.Size.Y
-	barFill.Size = UDim2.new(0, 0, y.Scale, y.Offset)
-end
-
--- The logo sways so the screen never reads as hung while the bar sits between
--- milestones. Rotation rather than a UIScale pulse: GFX is under a
--- UIAspectRatioConstraint, so anything touching Size fights the constraint every
--- frame. Seeded at -SWAY so the rock is symmetrical about upright.
-do
-	local gfx = loadingGui:FindFirstChild("GFX")
-	if gfx and gfx:IsA("GuiObject") then
-		local SWAY = 3.5   -- degrees either side of upright
-		local SWEEP = 1.6  -- seconds for one -SWAY -> +SWAY pass (3.2s round trip)
-
-		gfx.Rotation = -SWAY
-		pcall(function()
-			TweenService:Create(
-				gfx,
-				TweenInfo.new(SWEEP, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-				{ Rotation = SWAY }
-			):Play()
-		end)
-	end
-end
-
--- `stuckMessage` overrides the tip rotation so a stalled stage explains itself
--- instead of showing trivia over a frozen bar.
+-- Overrides the tips so a stalled stage explains itself instead of showing trivia.
 local stuckMessage: string? = nil
+local stageText = LoadingConfig.Stages.Replicating
+local revealed = false
 
-local TIPS = {
-	"Noise draws Joe. Sprinting, slamming doors and dropped crates all carry.",
-	"Crouch to move quietly. Slower, but he won't hear you coming.",
-	"A door left open is a tell. Close what you open.",
-	"Sprinting burns stamina. Save it for the chase you can't talk your way out of.",
-	"Listen for his footsteps. They tell you which floor he's on.",
-	"When Joe drives off, that's your window. Move.",
-	"Split up to search faster, but never be the last one alone.",
-	"Get the power back on first. Nothing downstairs opens in the dark.",
-	"Hiding works right up until he saw where you went.",
-	"Go back for a downed teammate. Four hands beat two.",
-}
-do
-	local i = 0
-	local function nextTip()
-		i += 1
-		if i > #TIPS then i = 1 end
-		if tipsLabel and tipsLabel:IsA("TextLabel") then
-			tipsLabel.Text = stuckMessage or TIPS[i]
+task.spawn(function()
+	local tips = LoadingConfig.Tips
+	local index = math.random(math.max(1, #tips))
+	while not revealed do
+		local text = stuckMessage or tips[index] or ""
+		if tip.Text ~= text then
+			if tip.Text ~= "" then
+				tween(tip, TIP_FADE_TIME, { TextTransparency = 1 })
+				task.wait(TIP_FADE_TIME)
+			end
+			if revealed then
+				return
+			end
+			tip.Text = text
+			tween(tip, TIP_FADE_TIME, { TextTransparency = tip:GetAttribute("RestText") })
 		end
+		task.wait(LoadingConfig.TipSeconds)
+		index = index % math.max(1, #tips) + 1
 	end
-	nextTip()
-	task.spawn(function()
-		while loadingGui.Parent do
-			task.wait(2.5)
-			nextTip()
-		end
-	end)
-end
+end)
 
--- Each stage owns a [base, cap] band. While a stage is in flight the fill creeps
--- asymptotically toward its cap, so the bar always moves without ever lying or
--- going backwards.
+-- Each stage owns a [base, cap] band and the fill creeps asymptotically toward the cap, so it always
+-- moves without ever claiming a milestone it hasn't reached.
 local stageBase = 0
 local stageCap = 0.25
 local stageAt = os.clock()
 local shownProgress = 0
-local progressLoopActive = true
+local animating = true
 
-local function setStage(base: number, cap: number)
+local function setStage(base: number, cap: number, text: string)
 	stageBase = math.max(stageBase, base)
 	stageCap = cap
 	stageAt = os.clock()
+	stageText = text
 end
 
-task.spawn(function()
-	while progressLoopActive do
-		local elapsed = os.clock() - stageAt
-		local creep = 1 - math.exp(-elapsed / 3) -- asymptotic: fast at first, never arrives
-		local target = stageBase + (stageCap - stageBase) * 0.9 * creep
-		if target > shownProgress then shownProgress = target end
-		if barFill and barFill:IsA("GuiObject") then
-			local y = barFill.Size.Y
-			barFill.Size = UDim2.new(shownProgress, 0, y.Scale, y.Offset)
-		end
-		if loadingText and loadingText:IsA("TextLabel") then
-			loadingText.Text = ("Loading %d%%"):format(math.floor(shownProgress * 100))
-		end
-		RunService.RenderStepped:Wait()
+local animation = RunService.RenderStepped:Connect(function()
+	if not animating then
+		return
+	end
+	local creep = 1 - math.exp(-(os.clock() - stageAt) / 3)
+	local target = stageBase + (stageCap - stageBase) * 0.9 * creep
+	if target > shownProgress then
+		shownProgress = target
+	end
+	fill.Size = UDim2.fromScale(shownProgress, 1)
+	status.Text = stageText
+
+	if reducedMotion or os.clock() - shownAt < FADE_IN_TIME then
+		return
+	end
+	local phase = (os.clock() % SCANLINE_SECONDS) / SCANLINE_SECONDS
+	scanline.Position = UDim2.fromScale(0, phase * 1.12 - 0.12)
+	if math.random() < FLICKER_CHANCE then
+		title.TextTransparency = 0.35 + math.random() * 0.3
+	elseif title.TextTransparency > 0 then
+		title.TextTransparency = math.max(0, title.TextTransparency - 0.08)
 	end
 end)
 
-local function finishProgressBar()
-	progressLoopActive = false
-	if barFill and barFill:IsA("GuiObject") then
-		local y = barFill.Size.Y
-		pcall(function()
-			TweenService:Create(barFill, TweenInfo.new(0.35), {
-				Size = UDim2.new(1, 0, y.Scale, y.Offset),
-			}):Play()
-		end)
-	end
-	if loadingText and loadingText:IsA("TextLabel") then
-		loadingText.Text = "Loading 100%"
-	end
-end
-
--- Attribute and instance replication have no cross-channel ordering guarantee,
--- so every milestone is checked independently.
 local function waitAttr(attr: string, pred: (any) -> boolean)
 	while true do
 		local v = player:GetAttribute(attr)
-		if pred(v) then return v end
+		if pred(v) then
+			return v
+		end
 		player:GetAttributeChangedSignal(attr):Wait()
 	end
 end
 
 local sideThreads: { thread } = {}
-local function sideThread(fn: () -> ())
-	table.insert(sideThreads, task.spawn(fn))
+local function stallNotice(message: string, stillStuck: () -> boolean)
+	table.insert(
+		sideThreads,
+		task.delay(STALL_SECONDS, function()
+			if stillStuck() then
+				stuckMessage = message
+			end
+		end)
+	)
 end
 
--- Idempotent: reached by the normal path or by the failsafe.
-local revealed = false
 local function reveal()
-	if revealed then return end
+	if revealed then
+		return
+	end
 	revealed = true
-
-	for _, t in ipairs(sideThreads) do
+	for _, t in sideThreads do
 		pcall(task.cancel, t)
 	end
 
-	finishProgressBar()
-
-	-- Reveal the real UI and start fading everything out together, right now.
+	animating = false
+	stageText = LoadingConfig.Stages.Done
+	status.Text = stageText
+	tween(fill, 0.3, { Size = UDim2.fromScale(1, 1) })
 	revealHiddenGuis()
 
-	-- Stop the establishing shot and hand the camera back to the player.
-	loadingDone = true
-	do
-		local cam = Workspace.CurrentCamera
-		local char = player.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if cam then
-			cam.CameraType = Enum.CameraType.Custom
-			if hum then cam.CameraSubject = hum end
+	for _, d in gui:GetDescendants() do
+		if d:IsA("TextLabel") then
+			tween(d, FADE_OUT_TIME, { TextTransparency = 1, TextStrokeTransparency = 1 })
+		elseif d:IsA("Frame") then
+			tween(d, FADE_OUT_TIME, { BackgroundTransparency = 1 })
 		end
 	end
-
-	local FADE_OUT_TIME = 0.4
-	pcall(function()
-		TweenService:Create(blur, TweenInfo.new(FADE_OUT_TIME), { Size = 0 }):Play()
-	end)
-	for _, d in ipairs(loadingGui:GetDescendants()) do
-		if d:IsA("GuiObject") then
-			pcall(function() TweenService:Create(d, TweenInfo.new(FADE_OUT_TIME), { BackgroundTransparency = 1 }):Play() end)
-		end
-		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
-			pcall(function() TweenService:Create(d, TweenInfo.new(FADE_OUT_TIME), { ImageTransparency = 1 }):Play() end)
-		end
-		if d:IsA("TextLabel") or d:IsA("TextButton") then
-			pcall(function() TweenService:Create(d, TweenInfo.new(FADE_OUT_TIME), { TextTransparency = 1 }):Play() end)
-		end
-	end
+	tween(backdrop, FADE_OUT_TIME, { BackgroundTransparency = 1 })
 	task.wait(FADE_OUT_TIME + 0.1)
-	blur:Destroy()
-	loadingGui:Destroy()
+	animation:Disconnect()
+	gui:Destroy()
 
-	-- The loading screen has fully handed off. `LoadingRevealSeconds` (client-local,
-	-- read by JoinTelemetryController -> server join funnel) records how long the
-	-- join FELT; `LoadingScreenDone` gates flows like the first-visit tutorial.
+	-- LoadingRevealSeconds feeds JoinTelemetryController's join funnel; LoadingScreenDone gates the
+	-- first-visit tutorial and StreamingPause.
 	player:SetAttribute("LoadingRevealSeconds", time())
 	player:SetAttribute("LoadingScreenDone", true)
 end
 
--- Absolute failsafe: if some milestone silently never resolves, don't trap the
--- player on the screen forever.
-local FAILSAFE_SECONDS = 45
 task.delay(FAILSAFE_SECONDS, function()
 	if not revealed then
-		warn(("[LoadingHandler] %ds failsafe hit — revealing without full readiness.")
-			:format(FAILSAFE_SECONDS))
+		warn(("[LoadingHandler] %ds failsafe hit; revealing without full readiness.\n%s"):format(
+			FAILSAFE_SECONDS,
+			debug.traceback()
+		))
 		reveal()
 	end
 end)
 
 task.spawn(function()
-	setStage(0, 0.2)
+	setStage(0, 0.2, LoadingConfig.Stages.Replicating)
 	if not game:IsLoaded() then
 		game.Loaded:Wait()
 	end
 
-	-- ServerLoader sets this once every service has Init'd, so controllers and
-	-- their packets are live from here on.
-	setStage(0.2, 0.45)
-	sideThread(function()
-		task.wait(20)
-		if not ReplicatedStorage:GetAttribute("ServerFrameworkReady") then
-			stuckMessage = "Waking the server up — hang tight..."
-		end
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync(hiddenGuis :: { any })
+		end)
+	end)
+
+	setStage(0.2, 0.45, LoadingConfig.Stages.Server)
+	stallNotice(LoadingConfig.Stalls.Server, function()
+		return not ReplicatedStorage:GetAttribute("ServerFrameworkReady")
 	end)
 	while not ReplicatedStorage:GetAttribute("ServerFrameworkReady") do
 		ReplicatedStorage:GetAttributeChangedSignal("ServerFrameworkReady"):Wait()
 	end
 	stuckMessage = nil
 
-	-- DataManager always resolves this attribute (true, or false right before it
-	-- kicks), so the wait is unbounded but safe. Fail closed: a slow save gets a
-	-- status line, never a dataless reveal.
-	setStage(0.45, 0.75)
-	sideThread(function()
-		task.wait(20)
-		if player:GetAttribute("DataLoaded") == nil then
-			stuckMessage = "Still loading your save — hang tight..."
-		end
+	-- DataManager always resolves DataLoaded (false right before it kicks), so this wait is safe.
+	setStage(0.45, 0.75, LoadingConfig.Stages.Save)
+	stallNotice(LoadingConfig.Stalls.Save, function()
+		return player:GetAttribute("DataLoaded") == nil
 	end)
-	waitAttr("DataLoaded", function(v) return v ~= nil end)
+	waitAttr("DataLoaded", function(v)
+		return v ~= nil
+	end)
 	if player:GetAttribute("DataLoaded") ~= true then
-		-- DataManager is kicking us; the kick dialog takes over from here.
-		stuckMessage = "Couldn't load your save — please rejoin."
+		stuckMessage = LoadingConfig.Stalls.SaveFailed
 		return
 	end
 	stuckMessage = nil
 
-	setStage(0.75, 1)
-	sideThread(function()
-		task.wait(20)
-		if not player.Character then
-			stuckMessage = "Almost in — finding you a spot in the lobby..."
-		end
+	setStage(0.75, 1, LoadingConfig.Stages.Character)
+	stallNotice(LoadingConfig.Stalls.Character, function()
+		return player.Character == nil
 	end)
-	local char = player.Character or player.CharacterAdded:Wait()
-	pcall(function() char:WaitForChild("HumanoidRootPart", 10) end)
+	local character = player.Character or player.CharacterAdded:Wait()
+	pcall(function()
+		character:WaitForChild("HumanoidRootPart", 10)
+	end)
 	stuckMessage = nil
 
-	-- Everything's ready, but don't blink the screen away.
 	local remaining = MIN_SHOW_SECONDS - (os.clock() - shownAt)
 	if remaining > 0 then
 		task.wait(remaining)
 	end
-
 	reveal()
 end)

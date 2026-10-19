@@ -24,6 +24,7 @@ local tripJanitor = Janitor.new()
 local tripsThisRound = 0
 local away = false
 local tripping = false
+local returnCued = false
 
 local function notifyTeam(text: string, kind: string)
 	for _, member in Loader.RoundService:GetPlayers() do
@@ -42,6 +43,7 @@ local function endTrip()
 		log:Info("Joe is back from the Power Plant")
 	end
 	tripping = false
+	returnCued = false
 end
 
 function JoeTripService:IsAway(): boolean
@@ -56,6 +58,15 @@ function JoeTripService:_onPhase(phase: any, awaySeconds: number)
 		notifyTeam("Joe drove off to the Power Plant. Move!", "success")
 	elseif phase == "returning" and away then
 		notifyTeam("You hear Joe's car coming back...", "error")
+	elseif phase == "driving" and away and not returnCued then
+		returnCued = true
+		for _, member in Loader.RoundService:GetPlayers() do
+			if member.Parent and Loader.RoundService:IsInRound(member) then
+				Loader.EffectService:PlayFor(member, "CarReturn", nil)
+			end
+		end
+		JoeStateChanged:Fire({ state = "Returning" })
+		notifyTeam("Joe's car is on the road back. Hurry!", "error")
 	elseif phase == nil then
 		endTrip()
 	end

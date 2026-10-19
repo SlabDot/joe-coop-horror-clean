@@ -111,6 +111,12 @@ function TopBarPlusController:Start()
 
 	wire(settingsIcon, SETTINGS_PANEL)
 
+	local infoIcon = makeIcon("GameInfoIcon", "", "Game info", 1)
+	if infoIcon then
+		pcall(function() infoIcon:setLabel("i") end)
+	end
+	wire(infoIcon, "GameInfo")
+
 	pcall(function()
 		local feedback = Icon.new()
 		if feedback.setName then feedback:setName("Feedback") end

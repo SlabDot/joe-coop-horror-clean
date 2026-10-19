@@ -294,6 +294,9 @@ end
 
 function Perception._ScoreNoise(self: any, cue: InvestigationCue, now: number): number
 	local loudness = cue.loudness or Stimulus.UnknownLoudness
+	if os.clock() < self.onEdgeUntil then
+		loudness *= Config.OnEdgeHearingMul
+	end
 	if cue.global then
 		return loudness * math.clamp(1 - (now - cue.timestamp) / Stimulus.TtlSeconds, 0, 1)
 	end

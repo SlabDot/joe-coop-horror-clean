@@ -363,6 +363,7 @@ function RoundService:EndRound(outcome: GameEvents.RoundOutcome)
 				secondsLeft = secondsLeft,
 				currency = payout.currency,
 				xp = payout.xp,
+				lines = payout.lines,
 			})
 		end
 	end

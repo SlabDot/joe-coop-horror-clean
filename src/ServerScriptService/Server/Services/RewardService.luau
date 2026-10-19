@@ -8,6 +8,7 @@ require(ReplicatedStorage.Shared.PacketSync)
 local Packet = require(ReplicatedStorage.Packages.Packet)
 local PlayerProfile = require(ServerScriptService.Modules.PlayerProfile)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local Format = require(ReplicatedStorage.Shared.Util.Format)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
@@ -15,9 +16,15 @@ local TimerKit = require(ReplicatedStorage.Shared.Util.TimerKit)
 
 local Notify = Packet("Notify")
 
+export type PayoutLine = {
+	label: string,
+	amount: number,
+}
+
 export type Payout = {
 	currency: number,
 	xp: number,
+	lines: { PayoutLine },
 }
 
 type Ledger = {
@@ -82,26 +89,40 @@ function RewardService:Settle(player: Player, outcome: GameEvents.RoundOutcome, 
 	local ledger = ledgerOf(player)
 	ledgers[player] = nil
 	if not ledger or not player.Parent then
-		return { currency = 0, xp = 0 }
+		return { currency = 0, xp = 0, lines = {} }
 	end
 
 	local payouts = GameConfig.Payouts
 	local survived = math.max(0, (ledger.survivedUntil or TimerKit.Now()) - roundStartedAt)
-	local currency = teamObjectiveCurrency
-		+ ledger.materials * payouts.MaterialCollected
-		+ ledger.crafts * payouts.ItemCrafted
-		+ ledger.stuns * payouts.JoeStunned
-		+ ledger.newSecrets * payouts.Secret
-		+ math.min(survived, payouts.SurvivalCapSeconds) * payouts.SurvivalPerSecond
+	local lines: { PayoutLine } = {}
+	local currency = 0
+	local function add(label: string, amount: number)
+		amount = math.floor(amount)
+		if amount ~= 0 then
+			table.insert(lines, { label = label, amount = amount })
+			currency += amount
+		end
+	end
+	-- Each multiplier is a line of its own worth what it added, so the rows always sum to the total.
+	local function multiply(label: string, multiplier: number)
+		add(`{label} ×{string.format("%g", multiplier)}`, math.floor(currency * multiplier) - currency)
+	end
+
+	add("Objectives", teamObjectiveCurrency)
+	add(`Materials ×{ledger.materials}`, ledger.materials * payouts.MaterialCollected)
+	add(`Items crafted ×{ledger.crafts}`, ledger.crafts * payouts.ItemCrafted)
+	add(`Joe stunned ×{ledger.stuns}`, ledger.stuns * payouts.JoeStunned)
+	add(`Secrets found ×{ledger.newSecrets}`, ledger.newSecrets * payouts.Secret)
+	add(`Survived {Format.Clock(survived)}`, math.min(survived, payouts.SurvivalCapSeconds) * payouts.SurvivalPerSecond)
 	if ledger.escaped then
-		currency += payouts.Escape
+		add("Escaped", payouts.Escape)
 		if everyoneEscaped then
-			currency *= payouts.TeamEscapeMultiplier
+			multiply("Team bonus", payouts.TeamEscapeMultiplier)
 		end
 	elseif outcome ~= "Escaped" then
-		currency *= payouts.LossMultiplier
+		multiply("Round lost", payouts.LossMultiplier)
 	end
-	currency = math.floor(currency * Loader.RoundService:GetStage().payMultiplier)
+	multiply("Stage", Loader.RoundService:GetStage().payMultiplier)
 
 	local experience = GameConfig.Experience
 	local xp = teamObjectives * experience.PerObjective
@@ -137,7 +158,7 @@ function RewardService:Settle(player: Player, outcome: GameEvents.RoundOutcome, 
 
 	Notify:FireClient(player, { text = `+{currency} currency · +{xp} XP`, kind = "success" })
 	log:Info("%s earned %d currency and %d xp (%s)", player.Name, currency, xp, outcome)
-	return { currency = currency, xp = xp }
+	return { currency = currency, xp = xp, lines = lines }
 end
 
 function RewardService:Init() end

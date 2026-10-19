@@ -60,6 +60,7 @@ function ActivityPlanner.new(
 		spotUsedAt = setmetatable({}, {__mode = "k"}),
 		rooms = nil,
 		roomRecency = {},
+		lastVisitedAt = {},
 		roomFailedUntil = {},
 		routineSpot = nil,
 		random = configuredSeed and Random.new(configuredSeed + 101) or Random.new(),
@@ -419,6 +420,7 @@ function ActivityPlanner.Destroy(self: any)
 	table.clear(self.lastUsed)
 	table.clear(self.failedUntilByNode)
 	table.clear(self.roomRecency)
+	table.clear(self.lastVisitedAt)
 	table.clear(self.roomFailedUntil)
 	self.rooms = nil
 end

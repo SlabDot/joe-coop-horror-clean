@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Keycard",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Keycard"),
 	Description = "Swipes open the basement vault.",
 	Required = {},
 	Level = 4,

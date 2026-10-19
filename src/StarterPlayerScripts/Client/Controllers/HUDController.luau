@@ -70,6 +70,7 @@ function HUDController:Start()
 		"Quests",
 		"Shop",
 		"Classes",
+		"GameInfo",
 	}
 
 	local panels: { [string]: GuiObject } = {}
@@ -233,9 +234,15 @@ function HUDController:Start()
 		end
 	end
 	setInMatch(false)
+	local inRound = false
+	local function refreshInMatch()
+		setInMatch(inRound or player:GetAttribute("TutorialActive") == true)
+	end
+	player:GetAttributeChangedSignal("TutorialActive"):Connect(refreshInMatch)
 	RoundState.OnClientEvent:Connect(function(data: any)
 		if type(data) == "table" then
-			setInMatch(RoundView.InMatch(data, player.UserId))
+			inRound = RoundView.InMatch(data, player.UserId)
+			refreshInMatch()
 		end
 	end)
 

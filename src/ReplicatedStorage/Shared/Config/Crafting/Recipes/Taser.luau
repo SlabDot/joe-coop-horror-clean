@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Improvised Taser",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Taser"),
 	Description = "Stops Joe where he stands. Once.",
 	Required = {
 		Battery = 2,

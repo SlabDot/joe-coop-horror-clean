@@ -191,11 +191,18 @@ handlers["results"] = function(player, args)
 	seconds = math.clamp(seconds, 1, 300)
 
 	sendPhase(player, "Ending", seconds)
+	local payouts = GameConfig.Payouts
 	RoundResultPacket:FireClient(player, {
 		outcome = result.outcome,
 		status = result.status,
 		matchId = -1,
 		secondsLeft = 0,
+		currency = payouts.Objective + payouts.Escape,
+		xp = GameConfig.Experience.PerObjective,
+		lines = {
+			{ label = "Objectives", amount = payouts.Objective },
+			{ label = "Escaped", amount = payouts.Escape },
+		},
 	})
 	reply(player, ("Results: %s for %ds"):format(kind, seconds), "success")
 

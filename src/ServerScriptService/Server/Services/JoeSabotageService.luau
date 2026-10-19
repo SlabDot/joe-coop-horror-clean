@@ -38,6 +38,9 @@ local janitor = Janitor.new()
 local rigged: { [Instance]: Player } = {}
 local prompts: { [ProximityPrompt]: Instance } = {}
 local holds: { [Player]: Hold } = {}
+local pointReadyAt: { [Instance]: number } = {}
+local playerReadyAt: { [Player]: number } = {}
+local roundToken = 0
 
 local function propPart(prop: Instance): BasePart?
 	if prop:IsA("BasePart") then
@@ -73,7 +76,15 @@ function JoeSabotageService:Rig(player: Player, prop: Instance): (boolean, strin
 	if rigged[prop] then
 		return false, "AlreadyRigged"
 	end
+	local now = os.clock()
+	if now < (pointReadyAt[prop] or 0) then
+		return false, "PointCooldown"
+	end
+	if now < (playerReadyAt[player] or 0) then
+		return false, "PlayerCooldown"
+	end
 
+	playerReadyAt[player] = now + JoeConfig.Stun.SabotagePlayerCooldown
 	rigged[prop] = player
 	prop:SetAttribute(RIGGED_ATTRIBUTE, true)
 	setPromptsEnabled(prop, false)
@@ -87,7 +98,14 @@ end
 function JoeSabotageService:_unrig(prop: Instance)
 	rigged[prop] = nil
 	prop:SetAttribute(RIGGED_ATTRIBUTE, nil)
-	setPromptsEnabled(prop, true)
+	local cooldown = JoeConfig.Stun.SabotagePointCooldown
+	pointReadyAt[prop] = os.clock() + cooldown
+	local token = roundToken
+	task.delay(cooldown, function()
+		if token == roundToken and not rigged[prop] then
+			setPromptsEnabled(prop, true)
+		end
+	end)
 end
 
 function JoeSabotageService:_spring(prop: Instance, part: BasePart)
@@ -151,9 +169,14 @@ function JoeSabotageService:_onTriggered(player: Player, prompt: ProximityPrompt
 		Notify:FireClient(player, { text = `You need {item} to rig this.`, kind = "error" })
 		return
 	end
-	local ok = self:Rig(player, prop)
+	local ok, reason = self:Rig(player, prop)
 	if ok then
 		Loader.InventoryService:ConsumeCharge(player, item)
+		return
+	end
+	SabotageResult:FireClient(player, { uid = id, ok = false, reason = reason })
+	if reason == "PointCooldown" or reason == "PlayerCooldown" then
+		Notify:FireClient(player, { text = "Not yet. Wait a bit before rigging again.", kind = "error" })
 	end
 end
 
@@ -184,6 +207,9 @@ function JoeSabotageService:_teardown()
 	table.clear(rigged)
 	table.clear(prompts)
 	table.clear(holds)
+	table.clear(pointReadyAt)
+	table.clear(playerReadyAt)
+	roundToken += 1
 	janitor:Cleanup()
 end
 
@@ -209,6 +235,7 @@ function JoeSabotageService:Start()
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		holds[player] = nil
+		playerReadyAt[player] = nil
 	end)
 
 	task.spawn(function()

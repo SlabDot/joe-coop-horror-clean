@@ -2,10 +2,11 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
+local ImagesConfig = require(ReplicatedStorage.Shared.Config.ImagesConfig)
 
 return {
 	Name = "Noise Maker",
-	Icon = "",
+	Icon = ImagesConfig.Craft("Clock"),
 	Description = "Thrown. Pulls Joe to wherever it lands, not to you.",
 	Required = {
 		Scrap = 2,

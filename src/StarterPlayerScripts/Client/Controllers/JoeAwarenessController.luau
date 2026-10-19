@@ -39,6 +39,7 @@ local target = 0
 local shown = 0
 local opacity = 0
 local inMatch = false
+local aliveInRound = false
 local hintDirection: Vector3? = nil
 local hintSeesYou = false
 local hintAt = 0
@@ -289,17 +290,22 @@ function JoeAwarenessController:Start()
 		hintAt = os.clock()
 	end)
 
-	RoundState.OnClientEvent:Connect(function(data: any)
-		if type(data) ~= "table" then
-			return
-		end
-		inMatch = RoundView.StatusOf(data, Players.LocalPlayer.UserId) == "Alive"
+	local function refreshInMatch()
+		inMatch = aliveInRound or Players.LocalPlayer:GetAttribute("TutorialActive") == true
 		if not inMatch then
 			target = 0
 			hintDirection = nil
 			hintSeesYou = false
 		end
+	end
+	RoundState.OnClientEvent:Connect(function(data: any)
+		if type(data) ~= "table" then
+			return
+		end
+		aliveInRound = RoundView.StatusOf(data, Players.LocalPlayer.UserId) == "Alive"
+		refreshInMatch()
 	end)
+	Players.LocalPlayer:GetAttributeChangedSignal("TutorialActive"):Connect(refreshInMatch)
 
 	RunService.RenderStepped:Connect(paint)
 end
