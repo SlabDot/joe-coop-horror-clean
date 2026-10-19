@@ -159,8 +159,8 @@ GameInfoConfig.Controls = {
 		touch = "Tap the prompt",
 	},
 	{
-		action = "Take an item in hand",
-		keyboard = { "1", "2", "3", "4", "5" },
+		action = "Take an item in hand (same key puts it away)",
+		keyboard = { "1", "2", "3", "4", "5", "Mouse wheel" },
 		gamepad = { Enum.KeyCode.ButtonL1, Enum.KeyCode.ButtonR1 },
 		touch = "Tap a hotbar slot",
 	},
@@ -171,10 +171,23 @@ GameInfoConfig.Controls = {
 		touch = "Use button",
 	},
 	{
+		action = "Throw a Noise Maker or Smoke Can (hold to throw further)",
+		keyboard = { "Hold left click" },
+		gamepad = { Enum.KeyCode.ButtonR2 },
+		touch = "Hold the Throw button",
+	},
+	{
 		action = "Drop the held item",
 		keyboard = { "Backspace" },
-		gamepad = { Enum.KeyCode.ButtonR3 },
+		gamepad = { Enum.KeyCode.DPadLeft },
 		touch = "Long-press a slot",
+	},
+	{
+		action = "Bag (materials and tools)",
+		keyboard = { "B" },
+		gamepad = {},
+		gamepadText = "Inventory button",
+		touch = "Inventory button",
 	},
 	{
 		action = "Crafting",

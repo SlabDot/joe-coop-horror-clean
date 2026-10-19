@@ -12,6 +12,7 @@ local Log = require(ReplicatedStorage.Shared.Util.Log)
 local HoldItem = Packet("HoldItem")
 
 local HELD_NAME = "HeldItem"
+local CARRYING_PROP = "CarryingProp"
 local POLL_SECONDS = 0.5
 -- Roblox's own "holding a tool" poses, the ones the default Animate script plays for an equipped
 -- Tool: they raise the right arm forward so the item points out in front.
@@ -40,6 +41,10 @@ local function canShow(player: Player, itemId: string): boolean
 	if not Loader.RoundService:IsInRound(player) and not Loader.TutorialService:IsActive(player) then
 		return false
 	end
+	local character = player.Character
+	if character and character:GetAttribute(CARRYING_PROP) == true then
+		return false
+	end
 	return Loader.InventoryService:FindItem(player, itemId) ~= nil and not Loader.HidingService:IsHidden(player)
 end
 
@@ -60,6 +65,7 @@ local function buildModel(itemId: string): Model?
 		return nil
 	end
 	model.Name = HELD_NAME
+	model:SetAttribute("ItemId", itemId)
 	for _, descendant in model:GetDescendants() do
 		for _, className in STRIPPED do
 			if descendant:IsA(className) then
@@ -130,7 +136,7 @@ local function attach(player: Player, entry: Held)
 	if not model then
 		return
 	end
-	ItemGrip.PlaceInHand(model, character)
+	ItemGrip.PlaceInHand(model, character, entry.itemId)
 	for _, part in model:GetDescendants() do
 		if part:IsA("BasePart") then
 			local weld = Instance.new("WeldConstraint")
@@ -172,12 +178,14 @@ function HeldItemService:Set(player: Player, itemId: string?)
 		detach(entry)
 		held[player] = nil
 	end
-	if not itemId or not canShow(player, itemId) then
+	if not itemId or Loader.InventoryService:FindItem(player, itemId) == nil then
 		return
 	end
 	local fresh: Held = { itemId = itemId, model = nil, character = nil, pose = nil }
 	held[player] = fresh
-	attach(player, fresh)
+	if canShow(player, itemId) then
+		attach(player, fresh)
+	end
 	log:Debug("%s holds %s", player.Name, itemId)
 end
 

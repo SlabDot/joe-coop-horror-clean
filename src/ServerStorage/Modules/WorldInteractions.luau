@@ -20,6 +20,8 @@ type CarryRecord = CarryRecord.CarryRecord
 
 -- Objects authored quieter than this land as a "Drop" instead of a "Throw".
 local QUIET_IMPACT_NOISE = 0.5
+-- Set on the character while a prop is in hand, so the hotbar leaves item input alone.
+local CARRYING_ATTRIBUTE = "CarryingProp"
 
 local records: { [Model]: CarryRecord } = {}
 local held: { [Player]: CarryRecord } = {}
@@ -93,15 +95,27 @@ local function stopImpacts(record: CarryRecord)
 	table.clear(record.impacts)
 end
 
+local function setCarrying(player: Player, carrying: boolean)
+	local character = player.Character
+	if character then
+		character:SetAttribute(CARRYING_ATTRIBUTE, if carrying then true else nil)
+	end
+end
+
 local function removeTool(record: CarryRecord)
 	local owner, tool = record.owner, record.tool
 	record.owner, record.tool = nil, nil
 	if owner then
 		held[owner] = nil
+		setCarrying(owner, false)
 	end
 	if record.toolConnection then
 		record.toolConnection:Disconnect()
 		record.toolConnection = nil
+	end
+	if record.equipConnection then
+		record.equipConnection:Disconnect()
+		record.equipConnection = nil
 	end
 	if tool then
 		tool:Destroy()
@@ -171,6 +185,11 @@ local function pickUp(player: Player, record: CarryRecord)
 		if record.tool == tool then
 			record.tool = nil
 			returnHome(record)
+		end
+	end)
+	record.equipConnection = tool.AncestryChanged:Connect(function()
+		if record.tool == tool then
+			setCarrying(player, tool.Parent ~= nil and tool.Parent == player.Character)
 		end
 	end)
 	tool.Parent = backpack

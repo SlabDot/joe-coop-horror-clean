@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.SharedModules.InteractionConfig)
+local ItemGrip = require(ReplicatedStorage.Shared.Util.ItemGrip)
 
 export type PartState = {
 	part: BasePart,
@@ -31,6 +32,7 @@ export type CarryRecord = {
 	owner: Player?,
 	tool: Tool?,
 	toolConnection: RBXScriptConnection?,
+	equipConnection: RBXScriptConnection?,
 	impacts: { RBXScriptConnection },
 	revision: number,
 	availableAt: number,
@@ -114,6 +116,7 @@ function CarryRecord.FromModel(model: Model): CarryRecord?
 		owner = nil,
 		tool = nil,
 		toolConnection = nil,
+		equipConnection = nil,
 		impacts = {},
 		revision = 0,
 		availableAt = 0,
@@ -128,7 +131,7 @@ function CarryRecord.MakeTool(record: CarryRecord): Tool
 	tool:SetAttribute("WorldCarry", true)
 	tool:SetAttribute("CarrySize", record.size)
 	tool:SetAttribute("CarryRotation", record.rotation)
-	tool.ToolTip = "Q: aim / click: throw / G: drop"
+	tool.ToolTip = "Hold click: throw / Q: aim / G: drop"
 	local model = record.model:Clone()
 	CollectionService:RemoveTag(model, Config.CarryTag)
 	local root = model.PrimaryPart :: BasePart
@@ -143,6 +146,7 @@ function CarryRecord.MakeTool(record: CarryRecord): Tool
 			instance.Massless = true
 		end
 	end
+	tool.Grip = root.CFrame:ToObjectSpace(model:GetPivot() * ItemGrip.Offset(model))
 	root.Name = "Handle"
 	root.Parent = tool
 	model.Parent = tool

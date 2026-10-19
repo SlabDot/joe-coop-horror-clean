@@ -2,9 +2,16 @@
 -- Where an item sits in a character's fist. The fist frame points the way the arm extends (forward
 -- while the hold animation raises the arm), up being the back of the hand. An authored Attachment
 -- named "Grip" inside the item wins: its LookVector is the way the item points out of the hand,
--- its UpVector the item's up.
--- Without one, the grip comes from the item's shape: a long item is held near one end pointing
+-- its UpVector the item's up. A Part named "Grip" marks where the fist closes; the item points away
+-- from it along its longest flat side.
+-- Without either, the grip comes from the item's shape: a long item is held near one end pointing
 -- forward, anything else sits upright just in front of the fist.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local HoldingConfig = require(ReplicatedStorage.Shared.Config.HoldingConfig)
+
+export type View = "ThirdPerson" | "FirstPerson"
 
 local GRIP_NAME = "Grip"
 local HAND_ATTACHMENT = "RightGripAttachment"
@@ -19,10 +26,6 @@ local LONG_GRIP_SHARE = 0.18
 -- How far a compact item sinks into the fist, in studs. Centring it on the fist buried half of it
 -- inside the hand.
 local COMPACT_INSET = 0.12
--- Longest side, in studs, an item may have in the hand; bigger ones are scaled down to it. Long
--- tools may reach further than a sandwich.
-local MAX_HELD_LONG = 3
-local MAX_HELD_COMPACT = 1.6
 
 local ItemGrip = {}
 
@@ -46,6 +49,7 @@ function ItemGrip.HandFrame(hand: BasePart): CFrame
 end
 
 type Axis = { length: number, direction: Vector3 }
+type GripOverride = { Offset: Vector3?, Rotation: Vector3?, Scale: number? }
 
 -- The item's longest flat axis in pivot space, and whether it is long enough to be held by one end.
 local function lengthOf(model: Model): (Axis, boolean, CFrame, Vector3)
@@ -62,16 +66,32 @@ local function lengthOf(model: Model): (Axis, boolean, CFrame, Vector3)
 	return long, long.length >= LONG_RATIO * math.max(axes[2].length, size.Y, 0.05), local_, size
 end
 
+local function findGrip(model: Model, className: string): Instance?
+	for _, descendant in model:GetDescendants() do
+		if descendant.Name == GRIP_NAME and descendant:IsA(className) then
+			return descendant
+		end
+	end
+	return nil
+end
+
 -- The grip in the model's pivot space.
 function ItemGrip.Offset(model: Model): CFrame
-	local authored = model:FindFirstChild(GRIP_NAME, true)
-	if authored and authored:IsA("Attachment") then
-		return model:GetPivot():ToObjectSpace(authored.WorldCFrame)
+	local pivot = model:GetPivot()
+	local attachment = findGrip(model, "Attachment") :: Attachment?
+	if attachment then
+		return pivot:ToObjectSpace(attachment.WorldCFrame)
 	end
 
 	local long, isLong, local_, size = lengthOf(model)
 	local centre = local_.Position
 	local up = local_.UpVector
+	local gripPart = findGrip(model, "BasePart") :: BasePart?
+	if gripPart then
+		local grip = pivot:PointToObjectSpace(gripPart.Position)
+		local direction = if (centre - grip):Dot(long.direction) >= 0 then long.direction else -long.direction
+		return CFrame.lookAt(grip, grip + direction, up)
+	end
 	if isLong then
 		local grip = centre - long.direction * long.length * (0.5 - LONG_GRIP_SHARE)
 		return CFrame.lookAt(grip, grip + long.direction, up)
@@ -81,28 +101,39 @@ function ItemGrip.Offset(model: Model): CFrame
 	return CFrame.lookAt(grip, grip + look, up)
 end
 
--- Scales the model down to what fits in a hand and puts its grip on `fist`: LookVector the way
--- the item points, UpVector the item's up.
-function ItemGrip.PlaceAt(model: Model, fist: CFrame)
+local function overrideFrame(override: GripOverride?): CFrame
+	if not override then
+		return CFrame.identity
+	end
+	local offset = override.Offset or Vector3.zero
+	local rotation = override.Rotation or Vector3.zero
+	return CFrame.new(offset) * CFrame.Angles(math.rad(rotation.X), math.rad(rotation.Y), math.rad(rotation.Z))
+end
+
+-- Scales the model to what reads well in a hand for `view` and puts its grip on `fist`: LookVector
+-- the way the item points, UpVector the item's up. `itemId` picks up a HoldingConfig.Grips row.
+function ItemGrip.PlaceAt(model: Model, fist: CFrame, view: View?, itemId: string?)
+	local limits = if view == "FirstPerson" then HoldingConfig.FirstPerson else HoldingConfig.ThirdPerson
+	local override = if itemId then HoldingConfig.Grips[itemId] else nil
 	local _, size = model:GetBoundingBox()
 	local longest = math.max(size.X, size.Y, size.Z)
 	local _, isLong = lengthOf(model)
-	local limit = if isLong then MAX_HELD_LONG else MAX_HELD_COMPACT
+	local limit = (if isLong then limits.MaxLongStuds else limits.MaxCompactStuds) * (override and override.Scale or 1)
 	if longest > limit then
 		pcall(function()
 			model:ScaleTo(model:GetScale() * limit / longest)
 		end)
 	end
-	model:PivotTo(fist * ItemGrip.Offset(model):Inverse())
+	model:PivotTo(fist * overrideFrame(override) * ItemGrip.Offset(model):Inverse())
 end
 
 -- Places a model in the character's fist. Returns false when the character has no hand.
-function ItemGrip.PlaceInHand(model: Model, character: Model): boolean
+function ItemGrip.PlaceInHand(model: Model, character: Model, itemId: string?): boolean
 	local hand = ItemGrip.Hand(character)
 	if not hand then
 		return false
 	end
-	ItemGrip.PlaceAt(model, ItemGrip.HandFrame(hand))
+	ItemGrip.PlaceAt(model, ItemGrip.HandFrame(hand), "ThirdPerson", itemId)
 	return true
 end
 

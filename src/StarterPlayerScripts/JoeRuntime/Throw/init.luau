@@ -8,6 +8,15 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local InteractionGeometry = require(ReplicatedStorage.SharedModules.InteractionGeometry)
+local HoldingConfig = require(ReplicatedStorage.Shared.Config.HoldingConfig)
+
+local THROW = HoldingConfig.Throw
+local CHARGING_ATTRIBUTE = "ThrowCharging"
+local CHARGE_ATTRIBUTE = "ThrowCharge"
+-- A charge that ends below this was put away rather than thrown, so it gets no release flick.
+local FLICK_MIN_CHARGE = 0.05
+-- Share of the pull-back shown the moment charging starts, so a quick tap still reads as a swing.
+local WINDUP_BASE = 0.2
 
 local ThrowModule = {}
 
@@ -39,14 +48,20 @@ local function loadThrowAnimations(character)
 	holdTrack.Looped = true
 end
 
-local throwOffsetValue = Instance.new("CFrameValue")
-throwOffsetValue.Value = CFrame.new()
+local function poseOf(offset: Vector3, degrees: Vector3): CFrame
+	return CFrame.new(offset) * CFrame.Angles(math.rad(degrees.X), math.rad(degrees.Y), math.rad(degrees.Z))
+end
+
 local throwToken = 0
 local throwState = "idle"
+local windStartedAt = 0
 -- Offsets of the first-person arm about its shoulder, in camera space.
-local windupCFrame = CFrame.new(0.35, 0.3, 0.15) * CFrame.Angles(math.rad(32), math.rad(-14), math.rad(-8))
-local throwCFrame = CFrame.new(-0.6, 0.15, -0.5) * CFrame.Angles(math.rad(-4), math.rad(34), math.rad(10))
-local chargeCFrame = CFrame.new(0.45, 0.4, 0.25) * CFrame.Angles(math.rad(40), math.rad(-18), math.rad(-8))
+local windupCFrame = poseOf(THROW.WindupOffset, THROW.WindupRotation)
+local releaseCFrame = poseOf(THROW.ReleaseOffset, THROW.ReleaseRotation)
+local armPose = CFrame.identity
+local flickStartedAt: number? = nil
+local flickFrom = CFrame.identity
+local lastCharge = 0
 local ThrowPhysics = require(ReplicatedStorage.SharedModules:WaitForChild("ThrowPhysics"))
 
 local landingIndicator = Instance.new("Part")
@@ -93,6 +108,17 @@ local function raycastIgnoringInvisible(origin, direction, baseExclude)
 	return nil
 end
 
+local function propCharge(): number
+	if throwState ~= "winding" then
+		return 0
+	end
+	return math.clamp((os.clock() - windStartedAt) / THROW.PropChargeSeconds, 0, 1)
+end
+
+local function chargeShare(): number
+	return THROW.PropMinChargeShare + (1 - THROW.PropMinChargeShare) * propCharge()
+end
+
 local function getThrowAimData()
 	local head = player.Character and player.Character:FindFirstChild("Head")
 	camera = workspace.CurrentCamera or camera
@@ -106,9 +132,33 @@ local function getThrowAimData()
 	local referencePosition = head and head.Position or origin
 	local offset = endPoint - referencePosition
 	local aimDirection = offset.Magnitude > 0.001 and offset.Unit or camera.CFrame.LookVector
-	local maxDistance = ThrowPhysics.GetMaxDistance(getToolWeight(equippedTool))
+	local maxDistance = ThrowPhysics.GetMaxDistance(getToolWeight(equippedTool)) * chargeShare()
 	local distance = math.min((endPoint - referencePosition).Magnitude, maxDistance)
 	return aimDirection, distance
+end
+
+local function playWindupTracks()
+	if not windupTrack then
+		return
+	end
+	windupTrack:Play()
+	local myToken = throwToken
+	task.delay(windupTrack.Length, function()
+		if throwToken == myToken and holdTrack then
+			holdTrack:Play()
+		end
+	end)
+end
+
+local function playReleaseTracks()
+	if windupTrack then windupTrack:Stop() end
+	if holdTrack then holdTrack:Stop() end
+	if endTrack then endTrack:Play() end
+end
+
+local function startFlick()
+	flickStartedAt = os.clock()
+	flickFrom = armPose
 end
 
 local function getSurfaceCFrame(position, normal)
@@ -260,10 +310,65 @@ function ThrowModule.Init(cameraRef, mouseRef, playerRef, mainRemoteRef, default
 		loadThrowAnimations(player.Character)
 	end
 	player.CharacterAdded:Connect(loadThrowAnimations)
+	player:GetAttributeChangedSignal(CHARGING_ATTRIBUTE):Connect(function()
+		if throwState ~= "idle" then
+			return
+		end
+		throwToken += 1
+		if player:GetAttribute(CHARGING_ATTRIBUTE) == true then
+			playWindupTracks()
+		elseif lastCharge >= FLICK_MIN_CHARGE then
+			playReleaseTracks()
+			startFlick()
+		else
+			if windupTrack then windupTrack:Stop() end
+			if holdTrack then holdTrack:Stop() end
+		end
+		lastCharge = 0
+	end)
 end
 
-function ThrowModule.GetOffsetValue()
-	return throwOffsetValue
+local function hotbarCharge(): (boolean, number)
+	if not player or player:GetAttribute(CHARGING_ATTRIBUTE) ~= true then
+		return false, 0
+	end
+	local charge = player:GetAttribute(CHARGE_ATTRIBUTE)
+	return true, if type(charge) == "number" then math.clamp(charge, 0, 1) else 0
+end
+
+local function ease(alpha: number): number
+	return 1 - (1 - alpha) * (1 - alpha)
+end
+
+-- The first-person arm's throw swing about its shoulder: a pull-back while charging (a carried
+-- prop or a hotbar throwable), then a quick flick forward on release and a settle back.
+function ThrowModule.ArmPose(deltaTime: number): CFrame
+	local charging, charge = hotbarCharge()
+	if throwState == "winding" then
+		charging, charge = true, propCharge()
+	end
+	if charging then
+		flickStartedAt = nil
+		lastCharge = charge
+		local target = CFrame.identity:Lerp(windupCFrame, WINDUP_BASE + (1 - WINDUP_BASE) * charge)
+		armPose = armPose:Lerp(target, 1 - math.exp(-THROW.WindupSmoothing * deltaTime))
+		return armPose
+	end
+	local startedAt = flickStartedAt
+	if startedAt then
+		local elapsed = os.clock() - startedAt
+		if elapsed < THROW.ReleaseSeconds then
+			armPose = flickFrom:Lerp(releaseCFrame, ease(elapsed / THROW.ReleaseSeconds))
+			return armPose
+		elseif elapsed < THROW.ReleaseSeconds + THROW.RecoverSeconds then
+			local settle = ease((elapsed - THROW.ReleaseSeconds) / THROW.RecoverSeconds)
+			armPose = releaseCFrame:Lerp(CFrame.identity, settle)
+			return armPose
+		end
+		flickStartedAt = nil
+	end
+	armPose = armPose:Lerp(CFrame.identity, 1 - math.exp(-THROW.WindupSmoothing * deltaTime))
+	return armPose
 end
 
 function ThrowModule.SetEquippedTool(tool)
@@ -293,7 +398,7 @@ function ThrowModule.CancelThrow()
 			end
 		end)
 	end
-	TweenService:Create(throwOffsetValue, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Value = CFrame.new()}):Play()
+	flickStartedAt = nil
 	TweenService:Create(camera, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = defaultFOV}):Play()
 end
 
@@ -301,16 +406,8 @@ function ThrowModule.StartWindup()
 	if not equippedTool or throwState ~= "idle" then return end
 	throwToken += 1
 	throwState = "winding"
-	if windupTrack then
-		windupTrack:Play()
-		local myToken = throwToken
-		task.delay(windupTrack.Length, function()
-			if throwToken == myToken and throwState == "winding" and holdTrack then
-				holdTrack:Play()
-			end
-		end)
-	end
-	TweenService:Create(throwOffsetValue, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Value = windupCFrame}):Play()
+	windStartedAt = os.clock()
+	playWindupTracks()
 	TweenService:Create(camera, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = 60}):Play()
 	landingIndicatorConnection = RunService.RenderStepped:Connect(updateLandingIndicator)
 	setupTorsoAim()
@@ -321,26 +418,19 @@ function ThrowModule.ReleaseThrow()
 	if throwState ~= "winding" or not equippedTool then return end
 	stopLandingIndicator()
 	stopTorsoAim()
+	local aimDirection, distance = getThrowAimData()
 	throwToken += 1
 	local myToken = throwToken
 	throwState = "throwing"
-	if windupTrack then windupTrack:Stop() end
-	if holdTrack then holdTrack:Stop() end
-	if endTrack then endTrack:Play() end
-
-	local aimDirection, distance = getThrowAimData()
+	playReleaseTracks()
+	startFlick()
 	mainRemote:FireServer("throw/release", equippedTool, aimDirection, distance)
-	local chargeTween = TweenService:Create(throwOffsetValue, TweenInfo.new(0.15, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Value = chargeCFrame}); chargeTween:Play()
-	chargeTween.Completed:Wait()
-	if throwToken ~= myToken then return end
-	local throwTween = TweenService:Create(throwOffsetValue, TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Value = throwCFrame}); throwTween:Play()
 	TweenService:Create(camera, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = defaultFOV}):Play()
-	throwTween.Completed:Wait()
-	if throwToken ~= myToken then return end
-	local returnTween = TweenService:Create(throwOffsetValue, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Value = CFrame.new()}); returnTween:Play()
-	returnTween.Completed:Wait()
-	if throwToken ~= myToken then return end
-	throwState = "idle"
+	task.delay(THROW.ReleaseSeconds + THROW.RecoverSeconds, function()
+		if throwToken == myToken then
+			throwState = "idle"
+		end
+	end)
 end
 
 function ThrowModule.Reset()
@@ -351,7 +441,9 @@ function ThrowModule.Reset()
 	if windupTrack then windupTrack:Stop() end
 	if holdTrack then holdTrack:Stop() end
 	if endTrack then endTrack:Stop() end
-	throwOffsetValue.Value = CFrame.new()
+	armPose = CFrame.identity
+	flickStartedAt = nil
+	lastCharge = 0
 	if camera and defaultFOV then
 		camera.FieldOfView = defaultFOV
 	end

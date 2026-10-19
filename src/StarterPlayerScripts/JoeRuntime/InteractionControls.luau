@@ -61,18 +61,24 @@ function InteractionControls.Init(
 		if not ready() or not getTool() then
 			return Enum.ContextActionResult.Pass
 		end
+		local throwState = throws.GetState()
+		if action == "JoeThrow" then
+			if state == Enum.UserInputState.Begin and throwState == "idle" then
+				throws.StartWindup()
+			elseif state == Enum.UserInputState.End and throwState == "winding" then
+				task.spawn(throws.ReleaseThrow)
+			end
+			return Enum.ContextActionResult.Sink
+		end
 		if state ~= Enum.UserInputState.Begin then
 			return Enum.ContextActionResult.Sink
 		end
-		local throwState = throws.GetState()
 		if action == "JoeAim" then
 			if throwState == "idle" then
 				throws.StartWindup()
 			elseif throwState == "winding" then
 				throws.CancelThrow()
 			end
-		elseif action == "JoeThrow" and throwState == "winding" then
-			task.spawn(throws.ReleaseThrow)
 		elseif action == "JoeDrop" then
 			local tool = getTool()
 			local camera = Workspace.CurrentCamera
@@ -115,7 +121,6 @@ function InteractionControls.Init(
 			local button = ContextActionService:GetButton(action)
 			if button then
 				button.Visible = active
-					and (action ~= "JoeThrow" or winding)
 					and (action ~= "JoeDrop" or (tool ~= nil and tool:GetAttribute("WorldCarry") == true))
 			end
 		end
@@ -125,11 +130,11 @@ function InteractionControls.Init(
 			message = feedbackText
 		elseif active and tool and tool:GetAttribute("WorldCarry") == true then
 			if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
-				message = tool.Name .. "  ·  L2: aim/cancel  ·  R2: throw  ·  D-pad down: drop"
+				message = tool.Name .. "  ·  Hold R2: throw  ·  L2: aim/cancel  ·  D-pad down: drop"
 			elseif UserInputService.PreferredInput == Enum.PreferredInput.Touch then
-				message = tool.Name .. "  ·  Use Aim, Throw and Drop"
+				message = tool.Name .. "  ·  Hold Throw to throw further  ·  Drop"
 			else
-				message = tool.Name .. "  ·  Q: aim/cancel  ·  Click: throw  ·  G: drop"
+				message = tool.Name .. "  ·  Hold click: throw  ·  Q: aim/cancel  ·  G: drop"
 			end
 		end
 		hint.Text = message

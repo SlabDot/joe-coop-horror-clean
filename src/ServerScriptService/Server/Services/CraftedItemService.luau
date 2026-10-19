@@ -10,6 +10,7 @@ local CraftingConfig = require(ReplicatedStorage.Shared.Config.CraftingConfig)
 local Enums = require(ReplicatedStorage.Shared.Config.Enums)
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
 local GameEvents = require(ReplicatedStorage.Shared.GameEvents)
+local HotbarConfig = require(ReplicatedStorage.Shared.Config.HotbarConfig)
 local Log = require(ReplicatedStorage.Shared.Util.Log)
 local Maps = require(ReplicatedStorage.Shared.Util.Maps)
 local RoundConfig = require(ReplicatedStorage.Shared.Config.RoundConfig)
@@ -21,8 +22,6 @@ local InteractResult = Packet("InteractResult")
 local Notify = Packet("Notify")
 
 local REACH_SLACK = GameConfig.Interaction.ReachSlack
--- How far a thrown distraction lands in front of the thrower when nothing is in the way.
-local THROW_DISTANCE = 30
 
 -- The tag and id attribute each ItemTarget is looked up by. When the client names no target, the
 -- nearest one in reach is used, and `prefer` picks the likelier intent among several (a locked
@@ -51,6 +50,7 @@ export type UseContext = {
 	targetPlayer: Player?,
 	position: Vector3,
 	facing: Vector3,
+	power: number,
 }
 
 export type UseHandler = (player: Player, context: UseContext) -> (boolean, string?)
@@ -221,7 +221,14 @@ local function playerTarget(player: Player, from: Vector3, targetUserId: any): (
 	return target, nil
 end
 
-function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, targetUserId: any): boolean
+local function throwPower(value: any): number
+	if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
+		return 1
+	end
+	return math.clamp(value, 0, 1)
+end
+
+function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, targetUserId: any, power: any): boolean
 	if not Loader.RoundService:IsInRound(player) and not Loader.TutorialService:IsActive(player) then
 		reply(player, itemId, false, "NotInRound")
 		return false
@@ -305,6 +312,7 @@ function CraftedItemService:Use(player: Player, itemId: string, targetUid: any, 
 		targetPlayer = targetPlayer,
 		position = root.Position,
 		facing = root.CFrame.LookVector,
+		power = throwPower(power),
 	}
 
 	local ok, result, reason = pcall(handler, player, context)
@@ -360,7 +368,10 @@ function CraftedItemService:Start()
 			local params = RaycastParams.new()
 			params.FilterType = Enum.RaycastFilterType.Exclude
 			params.FilterDescendantsInstances = if player.Character then { player.Character } else {}
-			local throw = Vector3.new(context.facing.X, 0, context.facing.Z).Unit * THROW_DISTANCE
+			local reach = HotbarConfig.Throw
+			local distance = reach.MinDistance + (reach.MaxDistance - reach.MinDistance) * context.power
+			local flat = Vector3.new(context.facing.X, 0, context.facing.Z)
+			local throw = (if flat.Magnitude > 1e-3 then flat.Unit else Vector3.zAxis) * distance
 			local hit = workspace:Raycast(context.position, throw, params)
 			position = if hit then hit.Position else context.position + throw
 		end
@@ -417,7 +428,7 @@ function CraftedItemService:Start()
 		if type(data) ~= "table" or type(data.itemId) ~= "string" then
 			return
 		end
-		self:Use(player, data.itemId, data.targetUid, data.targetUserId)
+		self:Use(player, data.itemId, data.targetUid, data.targetUserId, data.power)
 	end)
 
 	DropItem.OnServerEvent:Connect(function(player: Player, data: any)

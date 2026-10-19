@@ -2,6 +2,7 @@
 
 -- <- Roblox Services -> --
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -17,6 +18,7 @@ local JoeClient = require(script:WaitForChild("JoeClient"))
 local ThrowModule = require(script:WaitForChild("Throw"))
 local ItemGrip = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Util"):WaitForChild("ItemGrip"))
 local GameConfig = require(ReplicatedStorage.Shared.Config.GameConfig)
+local HoldingConfig = require(ReplicatedStorage.Shared.Config.HoldingConfig)
 
 -- <- Constants -> --
 
@@ -38,30 +40,13 @@ local CURSOR_TWEEN_INFO = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.Easing
 -- The drawn cursor replaces the system one, so turning it off has to hand the real mouse icon back.
 local CUSTOM_CURSOR = false
 
--- Camera space: where the hand rests, and the direction from the hand back to the shoulder.
-local VIEWMODEL_HAND = Vector3.new(1.35, -1.3, -3.2)
-local VIEWMODEL_REACH = Vector3.new(0.28, -0.32, 0.9)
-local VIEWMODEL_ROLL = -30
-local VIEWMODEL_REFERENCE_ASPECT = 16 / 9
-local VIEWMODEL_MIN_ASPECT_SCALE = 0.8
-local VIEWMODEL_MAX_ASPECT_SCALE = 1.3
-local VIEWMODEL_SWAY_GAIN = 0.02
-local VIEWMODEL_SWAY_MAX = math.rad(6)
-local VIEWMODEL_SWAY_SMOOTHING = 10
-local VIEWMODEL_BREATH_Y = 0.03
-local VIEWMODEL_BREATH_SPEED = 1.6
-local VIEWMODEL_SPRINT_DROP = 0.35
-local VIEWMODEL_SPRINT_PITCH = math.rad(-12)
-local VIEWMODEL_SPRINT_SMOOTHING = 8
+local VIEW = HoldingConfig.FirstPerson
 local VIEWMODEL_SPRINT_SPEED = (GameConfig.Movement.PlayerWalkSpeed + GameConfig.Movement.PlayerSprintSpeed) / 2
-local VIEWMODEL_BOB_X = 0.08
-local VIEWMODEL_BOB_Y = 0.05
-local VIEWMODEL_BOB_SPEED = 4
-local VIEWMODEL_BOB_SMOOTHING = 9
-local VIEWMODEL_FALL_SMOOTHING = 6
-local VIEWMODEL_FALL_OFFSET_SCALE = 0.012
-local VIEWMODEL_FALL_TILT_SCALE = 0.15
-local VIEWMODEL_MAX_FALL_VELOCITY = 60
+local VIEWMODEL_ITEM_TILT = CFrame.Angles(math.rad(VIEW.ItemTilt.X), math.rad(VIEW.ItemTilt.Y), math.rad(VIEW.ItemTilt.Z))
+local CROUCH_ATTRIBUTE = "Crouching"
+local WORLD_CARRY_ATTRIBUTE = "WorldCarry"
+-- Read by HotbarController so a click that opens a door does not also use the held item.
+local AIMING_AT_DOOR_ATTRIBUTE = "AimingAtDoor"
 
 -- <- Variables -> --
 
@@ -75,7 +60,6 @@ local mainRemote = ReplicatedStorage:WaitForChild("main")
 local r6RigArm = ReplicatedStorage:WaitForChild("R6_dontdelete")
 local doorsFolder = Workspace:WaitForChild("House"):WaitForChild("Doors")
 local jumpscareAnimation = script:WaitForChild("JumpscareCAM")
-local throwOffsetValue = ThrowModule.GetOffsetValue()
 local defaultFOV = camera.FieldOfView
 
 local viewmodelArm = nil
@@ -86,6 +70,12 @@ local equippedTool = nil
 local toolViewmodelClone = nil
 local toolWeld = nil
 local heldViewmodelClone = nil
+local retiringClone = nil
+local cornersOf = {}
+local lowered = 0
+local lowerTarget = 0
+local viewmodelShown = false
+local reducedMotion = false
 local inFirstPerson = false
 local cursor = nil
 
@@ -123,17 +113,37 @@ local function setLocalTransparency(instance, value)
 	end
 end
 
+local function heldItemPutAway()
+	return retiringClone ~= nil or equippedTool ~= nil
+end
+
 local function setViewmodelVisible(visible)
-	local modifier = visible and 0 or 1
+	viewmodelShown = visible
+	local hideHeld = heldViewmodelClone ~= nil and heldItemPutAway()
 
 	for index = #viewmodelParts, 1, -1 do
 		local instance = viewmodelParts[index]
 		if not instance.Parent then
 			table.remove(viewmodelParts, index)
 		else
-			setLocalTransparency(instance, modifier)
+			local hidden = not visible or (hideHeld and instance:IsDescendantOf(heldViewmodelClone))
+			setLocalTransparency(instance, hidden and 1 or 0)
 		end
 	end
+end
+
+local function viewmodelWanted()
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	return inFirstPerson
+		and not jumpscareActive
+		and camera.CameraType == Enum.CameraType.Custom
+		and humanoid ~= nil
+		and humanoid.Health > 0
+end
+
+local function refreshViewmodelVisibility()
+	setViewmodelVisible(viewmodelWanted())
 end
 
 local function setToolHidden(tool, hidden)
@@ -193,6 +203,7 @@ local function destroyToolViewmodel()
 	end
 
 	if toolViewmodelClone then
+		cornersOf[toolViewmodelClone] = nil
 		toolViewmodelClone:Destroy()
 		toolViewmodelClone = nil
 	end
@@ -200,13 +211,42 @@ local function destroyToolViewmodel()
 	rebuildViewmodelParts()
 end
 
+local function destroyRetiringViewmodel()
+	if retiringClone then
+		cornersOf[retiringClone] = nil
+		retiringClone:Destroy()
+		retiringClone = nil
+		lowerTarget = 0
+	end
+end
+
 local function destroyHeldViewmodel()
+	destroyRetiringViewmodel()
 	if heldViewmodelClone then
+		cornersOf[heldViewmodelClone] = nil
 		heldViewmodelClone:Destroy()
 		heldViewmodelClone = nil
 	end
 
 	rebuildViewmodelParts()
+end
+
+-- The old item stays in hand while the arm drops out of view; the swap happens off screen.
+local function retireHeldViewmodel()
+	if not heldViewmodelClone then
+		return
+	end
+	destroyRetiringViewmodel()
+	retiringClone = heldViewmodelClone
+	heldViewmodelClone = nil
+	lowerTarget = 1
+end
+
+local function beginRaise()
+	if not retiringClone then
+		lowered = 1
+	end
+	lowerTarget = 0
 end
 
 local function destroyViewmodel()
@@ -224,11 +264,59 @@ local function destroyViewmodel()
 end
 
 local function armRestRotation()
-	local up = VIEWMODEL_REACH.Unit
+	local up = VIEW.Reach.Unit
 	local forward = Vector3.new(0, 0, -1)
 	local look = (forward - up * forward:Dot(up)).Unit
 	return CFrame.fromMatrix(Vector3.zero, up:Cross(-look), up, -look)
-		* CFrame.Angles(0, math.rad(VIEWMODEL_ROLL), 0)
+		* CFrame.Angles(0, math.rad(VIEW.RollDegrees), 0)
+end
+
+-- The fist at the end of the viewmodel arm, in arm space. The resting arm is rolled so its
+-- back-of-hand faces the floor; taking "up" from the camera instead keeps the item upright on screen.
+local function viewmodelFist(rightArm)
+	local tip = Vector3.new(0, -rightArm.Size.Y / 2, 0)
+	local upInArm = armRestRotation():VectorToObjectSpace(Vector3.yAxis)
+	return CFrame.lookAt(tip, tip - Vector3.yAxis, upInArm) * VIEWMODEL_ITEM_TILT
+end
+
+-- Box corners of every part in `container`, in the arm's space, for keeping the item off the camera.
+local function collectCorners(container, root, rootInArm)
+	local corners = {}
+	local parts = container:GetDescendants()
+	table.insert(parts, container)
+	for _, part in parts do
+		if part:IsA("BasePart") then
+			local partInArm = rootInArm * root.CFrame:ToObjectSpace(part.CFrame)
+			local half = part.Size / 2
+			for x = -1, 1, 2 do
+				for y = -1, 1, 2 do
+					for z = -1, 1, 2 do
+						table.insert(corners, partInArm * (half * Vector3.new(x, y, z)))
+					end
+				end
+			end
+		end
+	end
+	return corners
+end
+
+-- Pushes the arm forward until nothing it holds is nearer the camera than NearClearance.
+local function keepClearOfCamera(armLocal)
+	local nearest = -math.huge
+	for clone, corners in cornersOf do
+		if clone.Parent and not (clone == heldViewmodelClone and heldItemPutAway()) then
+			for _, corner in corners do
+				local z = (armLocal * corner).Z
+				if z > nearest then
+					nearest = z
+				end
+			end
+		end
+	end
+	if nearest > -VIEW.NearClearance then
+		return CFrame.new(0, 0, -VIEW.NearClearance - nearest) * armLocal
+	end
+	return armLocal
 end
 
 local function createToolViewmodel(tool)
@@ -281,24 +369,36 @@ local function createToolViewmodel(tool)
 	motor.Name = "ToolGrip"
 	motor.Part0 = rightArm
 	motor.Part1 = cloneHandle
-	motor.C0 = CFrame.new(0, -1, 0) * tool.Grip
-	motor.C1 = CFrame.new()
+	-- Carried props get their grip from ItemGrip (R15 fist convention); legacy tools keep theirs.
+	if tool:GetAttribute(WORLD_CARRY_ATTRIBUTE) == true then
+		motor.C0 = viewmodelFist(rightArm)
+		motor.C1 = tool.Grip
+	else
+		motor.C0 = CFrame.new(0, -1, 0) * tool.Grip
+		motor.C1 = CFrame.new()
+	end
 	motor.Parent = rightArm
 
 	toolViewmodelClone = clone
 	toolWeld = motor
+	cornersOf[clone] = collectCorners(clone, cloneHandle, motor.C0 * motor.C1:Inverse())
 
 	rebuildViewmodelParts()
-	setViewmodelVisible(inFirstPerson and not jumpscareActive)
+	refreshViewmodelVisibility()
 end
 
 -- Crafted items are a plain model welded to the real hand, which Roblox hides in first person, so
 -- the viewmodel arm gets its own copy.
 local function createHeldViewmodel(model)
-	destroyHeldViewmodel()
+	if heldViewmodelClone then
+		cornersOf[heldViewmodelClone] = nil
+		heldViewmodelClone:Destroy()
+		heldViewmodelClone = nil
+	end
 
 	local rightArm = viewmodelArm and viewmodelArm:FindFirstChild("Right Arm")
 	if not model or model.Parent ~= player.Character or not rightArm or not rightArm:IsA("BasePart") then
+		rebuildViewmodelParts()
 		return
 	end
 
@@ -316,11 +416,12 @@ local function createHeldViewmodel(model)
 		end
 	end
 
-	-- The resting arm is rolled so its back-of-hand faces the floor; taking "up" from the camera
-	-- instead keeps the item upright on screen.
-	local tip = Vector3.new(0, -rightArm.Size.Y / 2, 0)
-	local upInArm = armRestRotation():VectorToObjectSpace(Vector3.yAxis)
-	ItemGrip.PlaceAt(clone, rightArm.CFrame * CFrame.lookAt(tip, tip - Vector3.yAxis, upInArm))
+	local itemId = clone:GetAttribute("ItemId")
+	ItemGrip.PlaceAt(clone, rightArm.CFrame * viewmodelFist(rightArm), "FirstPerson", itemId)
+	local root = clone.PrimaryPart or clone:FindFirstChildWhichIsA("BasePart", true)
+	if root then
+		cornersOf[clone] = collectCorners(clone, root, rightArm.CFrame:ToObjectSpace(root.CFrame))
+	end
 	for _, part in clone:GetDescendants() do
 		if part:IsA("BasePart") then
 			local weld = Instance.new("WeldConstraint")
@@ -331,9 +432,10 @@ local function createHeldViewmodel(model)
 	end
 	clone.Parent = viewmodelArm
 	heldViewmodelClone = clone
+	beginRaise()
 
 	rebuildViewmodelParts()
-	setViewmodelVisible(inFirstPerson and not jumpscareActive)
+	refreshViewmodelVisibility()
 end
 
 local function isHeldItem(instance)
@@ -353,6 +455,7 @@ local function onToolEquipped(tool)
 	ThrowModule.SetEquippedTool(tool)
 	setToolHidden(tool, inFirstPerson or jumpscareActive)
 	createToolViewmodel(tool)
+	beginRaise()
 end
 
 local function onToolUnequipped(tool)
@@ -369,6 +472,7 @@ local function onToolUnequipped(tool)
 	equippedTool = nil
 	ThrowModule.SetEquippedTool(nil)
 	destroyToolViewmodel()
+	refreshViewmodelVisibility()
 end
 
 local function getHumanoidDescription(character)
@@ -470,13 +574,15 @@ local function setupViewmodel(character, generation)
 	local swayPitch = 0
 	local swayYaw = 0
 	local sprintBlend = 0
+	local crouchBlend = 0
 	local breathTime = 0
 	local lastCameraCFrame = nil
 
 	local armLength = rightArm.Size.Y
 	local restRotation = armRestRotation()
-	local restShoulder = VIEWMODEL_HAND + VIEWMODEL_REACH.Unit * armLength
+	local restShoulder = VIEW.Hand + VIEW.Reach.Unit * armLength
 	local shoulderToTorso = shoulder.C1 * shoulder.C0:Inverse()
+	local swayMax = math.rad(VIEW.SwayMaxDegrees)
 
 	viewmodelConnection = RunService.RenderStepped:Connect(function(deltaTime)
 		if
@@ -492,6 +598,7 @@ local function setupViewmodel(character, generation)
 			camera = currentCamera
 		end
 
+		local motion = reducedMotion and VIEW.ReducedMotionScale or 1
 		local humanoid = character:FindFirstChildOfClass("Humanoid")
 		local rootPart = character:FindFirstChild("HumanoidRootPart")
 		local horizontalSpeed = 0
@@ -504,63 +611,89 @@ local function setupViewmodel(character, generation)
 		end
 
 		local moveAlpha = humanoid and humanoid.MoveDirection.Magnitude > 0.05 and 1 or 0
-		local targetBobIntensity = math.clamp(horizontalSpeed / 16, 0, 1) * moveAlpha
-		local bobAlpha = smoothingAlpha(VIEWMODEL_BOB_SMOOTHING, deltaTime)
-		bobIntensity += (targetBobIntensity - bobIntensity) * bobAlpha
-		bobTime += deltaTime * VIEWMODEL_BOB_SPEED
+		local sprinting = moveAlpha > 0 and horizontalSpeed > VIEWMODEL_SPRINT_SPEED
+		sprintBlend += ((sprinting and 1 or 0) - sprintBlend) * smoothingAlpha(VIEW.SprintSmoothing, deltaTime)
+		local crouching = character:GetAttribute(CROUCH_ATTRIBUTE) == true
+		crouchBlend += ((crouching and 1 or 0) - crouchBlend) * smoothingAlpha(VIEW.CrouchSmoothing, deltaTime)
 
-		local bobX = math.sin(bobTime) * VIEWMODEL_BOB_X * bobIntensity
-		local bobY = math.abs(math.sin(bobTime * 2)) * VIEWMODEL_BOB_Y * bobIntensity
-		local clampedFallVelocity =
-			math.clamp(verticalVelocity, -VIEWMODEL_MAX_FALL_VELOCITY, VIEWMODEL_MAX_FALL_VELOCITY)
-		local targetFallOffsetY = clampedFallVelocity * VIEWMODEL_FALL_OFFSET_SCALE
-		local targetFallTilt = clampedFallVelocity * VIEWMODEL_FALL_TILT_SCALE
-		local fallAlpha = smoothingAlpha(VIEWMODEL_FALL_SMOOTHING, deltaTime)
+		local speedShare = horizontalSpeed / VIEW.BobReferenceSpeed
+		local targetBobIntensity = math.clamp(speedShare, 0, 1)
+			* moveAlpha
+			* (1 + (VIEW.SprintBobScale - 1) * sprintBlend)
+		bobIntensity += (targetBobIntensity - bobIntensity) * smoothingAlpha(VIEW.BobSmoothing, deltaTime)
+		bobTime += deltaTime * VIEW.BobSpeed * math.max(speedShare, 0.5)
 
-		fallOffsetY += (targetFallOffsetY - fallOffsetY) * fallAlpha
-		fallTilt += (targetFallTilt - fallTilt) * fallAlpha
+		local bobX = math.sin(bobTime) * VIEW.BobXStuds * bobIntensity * motion
+		local bobY = math.abs(math.sin(bobTime * 2)) * VIEW.BobYStuds * bobIntensity * motion
+		local clampedFallVelocity = math.clamp(verticalVelocity, -VIEW.MaxFallVelocity, VIEW.MaxFallVelocity)
+		local fallAlpha = smoothingAlpha(VIEW.FallSmoothing, deltaTime)
+		fallOffsetY += (clampedFallVelocity * VIEW.FallOffsetScale * motion - fallOffsetY) * fallAlpha
+		fallTilt += (clampedFallVelocity * VIEW.FallTiltScale * motion - fallTilt) * fallAlpha
 
 		local cameraCFrame = camera.CFrame
 		local targetSwayPitch, targetSwayYaw = 0, 0
 		if lastCameraCFrame and deltaTime > 0 then
 			local turnPitch, turnYaw = lastCameraCFrame:ToObjectSpace(cameraCFrame):ToEulerAnglesYXZ()
-			targetSwayPitch =
-				math.clamp(-turnPitch / deltaTime * VIEWMODEL_SWAY_GAIN, -VIEWMODEL_SWAY_MAX, VIEWMODEL_SWAY_MAX)
-			targetSwayYaw =
-				math.clamp(-turnYaw / deltaTime * VIEWMODEL_SWAY_GAIN, -VIEWMODEL_SWAY_MAX, VIEWMODEL_SWAY_MAX)
+			local gain = VIEW.SwayGain * motion / deltaTime
+			targetSwayPitch = math.clamp(-turnPitch * gain, -swayMax, swayMax)
+			targetSwayYaw = math.clamp(-turnYaw * gain, -swayMax, swayMax)
 		end
 		lastCameraCFrame = cameraCFrame
-		local swayAlpha = smoothingAlpha(VIEWMODEL_SWAY_SMOOTHING, deltaTime)
+		local swayAlpha = smoothingAlpha(VIEW.SwaySmoothing, deltaTime)
 		swayPitch += (targetSwayPitch - swayPitch) * swayAlpha
 		swayYaw += (targetSwayYaw - swayYaw) * swayAlpha
 
-		local sprinting = moveAlpha > 0 and horizontalSpeed > VIEWMODEL_SPRINT_SPEED
-		sprintBlend += ((sprinting and 1 or 0) - sprintBlend) * smoothingAlpha(VIEWMODEL_SPRINT_SMOOTHING, deltaTime)
-		breathTime += deltaTime * VIEWMODEL_BREATH_SPEED
-		local breathY = math.sin(breathTime) * VIEWMODEL_BREATH_Y * (1 - bobIntensity)
+		breathTime += deltaTime * VIEW.BreathSpeed
+		local breathY = math.sin(breathTime) * VIEW.BreathStuds * (1 - math.min(bobIntensity, 1)) * motion
+
+		if retiringClone then
+			lowerTarget = 1
+			if lowered >= 1 then
+				destroyRetiringViewmodel()
+				lowerTarget = 0
+				rebuildViewmodelParts()
+				refreshViewmodelVisibility()
+			end
+		end
+		if lowered < lowerTarget then
+			lowered = math.min(lowered + deltaTime / VIEW.LowerSeconds, lowerTarget)
+		elseif lowered > lowerTarget then
+			lowered = math.max(lowered - deltaTime / VIEW.RaiseSeconds, lowerTarget)
+		end
+		local lowerEase = lowered * lowered * (3 - 2 * lowered)
 
 		local viewportSize = camera.ViewportSize
-		local aspect = viewportSize.Y > 0 and viewportSize.X / viewportSize.Y
-			or VIEWMODEL_REFERENCE_ASPECT
-		local aspectScale = math.clamp(
-			aspect / VIEWMODEL_REFERENCE_ASPECT,
-			VIEWMODEL_MIN_ASPECT_SCALE,
-			VIEWMODEL_MAX_ASPECT_SCALE
-		)
+		local aspect = viewportSize.Y > 0 and viewportSize.X / viewportSize.Y or VIEW.ReferenceAspect
+		local aspectScale = math.clamp(aspect / VIEW.ReferenceAspect, VIEW.MinAspectScale, VIEW.MaxAspectScale)
 		local shoulderAt = Vector3.new(
-			restShoulder.X * aspectScale + bobX,
-			restShoulder.Y + bobY + fallOffsetY + breathY - VIEWMODEL_SPRINT_DROP * sprintBlend,
+			restShoulder.X * aspectScale + bobX - swayYaw * VIEW.SwayShift,
+			restShoulder.Y
+				+ bobY
+				+ fallOffsetY
+				+ breathY
+				+ swayPitch * VIEW.SwayShift
+				- VIEW.SprintDrop * sprintBlend
+				- VIEW.CrouchDrop * crouchBlend
+				- VIEW.LowerDrop * lowerEase,
 			restShoulder.Z
 		)
+		local pitch = swayPitch
+			+ math.rad(fallTilt)
+			+ math.rad(VIEW.SprintPitch) * sprintBlend
+			+ math.rad(VIEW.CrouchPitch) * crouchBlend
+			+ math.rad(VIEW.LowerPitch) * lowerEase
 
 		-- Everything pivots at the shoulder, so sway and the throw swing the arm instead of sliding it.
-		local armCFrame = cameraCFrame
-			* CFrame.new(shoulderAt)
-			* CFrame.Angles(swayPitch + math.rad(fallTilt) + VIEWMODEL_SPRINT_PITCH * sprintBlend, swayYaw, 0)
-			* throwOffsetValue.Value
+		local armLocal = CFrame.new(shoulderAt)
+			* CFrame.Angles(pitch, swayYaw, 0)
+			* ThrowModule.ArmPose(deltaTime)
 			* restRotation
 			* CFrame.new(0, -armLength / 2, 0)
-		torso.CFrame = armCFrame * shoulderToTorso
+		torso.CFrame = cameraCFrame * keepClearOfCamera(armLocal) * shoulderToTorso
+
+		if viewmodelWanted() ~= viewmodelShown then
+			refreshViewmodelVisibility()
+		end
 	end)
 
 	if equippedTool and equippedTool.Parent == character then
@@ -572,7 +705,7 @@ local function setupViewmodel(character, generation)
 		createHeldViewmodel(heldItem)
 	end
 
-	setViewmodelVisible(inFirstPerson and not jumpscareActive)
+	refreshViewmodelVisibility()
 end
 
 local function disconnectCharacterConnections()
@@ -853,7 +986,7 @@ local function endJumpscareCamera(expectedGeneration)
 			and player.Character:FindFirstChildOfClass("Humanoid")
 	end
 
-	setViewmodelVisible(inFirstPerson)
+	refreshViewmodelVisibility()
 	if equippedTool then
 		setToolHidden(equippedTool, inFirstPerson)
 	end
@@ -926,7 +1059,7 @@ local function updateFirstPersonState()
 	end
 
 	inFirstPerson = isFirstPerson
-	setViewmodelVisible(inFirstPerson)
+	refreshViewmodelVisibility()
 	ThrowModule.SetFirstPerson(inFirstPerson)
 	setToolHidden(equippedTool, inFirstPerson)
 end
@@ -976,7 +1109,7 @@ local function onCharacterAdded(character)
 			if child:IsA("Tool") then
 				onToolUnequipped(child)
 			elseif isHeldItem(child) then
-				destroyHeldViewmodel()
+				retireHeldViewmodel()
 			end
 		end)
 	)
@@ -1022,6 +1155,13 @@ screenGui.ResetOnSpawn = false
 screenGui.Parent = playerGui
 
 UserInputService.MouseIconEnabled = not CUSTOM_CURSOR
+
+pcall(function()
+	reducedMotion = GuiService.ReducedMotionEnabled == true
+	GuiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
+		reducedMotion = GuiService.ReducedMotionEnabled == true
+	end)
+end)
 
 doorRaycastParams.FilterType = Enum.RaycastFilterType.Include
 
@@ -1071,6 +1211,8 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	updateFirstPersonState()
+	local onDoor = getUsableDoorTarget() ~= nil
+	player:SetAttribute(AIMING_AT_DOOR_ATTRIBUTE, if onDoor then true else nil)
 	if not cursor then
 		return
 	end
@@ -1078,25 +1220,42 @@ RunService.RenderStepped:Connect(function()
 		cursor.AnchorPoint = Vector2.new(0.5, 0.5)
 		cursor.Position = UDim2.fromScale(0.5, 0.5)
 	end
-	setCursorHovered(getUsableDoorTarget() ~= nil)
+	setCursorHovered(onDoor)
 end)
+
+-- Holding the button charges a throw of the carried tool; letting go throws it.
+local throwButtonHeld = false
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
 	if jumpscareActive or UserInputService:GetFocusedTextBox() or camera.CameraType == Enum.CameraType.Scriptable then return end
 	if ThrowModule.GetState() == "winding" then
-		ThrowModule.ReleaseThrow()
+		throwButtonHeld = true
 		return
 	end
 
 	local target = getUsableDoorTarget()
 	if not target then
+		if equippedTool and equippedTool.Parent == player.Character and ThrowModule.GetState() == "idle" then
+			ThrowModule.StartWindup()
+			throwButtonHeld = ThrowModule.GetState() == "winding"
+		end
 		return
 	end
 
 	local door = getDirectDoorAncestor(target)
 	if door then
 		mainRemote:FireServer("door/toggle", door)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 or not throwButtonHeld then
+		return
+	end
+	throwButtonHeld = false
+	if ThrowModule.GetState() == "winding" then
+		task.spawn(ThrowModule.ReleaseThrow)
 	end
 end)
 
