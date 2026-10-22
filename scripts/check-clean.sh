@@ -55,7 +55,7 @@ while IFS= read -r f; do
 	fail "$f looks like a scratch/backup file. Delete it or give it a real name."
 done < "$tmp/scratch"
 
-grep -iE '\.md$' "$tmp/new" | grep -vE '^(README|CLAUDE)\.md$|^docs/|^\.[^/]+/' > "$tmp/md" || true
+grep -iE '\.md$' "$tmp/new" | grep -vE '^README.md$|^docs/|^\.[^/]+/' > "$tmp/md" || true
 while IFS= read -r f; do
 	warn "$f: Markdown outside docs/. Docs live in docs/; only add .md files when asked."
 done < "$tmp/md"

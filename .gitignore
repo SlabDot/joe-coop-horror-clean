@@ -53,7 +53,6 @@ src/ServerStorage/MapBackup_*/
 # Roblox and local tooling
 *.rbxl*
 *.rbxm*
-.claude/settings.local.json
-.claude/worktrees/
+.claude/
 node_modules/
 !.env.example
