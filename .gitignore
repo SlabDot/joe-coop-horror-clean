@@ -49,3 +49,11 @@ $RECYCLE.BIN/
 
 # Studio-only map backups that Argon syncs out of ServerStorage
 src/ServerStorage/MapBackup_*/
+
+# Roblox and local tooling
+*.rbxl*
+*.rbxm*
+.claude/settings.local.json
+.claude/worktrees/
+node_modules/
+!.env.example
